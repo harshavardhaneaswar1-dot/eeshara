@@ -1,0 +1,712 @@
+import CryptoJS from 'crypto-js';
+
+import { getCountry } from '@/state/preferences';
+
+import { IS_WEB, jiosaavnProxyUrl } from './web-proxy';
+import { matchesLanguage } from '@/utils/language-rank';
+import { decodeEntities, dedupeTracks, createDeduper, normalizeText } from '@/utils/track-text';
+
+import type { JiosaavnTrack, Track } from './types';
+
+export type { Track } from './types';
+
+const API_BASE = 'https://www.jiosaavn.com/api.php';
+const REFERER = 'https://www.jiosaavn.com';
+const USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+const DES_KEY = '38346591';
+
+export interface Album {
+  id: string;
+  title: string;
+  artist: string;
+  artwork: string;
+  year: string;
+}
+
+export interface Playlist {
+  id: string;
+  title: string;
+  artist: string;
+  artwork?: string;
+  tracks: Track[];
+}
+
+function buildQuery(params: Record<string, string>): string {
+  const pairs: string[] = [];
+  for (const [key, value] of Object.entries({ ...params, _format: 'json', _marker: '0' })) {
+    pairs.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
+  }
+  return pairs.join('&');
+}
+
+const REQUEST_TIMEOUT_MS = 12_000;
+
+async function callApi(params: Record<string, string>): Promise<Record<string, any>> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    // Web browsers block the direct call (CORS + forbidden `User-Agent`
+    // header), so route through the local dev proxy which adds the headers
+    // server-side. Native keeps the direct path.
+    const query = buildQuery(params);
+    const url = IS_WEB ? jiosaavnProxyUrl(query) : `${API_BASE}?${query}`;
+    const headers: Record<string, string> = IS_WEB
+      ? { Accept: 'application/json, text/javascript, */*' }
+      : {
+          Referer: REFERER,
+          'User-Agent': USER_AGENT,
+          Accept: 'application/json, text/javascript, */*',
+        };
+    const response = await fetch(url, {
+      headers,
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      throw new Error(`JioSaavn request failed (HTTP ${response.status})`);
+    }
+
+    const body = await response.text();
+    let data: Record<string, any>;
+    try {
+      data = JSON.parse(body);
+    } catch {
+      throw new Error('JioSaavn returned an unexpected response.');
+    }
+    if (data && typeof data === 'object' && 'error' in data) {
+      throw new Error(data.error?.msg || 'JioSaavn API error');
+    }
+    return data;
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error('JioSaavn took too long to respond.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function upscaleArtwork(url: string): string {
+  if (!url) return '';
+  return url.replace(/\b\d+x\d+\b(?=\.\w+$)/, '500x500');
+}
+
+/** Reads a response field as display text, decoding its HTML entities. */
+function text(value: unknown): string {
+  return value == null ? '' : decodeEntities(String(value));
+}
+
+/**
+ * Rows without an id, an encrypted stream URL or a real title cannot be played
+ * and would render as blank/placeholder entries, so they are dropped everywhere
+ * a song list is built — search, albums and playlists alike.
+ */
+function isPlayableSong(raw: Record<string, any> | null | undefined): boolean {
+  return Boolean(raw?.id && raw?.encrypted_media_url && (raw.song || raw.title));
+}
+
+function mapTrack(raw: Record<string, any>): JiosaavnTrack {
+  return {
+    id: String(raw.id ?? ''),
+    source: 'jiosaavn',
+    title: text(raw.song) || text(raw.title) || 'Unknown title',
+    artist: text(raw.primary_artists) || text(raw.singers) || text(raw.music) || 'Unknown artist',
+    album: text(raw.album) || text(raw.albumid),
+    artwork: upscaleArtwork(text(raw.image)),
+    duration: Number(raw.duration ?? 0),
+    permaUrl: text(raw.perma_url),
+    encryptedMediaUrl: text(raw.encrypted_media_url),
+    playCount: Number(raw.play_count) || undefined,
+    language: text(raw.language) || undefined,
+    year: text(raw.year) || undefined,
+    hasLyrics: raw.has_lyrics === 'true' || raw.has_lyrics === true ? true : undefined,
+  };
+}
+
+function mapAlbum(raw: Record<string, any>): Album {
+  return {
+    id: String(raw.albumid ?? raw.id ?? ''),
+    title: text(raw.title) || text(raw.name) || 'Unknown album',
+    artist: text(raw.primary_artists) || text(raw.music) || text(raw.subtitle) || 'Unknown artist',
+    artwork: upscaleArtwork(text(raw.image)),
+    year: String(raw.year ?? ''),
+  };
+}
+
+export function decryptMediaUrl(
+  encryptedMediaUrl: string,
+  quality: '96' | '320' = '320',
+): string | null {
+  if (!encryptedMediaUrl) return null;
+  try {
+    const ciphertext = CryptoJS.enc.Base64.parse(encryptedMediaUrl.trim());
+    const key = CryptoJS.enc.Utf8.parse(DES_KEY);
+    const decrypted = CryptoJS.DES.decrypt(
+      CryptoJS.lib.CipherParams.create({ ciphertext }),
+      key,
+      { mode: CryptoJS.mode.ECB, padding: CryptoJS.pad.Pkcs7 },
+    );
+    let url = decrypted
+      .toString(CryptoJS.enc.Utf8)
+      .replace(/\0+$/, '')
+      .trim();
+    if (!url.startsWith('http')) return null;
+    url = url.replace(/^http:\/\//, 'https://');
+    if (quality !== '96') url = url.replace('_96', `_${quality}`);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Full lyrics for one JioSaavn track. The search/album rows only carry a
+ * snippet — the complete text lives behind `lyrics.getLyrics`, keyed by the
+ * song id. Returns null when the track has no lyrics or the fetch fails.
+ */
+export async function getTrackLyrics(track: Track): Promise<string | null> {
+  if (track.source !== 'jiosaavn' || !track.id) return null;
+  try {
+    const data = await callApi({
+      __call: 'lyrics.getLyrics',
+      lyrics_id: track.id,
+      ctx: 'web6dot0',
+      api_version: '4',
+    });
+    const raw = typeof data?.lyrics === 'string' ? data.lyrics : '';
+    if (!raw.trim()) return null;
+    return raw
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&#039;|&apos;/g, "'")
+      .replace(/&nbsp;/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  } catch {
+    return null;
+  }
+}
+/**
+ * A single search page is heavy with duplicates — the same recording is
+ * re-listed under every compilation album it appears on — so two pages are
+ * fetched together, merged and collapsed before the caller's limit is applied.
+ */
+const SEARCH_PAGE_SIZE = 40;
+const SEARCH_PAGES = 2;
+
+function searchPage(query: string, page: number): Promise<Record<string, any>[]> {
+  return callApi({
+    __call: 'search.getResults',
+    q: query,
+    n: String(SEARCH_PAGE_SIZE),
+    p: String(page),
+  }).then((data) => (Array.isArray(data?.results) ? data.results : []));
+}
+
+export async function searchTracks(query: string, limit = 20): Promise<Track[]> {
+  const pages = await Promise.allSettled(
+    Array.from({ length: SEARCH_PAGES }, (_, index) => searchPage(query, index + 1)),
+  );
+
+  const rows = pages.flatMap((page) => (page.status === 'fulfilled' ? page.value : []));
+  if (rows.length === 0) {
+    const failure = pages.find((page) => page.status === 'rejected');
+    if (failure?.status === 'rejected') throw failure.reason;
+  }
+
+  return dedupeTracks(rows.filter(isPlayableSong).map(mapTrack)).slice(0, limit);
+}
+
+export async function searchAlbums(query: string, limit = 12): Promise<Album[]> {
+  const data = await callApi({
+    __call: 'search.getAlbumResults',
+    q: query,
+    n: String(limit),
+    p: '1',
+  });
+  const results: Record<string, any>[] = data?.results ?? [];
+  return results.map(mapAlbum).filter((album) => album.id);
+}
+
+const DEFAULT_ARTIST_IMAGE = 'artist-default-music.png';
+const ARTIST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+const artistImageInflight = new Map<string, Promise<string | null>>();
+
+/**
+ * Profile photo for an artist name from the artist search. Rows with the
+ * generic default avatar are skipped, and a row whose name matches the query
+ * (punctuation-insensitive) wins over looser first hits, so combo-credit
+ * artists returned by the search don't steal the photo. Artist photos rarely
+ * change, so results hold for a week; concurrent lookups share one request.
+ */
+export function getArtistImage(name: string): Promise<string | null> {
+  const key = `artist-img:${normalizeText(name)}`;
+  const inflight = artistImageInflight.get(key);
+  if (inflight) return inflight;
+
+  const request = cached(
+    key,
+    async () => {
+      const data = await callApi({
+        __call: 'search.getArtistResults',
+        q: name,
+        n: '5',
+        p: '1',
+      });
+      const results: Record<string, any>[] = Array.isArray(data.results) ? data.results : [];
+      const usable = results
+        .map((raw) => ({
+          name: text(raw.name),
+          image: upscaleArtwork(text(raw.image)),
+        }))
+        .filter((row) => row.image.length > 0 && !row.image.includes(DEFAULT_ARTIST_IMAGE));
+
+      const target = normalizeText(name);
+      const match =
+        usable.find((row) => normalizeText(row.name) === target) ??
+        usable.find((row) => normalizeText(row.name).includes(target) || target.includes(normalizeText(row.name)));
+      return match?.image ?? null;
+    },
+    false,
+    ARTIST_TTL_MS,
+  ).catch(() => null);
+
+  artistImageInflight.set(key, request);
+  request.finally(() => artistImageInflight.delete(key));
+  return request;
+}
+
+export async function getAlbumTracks(albumId: string): Promise<Playlist> {
+  const data = await callApi({
+    __call: 'content.getAlbumDetails',
+    albumid: albumId,
+  });
+  const songs: Record<string, any>[] = data?.songs ?? [];
+  return {
+    id: albumId,
+    title: text(data?.title) || text(data?.name) || 'Playlist',
+    artist: text(data?.primary_artists),
+    artwork: upscaleArtwork(text(data?.image)),
+    tracks: songs.filter(isPlayableSong).map(mapTrack),
+  };
+}
+
+export interface ChartRef {
+  id: string;
+  title: string;
+  artwork: string;
+  count: number;
+  permaUrl: string;
+}
+
+export interface MediaCard {
+  kind: 'album' | 'playlist' | 'song';
+  id: string;
+  title: string;
+  subtitle: string;
+  artwork: string;
+  permaUrl: string;
+  language?: string;
+  track?: JiosaavnTrack;
+}
+
+/** Charts are playlists under the hood, so they open like any other shelf. */
+export function chartToCard(chart: ChartRef): MediaCard {
+  return {
+    kind: 'playlist',
+    id: chart.id,
+    title: chart.title,
+    subtitle: chart.count > 0 ? `${chart.count} songs` : 'Chart',
+    artwork: chart.artwork,
+    permaUrl: chart.permaUrl,
+  };
+}
+
+type CacheEntry = { value: unknown; expiresAt: number };
+
+const FEED_TTL_MS = 2 * 60_000;
+const FEED_MAX_ENTRIES = 30;
+const feedCache = new Map<string, CacheEntry>();
+
+/**
+ * Home feed payloads are shared across the home screen, the charts screen and
+ * the "see all" screens, so they live in a short-lived module cache. Callers
+ * that must bypass it (pull-to-refresh) pass `force`.
+ */
+async function cached<T>(
+  key: string,
+  loader: () => Promise<T>,
+  force = false,
+  ttlMs = FEED_TTL_MS,
+): Promise<T> {
+  const hit = feedCache.get(key) as CacheEntry | undefined;
+  if (!force && hit && hit.expiresAt > Date.now()) return hit.value as T;
+  const value = await loader();
+  pruneFeedCache();
+  feedCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+  return value;
+}
+
+/** Drops expired entries and enforces the cap (oldest first). */
+function pruneFeedCache(): void {
+  const now = Date.now();
+  for (const [key, entry] of feedCache) {
+    if (entry.expiresAt <= now) feedCache.delete(key);
+  }
+  while (feedCache.size >= FEED_MAX_ENTRIES) {
+    const oldest = feedCache.keys().next().value;
+    if (oldest === undefined) break;
+    feedCache.delete(oldest);
+  }
+}
+
+/** JS-cache inventory for the cache inspector screen. */
+export function feedCacheStats(): { entries: number; bytes: number } {
+  return { entries: feedCache.size, bytes: approxBytes(feedCache.values()) };
+}
+
+export function clearFeedCache(): void {
+  feedCache.clear();
+}
+
+function approxBytes(values: Iterable<{ value: unknown }>): number {
+  let bytes = 0;
+  for (const entry of values) {
+    try {
+      bytes += JSON.stringify(entry.value)?.length ?? 0;
+    } catch {
+      // unmeasurable entry — skip it
+    }
+  }
+  return bytes;
+}
+
+export interface TrendingSnapshot {
+  ids: Set<string>;
+  titles: Set<string>;
+}
+
+/**
+ * Synchronous peek at the trending-songs cache for the search ranker. Returns
+ * the ids and normalized titles of trending song rows when the entry is still
+ * fresh, otherwise an empty snapshot — search never waits on a network fetch
+ * for this signal; a cold cache simply means "no boost this time".
+ */
+export function peekTrending(): TrendingSnapshot {
+  const empty: TrendingSnapshot = { ids: new Set(), titles: new Set() };
+  const hit = feedCache.get('trending');
+  if (!hit || hit.expiresAt <= Date.now()) return empty;
+  const cards = hit.value as MediaCard[] | undefined;
+  if (!Array.isArray(cards)) return empty;
+  const snapshot: TrendingSnapshot = { ids: new Set(), titles: new Set() };
+  for (const card of cards) {
+    const track = card.kind === 'song' ? card.track : undefined;
+    if (!track) continue;
+    snapshot.ids.add(track.id);
+    const title = normalizeText(track.title);
+    if (title) snapshot.titles.add(title);
+  }
+  return snapshot;
+}
+
+function asList(data: Record<string, any>): Record<string, any>[] {
+  return Array.isArray(data) ? data : [];
+}
+
+export async function getCharts(force = false): Promise<ChartRef[]> {
+  return cached(
+    'charts',
+    async () => {
+      const data = await callApi({ __call: 'content.getCharts' });
+      return asList(data)
+        .map((raw) => ({
+          // Charts ship as playlist refs: `listid`/`listname`, not `id`/`title`.
+          id: String(raw.listid ?? raw.id ?? ''),
+          title: text(raw.listname ?? raw.title),
+          artwork: upscaleArtwork(text(raw.image)),
+          // The feed carries no song count (`songs` is null), so this stays 0
+          // and the card falls back to a plain "Chart" subtitle.
+          count: Number(raw.count ?? 0),
+          permaUrl: text(raw.perma_url),
+        }))
+        .filter((chart) => chart.id && chart.title);
+    },
+    force,
+  );
+}
+
+export async function getFeaturedPlaylists(force = false): Promise<MediaCard[]> {
+  return cached(
+    'featured',
+    async () => {
+      const data = await callApi({ __call: 'content.getFeaturedPlaylists' });
+      return asList(data)
+        .map((raw): MediaCard => {
+          const count = Number(raw.count ?? 0);
+          const owner = text(raw.firstname).trim();
+          return {
+            kind: 'playlist',
+            id: String(raw.listid ?? ''),
+            title: text(raw.listname),
+            subtitle: owner ? `${owner} · ${count} songs` : `${count} songs`,
+            artwork: upscaleArtwork(text(raw.image)),
+            permaUrl: text(raw.perma_url),
+          };
+        })
+        .filter((item) => item.id && item.title);
+    },
+    force,
+  );
+}
+
+export async function getTrending(force = false): Promise<MediaCard[]> {
+  return cached(
+    'trending',
+    async () => {
+      const data = await callApi({ __call: 'content.getTrending' });
+      return asList(data)
+        .map((raw): MediaCard | null => {
+          const details = (raw.details ?? {}) as Record<string, any>;
+          const kind = raw.type === 'playlist' ? 'playlist' : raw.type === 'song' ? 'song' : 'album';
+          const artwork = upscaleArtwork(text(details.image));
+
+          if (kind === 'playlist') {
+            const id = String(details.listid ?? '');
+            if (!id) return null;
+            const songCount = Number(details.song_count ?? 0);
+            return {
+              kind,
+              id,
+              title: text(details.listname),
+              subtitle: songCount > 0 ? `${songCount} songs` : 'Playlist',
+              artwork,
+              permaUrl: text(details.perma_url),
+            };
+          }
+
+          if (kind === 'song') {
+            if (!isPlayableSong(details)) return null;
+            const track = mapTrack(details);
+            return {
+              kind,
+              id: track.id,
+              title: track.title,
+              subtitle: track.artist,
+              artwork,
+              permaUrl: track.permaUrl ?? '',
+              track,
+            };
+          }
+
+          const id = String(details.albumid ?? '');
+          if (!id) return null;
+          const artistName = text(details.artist?.name) || text(details.secondary_subtitle);
+          const songCount = Number(details.song_count ?? 0);
+          return {
+            kind,
+            id,
+            title: text(details.title),
+            subtitle: artistName ? `${artistName} · ${songCount} songs` : `${songCount} songs`,
+            artwork,
+            permaUrl: text(details.perma_url),
+          };
+        })
+        .filter((item): item is MediaCard => item !== null && item.title.length > 0);
+    },
+    force,
+  );
+}
+
+export async function getPlaylistTracks(listid: string, force = false): Promise<Playlist> {
+  return cached(
+    `playlist:${listid}`,
+    async () => {
+      const data = await callApi({
+        __call: 'playlist.getDetails',
+        listid,
+        cc: getCountry().toLowerCase(),
+      });
+      const songs: Record<string, any>[] = Array.isArray(data.songs) ? data.songs : [];
+      return {
+        id: listid,
+        title: text(data.listname) || text(data.title) || 'Playlist',
+        artist: text(data.username) || text(data.firstname),
+        artwork: upscaleArtwork(text(data.image)),
+        tracks: songs.filter(isPlayableSong).map(mapTrack),
+      };
+    },
+    force,
+  );
+}
+
+/**
+ * JioSaavn ignores language params on the feed endpoints, so the only way to
+ * get language-scoped playlists is to search for them — results come back
+ * tagged with a `language` field we can filter on.
+ */
+export async function searchPlaylists(query: string, limit = 12): Promise<MediaCard[]> {
+  const data = await callApi({
+    __call: 'search.getPlaylistResults',
+    q: query,
+    n: String(limit),
+    p: '1',
+  });
+  const results: Record<string, any>[] = Array.isArray(data.results) ? data.results : [];
+  return results
+    .map((raw): MediaCard => {
+      const count = Number(raw.count ?? 0);
+      const owner = text(raw.firstname).trim();
+      return {
+        kind: 'playlist',
+        id: String(raw.listid ?? ''),
+        title: text(raw.listname),
+        subtitle: owner ? `${owner} · ${count} songs` : `${count} songs`,
+        artwork: upscaleArtwork(text(raw.image)),
+        permaUrl: text(raw.perma_url),
+        language: text(raw.language),
+      };
+    })
+    .filter((item) => item.id && item.title);
+}
+
+const LANGUAGE_QUERIES = ['top charts', 'hit songs', 'new songs', 'romantic songs'];
+
+/**
+ * Builds the language-scoped shelf for the home page from several targeted
+ * searches, merged and de-duplicated. `language` is a display label such as
+ * "Telugu" — results whose own `language` tag doesn't match are dropped when
+ * at least one matching result exists, so mixed-language searches degrade
+ * gracefully instead of returning an empty shelf.
+ */
+export async function getLanguagePlaylists(language: string, force = false): Promise<MediaCard[]> {
+  const key = `language:${language.toLowerCase()}`;
+  return cached(
+    key,
+    async () => {
+      const queries = LANGUAGE_QUERIES.map((suffix) => `${language} ${suffix}`);
+      const settled = await Promise.allSettled(
+        queries.map((query) => searchPlaylists(query, 8)),
+      );
+
+      const seen = new Set<string>();
+      const merged: MediaCard[] = [];
+      for (const result of settled) {
+        if (result.status !== 'fulfilled') continue;
+        for (const item of result.value) {
+          if (seen.has(item.id)) continue;
+          seen.add(item.id);
+          merged.push(item);
+        }
+      }
+
+      const target = language.toLowerCase();
+      const matching = merged.filter(
+        (item) => (item.language ?? '').toLowerCase() === target,
+      );
+      return matching.length > 0 ? matching.slice(0, 12) : merged.slice(0, 12);
+    },
+    force,
+  );
+}
+
+const SONG_QUERIES = ['top songs', 'hit songs', 'trending songs', 'new songs'];
+
+const ALL_TRENDING_QUERIES = ['trending songs', 'viral songs'];
+
+/**
+ * Language-scoped trending songs for the home page, built from several
+ * targeted song searches merged and de-duplicated. `language` is a display
+ * label such as "Telugu" — a track counts as matching when its own language
+ * tag says so, or when its title/artist is written in that language's script
+ * (search rows often ship no tag at all). No unfiltered fallback: an empty
+ * result hides the shelf rather than showing another language's songs.
+ */
+export async function getLanguageTrendingSongs(language: string, force = false): Promise<Track[]> {
+  const key = `lang-songs-v3:${language.toLowerCase()}`;
+  return cached(
+    key,
+    async () => {
+      const queries = SONG_QUERIES.map((suffix) => `${language} ${suffix}`);
+      const settled = await Promise.allSettled(queries.map((query) => searchTracks(query, 20)));
+
+      const failures = settled.filter(
+        (result): result is PromiseRejectedResult => result.status === 'rejected',
+      );
+      if (failures.length === settled.length && failures.length > 0) {
+        throw failures[0].reason instanceof Error
+          ? failures[0].reason
+          : new Error('Could not load trending songs.');
+      }
+
+      const deduper = createDeduper();
+      const merged: Track[] = [];
+      for (const result of settled) {
+        if (result.status !== 'fulfilled') continue;
+        for (const track of result.value) {
+          if (!matchesLanguage(track, language)) continue;
+          if (!deduper.accept(track)) continue;
+          merged.push(track);
+        }
+      }
+
+      return merged.slice(0, 20);
+    },
+    force,
+  );
+}
+
+/**
+ * Trending songs across *every* language — the global counterpart to the
+ * language-scoped shelf. Built from two broad queries whose results together
+ * span a dozen languages ("trending songs" carries the Indian-language charts,
+ * "viral songs" adds the long tail: Malayalam, Bhojpuri, Gujarati, Marathi,
+ * Korean); narrower phrasings collapse to Hindi or English only.
+ *
+ * No language filtering here by design — a mixed row is the point. Duplicate
+ * recordings collapse via the recording-level deduper, the same rule search
+ * and playlists use.
+ */
+export async function getAllTrendingSongs(force = false): Promise<Track[]> {
+  return cached(
+    'all-trending-v1',
+    async () => {
+      const settled = await Promise.allSettled(
+        ALL_TRENDING_QUERIES.map((query) => searchTracks(query, 20)),
+      );
+
+      const failures = settled.filter(
+        (result): result is PromiseRejectedResult => result.status === 'rejected',
+      );
+      if (failures.length === settled.length && failures.length > 0) {
+        throw failures[0].reason instanceof Error
+          ? failures[0].reason
+          : new Error('Could not load trending songs.');
+      }
+
+      const deduper = createDeduper();
+      const merged: Track[] = [];
+      for (const result of settled) {
+        if (result.status !== 'fulfilled') continue;
+        for (const track of result.value) {
+          if (!deduper.accept(track)) continue;
+          merged.push(track);
+        }
+      }
+
+      return merged.slice(0, 20);
+    },
+    force,
+  );
+}
+
+export function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}

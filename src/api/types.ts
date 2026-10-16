@@ -1,0 +1,35 @@
+export type MusicSource = 'jiosaavn' | 'youtube';
+
+interface BaseTrack {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  artwork: string;
+  duration: number;
+  permaUrl?: string;
+  /** Lifetime plays on the source platform — JioSaavn `play_count`, YouTube `NNN plays`. */
+  playCount?: number;
+  /** Release year — JioSaavn `year`. YouTube rows carry none, stays undefined. */
+  year?: string;
+  /** JioSaavn `has_lyrics` flag — marks rows that carry lyrics on JioSaavn. */
+  hasLyrics?: boolean;
+  /**
+   * JioSaavn's own language tag from its API rows (e.g. `'Telugu'`), matching
+   * the labels in `LANGUAGES`. YouTube rows carry no language metadata — for
+   * them this stays undefined and the ranker falls back to script detection.
+   */
+  language?: string;
+}
+
+export interface JiosaavnTrack extends BaseTrack {
+  source: 'jiosaavn';
+  encryptedMediaUrl: string;
+}
+
+export interface YoutubeTrack extends BaseTrack {
+  source: 'youtube';
+  videoId: string;
+}
+
+export type Track = JiosaavnTrack | YoutubeTrack;

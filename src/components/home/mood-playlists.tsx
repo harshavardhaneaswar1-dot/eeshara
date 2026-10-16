@@ -1,0 +1,95 @@
+import { Image } from 'expo-image';
+import { SymbolView } from 'expo-symbols';
+import { StyleSheet, Text, View } from 'react-native';
+
+import { PressableScale } from '@/components/pressable-scale';
+import type { MoodCard } from '@/hooks/use-mood-playlists';
+import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { thumbArtwork } from '@/utils/thumb-artwork';
+
+import { ShelfList } from './shelf';
+
+const CARD_WIDTH = 132;
+
+type MoodPlaylistsProps = {
+  cards: MoodCard[];
+  onPressMood: (card: MoodCard) => void;
+};
+
+/**
+ * Horizontal row of mood cards — cover art with the mood label under it. The
+ * label is the curated mood name ("Romantic"), not the playlist's own title,
+ * so the shelf reads the same regardless of which playlist backs a mood.
+ */
+export function MoodPlaylists({ cards, onPressMood }: MoodPlaylistsProps) {
+  if (cards.length === 0) return null;
+
+  return (
+    <ShelfList
+      data={cards}
+      keyExtractor={(card) => card.key}
+      artworkOf={(card) => card.artwork}
+      renderItem={({ item }) => (
+        <PressableScale
+          onPress={() => onPressMood(item)}
+          style={styles.card}
+          accessibilityRole="button"
+          accessibilityLabel={`${item.label} playlist — ${item.title}`}>
+          {item.artwork ? (
+            <Image
+              source={{ uri: thumbArtwork(item.artwork) }}
+              style={styles.art}
+              contentFit="cover"
+              transition={150}
+              cachePolicy="memory-disk"
+            />
+          ) : (
+            <View style={[styles.art, styles.artFallback]}>
+              <SymbolView
+                name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
+                size={24}
+                tintColor={colors.textSecondary}
+              />
+            </View>
+          )}
+          <Text numberOfLines={1} style={styles.label}>
+            {item.label}
+          </Text>
+          <Text numberOfLines={1} style={styles.caption}>
+            {item.title}
+          </Text>
+        </PressableScale>
+      )}
+      itemSize={CARD_WIDTH}
+    />
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    width: CARD_WIDTH,
+    gap: 2,
+  },
+  art: {
+    width: CARD_WIDTH,
+    height: CARD_WIDTH,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceRaised,
+    marginBottom: spacing.sm,
+  },
+  artFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.hairline,
+  },
+  label: {
+    ...type.body,
+    fontFamily: fonts.bodyMedium,
+    color: colors.text,
+  },
+  caption: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+  },
+});

@@ -1,0 +1,158 @@
+import { StyleSheet, Text, View } from 'react-native';
+
+import type { Track } from '@/api/types';
+import { PressableScale } from '@/components/pressable-scale';
+import { colors, fonts, spacing, type } from '@/constants/tokens';
+import { usePlaylistTracks } from '@/hooks/use-playlist-tracks';
+import type { SavedPlaylist } from '@/state/playlists';
+
+import { TrackCard, SQUARE_CARD_WIDTH } from './cards';
+import { EmptyBlock } from './empty-block';
+import { ShelfList } from './shelf';
+import { SkeletonShelf } from './skeleton-shelf';
+
+type SavedPlaylistsShelfProps = {
+  playlists: SavedPlaylist[];
+  onPressPlaylist: (playlist: SavedPlaylist) => void;
+  onPlayTrack: (track: Track) => void;
+};
+
+/**
+ * One row per saved playlist: the playlist's own title as a section header,
+ * with its songs scrolling horizontally underneath — the same TrackCard row
+ * the Trending shelves use, so tapping a song plays it. Tracks load lazily
+ * per row and cache across re-renders; a row that fails shows a retry
+ * instead of taking the section down. Hidden entirely when nothing is saved.
+ */
+export function SavedPlaylistsShelf({
+  playlists,
+  onPressPlaylist,
+  onPlayTrack,
+}: SavedPlaylistsShelfProps) {
+  if (playlists.length === 0) return null;
+
+  return (
+    <View style={styles.list}>
+      {playlists.map((playlist) => (
+        <SavedPlaylistRow
+          key={playlist.id}
+          playlist={playlist}
+          onPressPlaylist={onPressPlaylist}
+          onPlayTrack={onPlayTrack}
+        />
+      ))}
+    </View>
+  );
+}
+
+function SavedPlaylistRow({
+  playlist,
+  onPressPlaylist,
+  onPlayTrack,
+}: {
+  playlist: SavedPlaylist;
+  onPressPlaylist: (playlist: SavedPlaylist) => void;
+  onPlayTrack: (track: Track) => void;
+}) {
+  const { tracks, status, error, retry } = usePlaylistTracks(playlist);
+
+  return (
+    <View style={styles.row}>
+      {/* Lighter than SectionHeader on purpose — the section already has its
+          own "All Saved Playlists" display header, so a second one here would
+          read as two headings fighting each other. */}
+      <View style={styles.header}>
+        <View style={styles.titleWrap}>
+          <Text numberOfLines={1} style={styles.title}>
+            {playlist.title}
+          </Text>
+          {playlist.count > 0 && (
+            <Text numberOfLines={1} style={styles.caption}>
+              {playlist.count} songs
+            </Text>
+          )}
+        </View>
+        <PressableScale
+          onPress={() => onPressPlaylist(playlist)}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={`See all — ${playlist.title}`}>
+          <Text style={styles.link}>See all</Text>
+        </PressableScale>
+      </View>
+
+      {status === 'loading' && <SkeletonShelf />}
+
+      {status === 'error' && (
+        <EmptyBlock
+          tone="danger"
+          icon={{
+            ios: 'wifi.exclamationmark',
+            android: 'signal_wifi_statusbar_connected_no_internet_4',
+            web: 'cloud_off',
+          }}
+          title="Couldn't load songs"
+          body={error ?? 'Check your connection and try again.'}
+          actionLabel="Try again"
+          onAction={retry}
+        />
+      )}
+
+      {status === 'ready' && tracks.length > 0 && (
+        <ShelfList
+          data={tracks}
+          keyExtractor={(track, index) => `${track.id}-${index}`}
+          artworkOf={(track) => track.artwork}
+          renderItem={({ item }) => (
+            <TrackCard track={item} onPress={() => onPlayTrack(item)} />
+          )}
+          itemSize={SQUARE_CARD_WIDTH}
+        />
+      )}
+
+      {status === 'ready' && tracks.length === 0 && (
+        <EmptyBlock
+          icon={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
+          title="No songs here yet"
+          body="This playlist came back empty."
+        />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  list: {
+    gap: spacing.xl,
+  },
+  row: {
+    // Paces the playlist header against its song row; rows themselves are
+    // spaced by the list gap above.
+    gap: 0,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+    marginBottom: spacing.md,
+  },
+  titleWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  title: {
+    ...type.heading,
+    color: colors.text,
+  },
+  caption: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+  },
+  link: {
+    ...type.bodySm,
+    fontFamily: fonts.bodySemiBold,
+    color: colors.accent,
+    paddingBottom: 2,
+  },
+});

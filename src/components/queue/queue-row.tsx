@@ -1,0 +1,227 @@
+import { Image } from 'expo-image';
+import { SymbolView } from 'expo-symbols';
+import { memo, useCallback } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { Swipeable } from 'react-native-gesture-handler';
+import Sortable from 'react-native-sortables';
+
+import { formatTime } from '@/api/jiosaavn';
+import type { Track } from '@/api/types';
+import { PressableScale } from '@/components/pressable-scale';
+import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { haptics } from '@/utils/haptics';
+import { rowArtwork } from '@/utils/thumb-artwork';
+
+/**
+ * Fixed row height. Sortable.Flex needs every child to report the same
+ * measured height so it can resolve drop targets, so this stays constant — no
+ * variable-height artwork, no wrapping meta lines.
+ */
+export const QUEUE_ROW_HEIGHT = 64;
+
+const GRIP = 28;
+
+type QueueRowProps = {
+  track: Track;
+  /** Absolute position in the play order — tap plays this index. */
+  index: number;
+  /** 0-based position among upcoming songs (removeFromQueue counts forward
+   *  from the current one). Played and current rows get none, so they render
+   *  without the swipe wrapper and can't be removed. */
+  tailIndex?: number;
+  /** Stable callbacks from the player context. Passed as props instead of
+   *  inline closures so memo can bail for rows a change didn't touch. */
+  onPlay: (index: number) => void;
+  onRemove: (tailIndex: number) => void;
+  /** The playing row gets the accent card treatment. */
+  isCurrent?: boolean;
+  /** Played rows are dimmed. */
+  isPlayed?: boolean;
+};
+
+function QueueRowImpl({
+  track,
+  index,
+  tailIndex,
+  onPlay,
+  onRemove,
+  isCurrent,
+  isPlayed,
+}: QueueRowProps) {
+  // Row-local handlers keyed off the primitives above: stable as long as this
+  // row's index didn't move, which is exactly when the row must re-render.
+  const handlePress = useCallback(() => onPlay(index), [onPlay, index]);
+  const handleRemove = useCallback(() => {
+    if (tailIndex === undefined) return;
+    haptics.medium();
+    onRemove(tailIndex);
+  }, [onRemove, tailIndex]);
+
+  const content = (
+    <View
+      style={[
+        styles.rowWrap,
+        isCurrent && styles.rowWrapCurrent,
+        isPlayed && styles.rowWrapPlayed,
+      ]}>
+      <PressableScale
+        onPress={handlePress}
+        style={styles.row}
+        accessibilityRole="button"
+        accessibilityLabel={
+          isCurrent ? `Playing now: ${track.title} by ${track.artist}` : `Play ${track.title} by ${track.artist}`
+        }>
+        {track.artwork ? (
+          <Image
+            source={{ uri: rowArtwork(track.artwork) }}
+            style={styles.art}
+            contentFit="cover"
+            transition={150}
+            cachePolicy="memory-disk"
+          />
+        ) : (
+          <View style={[styles.art, styles.artFallback]}>
+            <SymbolView
+              name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
+              size={18}
+              tintColor={colors.textSecondary}
+            />
+          </View>
+        )}
+
+        <View style={styles.meta}>
+          <Text numberOfLines={1} style={styles.title}>
+            {track.title}
+          </Text>
+          <Text numberOfLines={1} style={styles.artist}>
+            {track.artist}
+            {track.year ? ` • ${track.year}` : ''}
+          </Text>
+        </View>
+
+        <Text style={styles.duration}>{formatTime(track.duration)}</Text>
+      </PressableScale>
+
+      {/* Drag handle on the right. `customHandle` on Sortable.Flex means this
+          is the only place a drag can start, so tap-to-play stays untouched.
+          Every row's grip is live, including the current song — the highlight
+          follows by object identity. */}
+      <Sortable.Handle style={styles.grip}>
+        <SymbolView
+          name={{ ios: 'line.3.horizontal', android: 'drag_handle', web: 'drag_handle' }}
+          size={16}
+          tintColor={isCurrent ? colors.accent : colors.textSecondary}
+        />
+      </Sortable.Handle>
+    </View>
+  );
+
+  // Upcoming rows swipe to remove; played and current rows have no tailIndex
+  // and render bare. The trash reveals underneath as you pull — a full swipe
+  // either way fires the removal the moment the release commits (WillOpen),
+  // not after the panel's open spring settles (Open), so the list starts
+  // closing the gap immediately. Short swipes spring back.
+  if (tailIndex === undefined) return content;
+  return (
+    <Swipeable
+      renderLeftActions={renderTrash}
+      renderRightActions={renderTrash}
+      onSwipeableWillOpen={handleRemove}>
+      {content}
+    </Swipeable>
+  );
+}
+
+function renderTrash() {
+  return (
+    <View style={styles.trash} accessibilityElementsHidden>
+      <SymbolView
+        name={{ ios: 'trash', android: 'delete_outline', web: 'delete_outline' }}
+        size={20}
+        tintColor={colors.danger}
+      />
+    </View>
+  );
+}
+
+export const QueueRow = memo(QueueRowImpl);
+
+const styles = StyleSheet.create({
+  rowWrap: {
+    height: QUEUE_ROW_HEIGHT,
+    // Fill the sortable slot — without this the card sizes to its content,
+    // which is why rows rendered at varying widths.
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.sm,
+    // Card border — the gap between rows (rowGap on Sortable.Flex) is what
+    // makes each row read as a distinct card while dragging.
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  rowWrapCurrent: {
+    backgroundColor: colors.accentFaint,
+    borderColor: colors.accentBorder,
+  },
+  rowWrapPlayed: {
+    opacity: 0.55,
+  },
+  trash: {
+    width: 88,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.dangerSoft,
+    borderRadius: radius.sm,
+  },
+  grip: {
+    width: GRIP,
+    // Track the parent instead of the fixed constant: the 1px border shrinks
+    // the content box, and fixed heights would overflow it by 2px.
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    // Duration now sits directly left of the grip, so keep a clean gap.
+    marginLeft: spacing.xs,
+  },
+  row: {
+    flex: 1,
+    height: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  art: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.xs,
+    backgroundColor: colors.surface,
+  },
+  artFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.hairline,
+  },
+  meta: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  title: {
+    ...type.body,
+    fontFamily: fonts.bodySemiBold,
+    color: colors.text,
+  },
+  artist: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+  },
+  duration: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+    fontVariant: ['tabular-nums'],
+  },
+});
