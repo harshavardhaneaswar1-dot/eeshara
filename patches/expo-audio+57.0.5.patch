@@ -86,7 +86,7 @@ index 86880d9..694478e 100644
  
  enum class InterruptionMode(val value: String) : Enumerable {
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-index 196a5d5..82991ff 100644
+index 196a5d5..a24a892 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 @@ -90,6 +90,10 @@ class AudioControlsService : MediaSessionService() {
@@ -175,7 +175,7 @@ index 196a5d5..82991ff 100644
 +        // Repeat mode is owned by JS for the same reason: the real ExoPlayer
 +        // holds a single item, so applying REPEAT_MODE_ALL to it directly would
 +        // do nothing useful. Forward the requested mode as a plain string.
-+        override fun setRepeatModeEnabled(repeatMode: Int) {
++        override fun setRepeatMode(repeatMode: Int) {
 +          val mode = when (repeatMode) {
 +            Player.REPEAT_MODE_ONE -> "one"
 +            Player.REPEAT_MODE_ALL -> "all"
