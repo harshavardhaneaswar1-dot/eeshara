@@ -276,6 +276,15 @@ function endpointVideoType(endpoint: Record<string, any> | undefined): string | 
   return raw.replace(/^MUSIC_VIDEO_TYPE_/, '') || null;
 }
 
+/**
+ * Case- and whitespace-insensitive equality. A byline that just echoes the
+ * title carries no album, so the two read as the same string here.
+ */
+function sameText(left: string, right: string): boolean {
+  const fold = (value: string) => value.toLowerCase().replace(/\s+/g, ' ').trim();
+  return fold(left) === fold(right);
+}
+
 function mapItem(item: Record<string, any>, keepNonMusic = true): YoutubeTrack | null {
   const columns: any[][] = (item.flexColumns ?? []).map(
     (column: any) => column?.musicResponsiveListItemFlexColumnRenderer?.text?.runs ?? [],
@@ -304,7 +313,10 @@ function mapItem(item: Record<string, any>, keepNonMusic = true): YoutubeTrack |
       ?.accessibilityPlayData?.accessibilityData?.label ?? '';
   const segments = subtitleSegments(subtitleRuns, type !== null);
   const artist = segments[0] || parseArtistLabel(label, title) || 'Unknown artist';
-  const album = segments[1] ?? '';
+  // Single-segment rows repeat the title in the byline slot — storing that as
+  // the album would show the song name twice.
+  const albumSegment = segments[1] ?? '';
+  const album = sameText(albumSegment, title) ? '' : albumSegment;
 
   const thumbnails: any[] = item?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ?? [];
   const lastThumb = thumbnails[thumbnails.length - 1];
@@ -632,6 +644,20 @@ function panelAlbum(segments: string[]): string {
 }
 
 /**
+ * Queue artwork. Panel thumbnails are the biggest `wN-hN` frame unless the row
+ * only carries the legacy `…default.jpg` names, which have no crop params —
+ * and `hqdefault` is a 4:3 letterbox, so those rows take the square 320px
+ * `mqdefault` instead.
+ */
+function panelArtwork(url: string): string {
+  if (/w\d+-h\d+/.test(url)) return url.replace(/w\d+-h\d+/, 'w544-h544');
+  if (/[^/]*(?:hq|mq|sd|maxres)?default\.jpg$/.test(url)) {
+    return url.replace(/[^/]+$/, 'mqdefault.jpg');
+  }
+  return url;
+}
+
+/**
  * One row of the "Up next" queue. Its byline reads `Artist • Album • Year`,
  * the same segment layout the songs search filter writes, so the splitter
  * built for search reads it unchanged; the runtime lives in `lengthText`
@@ -659,10 +685,7 @@ function mapPanelItem(item: Record<string, any>): YoutubeTrack | null {
     title,
     artist: segments[0] || 'Unknown artist',
     album: panelAlbum(segments),
-    artwork:
-      typeof lastThumb?.url === 'string'
-        ? lastThumb.url.replace(/w\d+-h\d+/, 'w544-h544')
-        : '',
+    artwork: typeof lastThumb?.url === 'string' ? panelArtwork(lastThumb.url) : '',
     duration: toSeconds(runsText(item?.lengthText)),
     ...(videoType ? { musicVideoType: videoType } : null),
   };
@@ -757,6 +780,13 @@ export async function resolveYouTubeStream(
     }
     lastError = data?.playabilityStatus?.reason || `Playback unavailable (${status ?? 'unknown error'}).`;
     if (status === 'LOGIN_REQUIRED' && attempt === 0) {
+      visitorData = null;
+      continue;
+    }
+    // Any other non-OK answer on the first attempt gets one retry with a fresh
+    // token too — a stale visitor token surfaces as an opaque error status, and
+    // bailing here is what left the loop below with nothing to retry.
+    if (attempt === 0) {
       visitorData = null;
       continue;
     }

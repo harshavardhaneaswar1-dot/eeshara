@@ -16,9 +16,29 @@ const PREVIEW_LIMIT = 30;
 
 /** Shared across rows so re-renders and duplicate entries never refetch. */
 const requestCache = new Map<string, Promise<Track[]>>();
+/** Serialized size of each resolved preview — a real byte count for the inspector. */
+const requestBytes = new Map<string, number>();
+
+/**
+ * Ceiling on resident playlists. The map has no TTL (a preview stays valid for
+ * the session), so without a cap every playlist opened in a long listening run
+ * holds 30 track objects for as long as the app lives. Insertion order is
+ * preserved, so dropping the front evicts the least recently *inserted* entry.
+ */
+const MAX_CACHE_ENTRIES = 30;
 
 function cacheKey(playlist: SavedPlaylist): string {
   return `${playlist.source}:${playlist.refId}`;
+}
+
+/** Drops the oldest insertions until the cache is back inside its bound. */
+function pruneCache(keep: string): void {
+  for (const oldest of requestCache.keys()) {
+    if (requestCache.size <= MAX_CACHE_ENTRIES) break;
+    if (oldest === keep) continue;
+    requestCache.delete(oldest);
+    requestBytes.delete(oldest);
+  }
 }
 
 function loadTracks(playlist: SavedPlaylist): Promise<Track[]> {
@@ -28,21 +48,33 @@ function loadTracks(playlist: SavedPlaylist): Promise<Track[]> {
     request =
       playlist.source === 'youtube'
         ? getYouTubePlaylist(playlist.refId, PREVIEW_LIMIT).then((list) => list.tracks)
-        : getPlaylistTracks(playlist.refId).then((list) => list.tracks);
+        : // JioSaavn hands back the whole playlist — the preview row is still
+          // PREVIEW_LIMIT songs, same ceiling the YouTube branch passes.
+          getPlaylistTracks(playlist.refId).then((list) => list.tracks.slice(0, PREVIEW_LIMIT));
     requestCache.set(key, request);
-    // Failures aren't worth caching — a retry should hit the network again.
-    request.catch(() => requestCache.delete(key));
+    request.then(
+      (tracks) => requestBytes.set(key, JSON.stringify(tracks).length),
+      // Failures aren't worth caching — a retry should hit the network again.
+      () => {
+        requestCache.delete(key);
+        requestBytes.delete(key);
+      },
+    );
+    pruneCache(key);
   }
   return request;
 }
 
 /** JS-cache inventory for the cache inspector screen. */
 export function playlistPreviewCacheStats(): { entries: number; bytes: number } {
-  return { entries: requestCache.size, bytes: requestCache.size * 30 * 500 };
+  let bytes = 0;
+  for (const size of requestBytes.values()) bytes += size;
+  return { entries: requestCache.size, bytes };
 }
 
 export function clearPlaylistPreviewCache(): void {
   requestCache.clear();
+  requestBytes.clear();
 }
 
 /**

@@ -32,7 +32,7 @@ const ALLOWED_HOSTS = new Set([
 function cors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type,X-Goog-Visitor-Id');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type,X-Goog-Visitor-Id,X-YouTube-Client-Name,X-YouTube-Client-Version');
   res.setHeader('Access-Control-Max-Age', '600');
 }
 

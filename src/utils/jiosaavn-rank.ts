@@ -52,12 +52,24 @@ const TOP_ARTISTS = [
 
 const TOP_ARTIST_NORM = TOP_ARTISTS.map((name) => normalizeText(name));
 
+/**
+ * Credits matched as a whole word instead of a substring: `mano` alone is a
+ * common name, so plain substring matching also lifted Manoj, Manorama and
+ * Manoranjan rows. The multi-word credits keep the substring rule — it is
+ * what lets `ar rahman` catch `A.R. Rahman`.
+ */
+const WHOLE_WORD_ONLY = new Set(['mano']);
+
 /** Index into TOP_ARTISTS for the row's credit, or -1. */
 function topArtistIndex(artist: string): number {
   const credit = normalizeText(artist);
   if (!credit) return -1;
+  const padded = ` ${credit} `;
   for (let i = 0; i < TOP_ARTIST_NORM.length; i += 1) {
-    if (credit.includes(TOP_ARTIST_NORM[i])) return i;
+    const name = TOP_ARTIST_NORM[i];
+    if (WHOLE_WORD_ONLY.has(name)) {
+      if (padded.includes(` ${name} `)) return i;
+    } else if (credit.includes(name)) return i;
   }
   return -1;
 }

@@ -20,8 +20,6 @@ import { registerReset } from '@/state/reset';
 import {
   activateForLockScreen,
   addRemoteControlListeners,
-  setSessionRepeat,
-  setSessionShuffle,
   updateLockScreenMetadata,
 } from '@/utils/expo-audio-notification';
 
@@ -201,7 +199,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // listRef assignment below syncs this too.
   const [order, setOrder] = useState<Track[]>([]);
   const [upNextIndex, setUpNextIndex] = useState(0);
-  const [shuffle, setShuffle] = useState(false);
+  const [shuffle, setShuffleState] = useState(false);
   const [repeat, setRepeat] = useState<RepeatMode>('off');
   const [sleepUntil, setSleepUntil] = useState<number | null>(null);
   const [sleepEndOfTrack, setSleepEndOfTrackState] = useState(false);
@@ -224,8 +222,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const finishedRef = useRef(false);
   const sleepEndOfTrackRef = useRef(false);
   // Latest audio status for the stall watchdog (synced below, never read
-  // during render).
-  const statusRef = useRef({ playing: false, currentTime: 0 });
+  // during render). `seq` is the seqRef epoch this sample belongs to, and stays
+  // null between startTrack and the moment the new source is actually installed
+  // — until then the 1 Hz tick still reports the previous song, and a stale
+  // currentTime>0 would make the flow sampler judge the new song by the old
+  // one's timing (and seek its fresh source to the old position).
+  const statusRef = useRef<{ seq: number | null; playing: boolean; currentTime: number }>({
+    seq: null,
+    playing: false,
+    currentTime: 0,
+  });
   // True while a stall should surface as an error: set on auto-play, cleared
   // on any user pause/stop/skip so an intentional pause never reads as stuck.
   const expectPlayingRef = useRef(false);
@@ -247,7 +253,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    statusRef.current = { playing: status.playing, currentTime: status.currentTime };
+    // Drop ticks while no source is armed for the current epoch — they belong
+    // to the previous track and would resurrect the position startTrack reset.
+    if (statusRef.current.seq === null) return;
+    const seq = seqRef.current;
+    statusRef.current = { seq, playing: status.playing, currentTime: status.currentTime };
   }, [status.playing, status.currentTime]);
 
   // The notification shows 00:00 until media3 knows the duration. `play()`
@@ -272,30 +282,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   }, [player, status.duration, track]);
 
-  // Mirror shuffle/repeat into the notification. media3 reads these from the
-  // underlying player, so the native patch forwards them; without it both
-  // calls are no-ops and the notification simply omits the toggles.
-  const shuffleRemoteRef = useRef(shuffle);
-  useEffect(() => {
-    if (!supportsBackgroundService || shuffleRemoteRef.current === shuffle) return;
-    shuffleRemoteRef.current = shuffle;
-    try {
-      setSessionShuffle(player, shuffle);
-    } catch {
-      // not supported without the native patch
-    }
-  }, [player, shuffle]);
-
-  const repeatRemoteRef = useRef(repeat);
-  useEffect(() => {
-    if (!supportsBackgroundService || repeatRemoteRef.current === repeat) return;
-    repeatRemoteRef.current = repeat;
-    try {
-      setSessionRepeat(player, repeat);
-    } catch {
-      // not supported without the native patch
-    }
-  }, [player, repeat]);
+  // Shuffle/repeat are deliberately NOT mirrored onto the native player. media3
+  // reads both from the underlying player, but the queue lives in JS — the
+  // native timeline holds exactly one item. REPEAT_MODE_ALL/ONE on a one-item
+  // timeline makes ExoPlayer re-seek to the default position instead of
+  // reaching STATE_ENDED, so `status.didJustFinish` never fires and
+  // advanceOnFinish — the only sequencing handler — never runs, leaving
+  // "repeat all" looping a single song forever. JS state stays the single
+  // source of truth; the notification's own toggles are handled in onShuffle
+  // and onRepeat below.
 
   useEffect(() => {
     let cancelled = false;
@@ -346,8 +341,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setPhase('loading');
       setError(null);
       // New song starts silent: without this the FLOW_GOOD_MS gate reads the
-      // previous song's currentTime>0 and misjudges the network.
-      statusRef.current = { playing: false, currentTime: 0 };
+      // previous song's currentTime>0 and misjudges the network. Left unarmed
+      // (seq: null) so the sync effect keeps dropping the previous song's ticks
+      // until the new source is really in place.
+      statusRef.current = { seq: null, playing: false, currentTime: 0 };
       // Superseded stall timeouts must never fire into the new song.
       if (stallTimerRef.current !== null) {
         clearTimeout(stallTimerRef.current);
@@ -417,6 +414,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               .then(() => player.play())
               .then(() => {
                 if (seq !== seqRef.current) return;
+                // The new source is installed: arm the status ref so ticks are
+                // accepted again. Everything before this point was still the
+                // previous song.
+                statusRef.current = { seq, playing: false, currentTime: 0 };
                 if (supportsBackgroundService) {
                   try {
                     // `player.play()` resolves before the source finishes
@@ -601,7 +602,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const current = trackRef.current;
     const at = current ? nextList.indexOf(current) : 0;
     indexRef.current = Math.max(at, 0);
-    setUpNext(nextList.slice(1));
+    setUpNext(nextList.slice(indexRef.current + 1));
     setUpNextIndex(indexRef.current);
   }, []);
 
@@ -620,7 +621,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const current = trackRef.current;
     const at = current ? nextList.indexOf(current) : 0;
     indexRef.current = Math.max(at, 0);
-    setUpNext(nextList.slice(1));
+    setUpNext(nextList.slice(indexRef.current + 1));
     setUpNextIndex(indexRef.current);
   }, []);
 
@@ -697,13 +698,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setUpNextIndex(0);
   }, []);
 
-  const toggleShuffle = useCallback(() => {
-    const enabling = !shuffleRef.current;
-    shuffleRef.current = enabling;
-    setShuffle(enabling);
+  // Absolute shuffle state. The notification's shuffle button is a real player
+  // command (`setShuffleModeEnabled`), so it sends a SET rather than a toggle —
+  // flipping on every press would leave the icon and the queue disagreeing.
+  // Re-ordering a live shuffle, or restoring the pre-shuffle order, only makes
+  // sense when the mode actually changes.
+  const setShuffle = useCallback((enabled: boolean) => {
+    if (enabled === shuffleRef.current) return;
+    shuffleRef.current = enabled;
+    setShuffleState(enabled);
     const current = trackRef.current;
     if (!current) return;
-    if (enabling) {
+    if (enabled) {
       const pool = listRef.current.filter((t) => t.id !== current.id);
       unshuffledRef.current = [...pool];
       for (let i = pool.length - 1; i > 0; i -= 1) {
@@ -726,12 +732,32 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setUpNextIndex(0);
   }, []);
 
-  const cycleRepeat = useCallback(() => {
-    const mode: RepeatMode =
-      repeatRef.current === 'off' ? 'all' : repeatRef.current === 'all' ? 'one' : 'off';
+  const toggleShuffle = useCallback(() => {
+    setShuffle(!shuffleRef.current);
+  }, [setShuffle]);
+
+  // Absolute repeat mode. The notification's repeat button is a real player
+  // command (`setRepeatModeEnabled`), so it sends a SET rather than a toggle —
+  // cycling on every press would drift from the mode Android just applied.
+  const setRepeatMode = useCallback((mode: RepeatMode) => {
+    if (mode === repeatRef.current) return;
     repeatRef.current = mode;
     setRepeat(mode);
   }, []);
+
+  const cycleRepeat = useCallback(() => {
+    const mode: RepeatMode =
+      repeatRef.current === 'off' ? 'all' : repeatRef.current === 'all' ? 'one' : 'off';
+    setRepeatMode(mode);
+  }, [setRepeatMode]);
+
+  /** Maps the native repeat payload (`'off' | 'all' | 'one'`) onto RepeatMode. */
+  const setRepeatModeFromString = useCallback(
+    (value: string) => {
+      if (value === 'off' || value === 'all' || value === 'one') setRepeatMode(value);
+    },
+    [setRepeatMode],
+  );
 
   // Notification / headset / Bluetooth controls. Without the native patch these
   // events never fire, so the listeners stay inert — the same code starts
@@ -741,11 +767,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const sub = addRemoteControlListeners(player, {
       onNext: () => next(),
       onPrevious: () => previous(),
-      onShuffle: () => toggleShuffle(),
-      onRepeat: () => cycleRepeat(),
+      // Honour the absolute `enabled` the patched command sends; a payload-less
+      // event (older native side) still toggles.
+      onShuffle: (payload?: { enabled?: unknown }) =>
+        payload && typeof payload.enabled === 'boolean'
+          ? setShuffle(payload.enabled)
+          : toggleShuffle(),
+      // Same for repeat, which the patched command reports as a mode string.
+      onRepeat: (payload?: { mode?: unknown }) =>
+        payload && typeof payload.mode === 'string'
+          ? setRepeatModeFromString(payload.mode)
+          : cycleRepeat(),
     });
     return sub.remove;
-  }, [next, player, previous, toggleShuffle, cycleRepeat]);
+  }, [next, player, previous, setShuffle, toggleShuffle, cycleRepeat, setRepeatModeFromString]);
 
   // Track end: nothing else listens for playback ending, so mirror the
   // status flag through a fire-once ref (status.didJustFinish stays true
@@ -873,8 +908,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const togglePlay = useCallback(() => {
+    // Retry restarts the failed song in place. playTrack is the fresh-selection
+    // path: it would throw away the user's queue, rebuild it from offline
+    // recommendations and reset the cursor every time recovery was needed.
     if (phase === 'error' && track) {
-      playTrack(track);
+      startTrack(track);
       return;
     }
     if (status.playing) {
@@ -896,7 +934,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         // play is best-effort
       }
     }
-  }, [phase, track, playTrack, status.playing, player]);
+  }, [phase, track, startTrack, status.playing, player]);
 
   // Stop clears the now-playing track (the mini-player hides).
   const stop = useCallback(() => {
@@ -944,35 +982,59 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [clearHistory, clearQueue, stop],
   );
 
-  const actions: PlayerActions = {
-    playTrack,
-    playFromList,
-    moveOrder,
-    togglePlay,
-    stop,
-    next,
-    previous,
-    toggleShuffle,
-    cycleRepeat,
-    playAt,
-    moveUpNext,
-    addToQueue,
-    playNext,
-    removeFromQueue,
-    clearQueue,
-    seek,
-    setVolume,
-    setSleepTimer,
-    setSleepEndOfTrack,
-    clearSleepTimer,
-    clearHistory,
-  };
-
   // Each slice is memoized separately so a 1 Hz transport tick only wakes
-  // components that actually read playback progress.
-  const actionsValue = useMemo(() => actions, [
-    actions,
-  ]);
+  // components that actually read playback progress. The actions slice is built
+  // here rather than in an object literal above: a literal would be a new
+  // dependency on every render, which changes this memo's identity every render
+  // and hands every usePlayerActions consumer a fresh context value.
+  const actionsValue = useMemo<PlayerActions>(
+    () => ({
+      playTrack,
+      playFromList,
+      moveOrder,
+      togglePlay,
+      stop,
+      next,
+      previous,
+      toggleShuffle,
+      cycleRepeat,
+      playAt,
+      moveUpNext,
+      addToQueue,
+      playNext,
+      removeFromQueue,
+      clearQueue,
+      seek,
+      setVolume,
+      setSleepTimer,
+      setSleepEndOfTrack,
+      clearSleepTimer,
+      clearHistory,
+    }),
+    [
+      playTrack,
+      playFromList,
+      moveOrder,
+      togglePlay,
+      stop,
+      next,
+      previous,
+      toggleShuffle,
+      cycleRepeat,
+      playAt,
+      moveUpNext,
+      addToQueue,
+      playNext,
+      removeFromQueue,
+      clearQueue,
+      seek,
+      setVolume,
+      setSleepTimer,
+      setSleepEndOfTrack,
+      clearSleepTimer,
+      clearHistory,
+    ],
+  );
   const queueValue = useMemo<PlayerQueueState>(
     () => ({ history, upNext, order, upNextIndex, shuffle, repeat }),
     [history, upNext, order, upNextIndex, shuffle, repeat],

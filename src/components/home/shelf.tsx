@@ -1,4 +1,4 @@
-import { FlatList, ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { FlatList, ScrollView, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 import { spacing } from '@/constants/tokens';
 import { useArtworkReporter } from '@/utils/visible-artwork';
@@ -81,13 +81,18 @@ export function ShelfList<Item>({
       getItemLayout={
         itemSize
           ? (_, index) => ({
-              length: itemSize,
+              // Stride must match the rendered pitch exactly: with no
+              // separator, every sibling is `itemSize` plus the `gap` below,
+              // which is also what snapToInterval snaps to.
+              length: itemSize + GAP,
               offset: (itemSize + GAP) * index,
               index,
             })
           : undefined
       }
-      ItemSeparatorComponent={() => <View style={{ width: GAP }} />}
+      // No ItemSeparatorComponent: the content's `gap` already spaces cells,
+      // and Yoga counts a separator between every sibling — pairing the two
+      // tripled the real pitch while snapping still used itemSize + GAP.
       contentContainerStyle={[styles.content, contentStyle]}
     />
   );

@@ -1,5 +1,5 @@
 import { getTrackLyrics } from './jiosaavn';
-import { getLrcLibLyrics, LrclibTimeoutError } from './lrclib';
+import { getLrcLibLyrics } from './lrclib';
 import type { Track } from './types';
 
 /**
@@ -40,7 +40,9 @@ function payloadBytes(payload: LyricsPayload): number {
 }
 
 function cacheKey(track: Track): string {
-  return track.source === 'youtube' ? `yt:${track.id}` : `jio:${track.id}`;
+  // YouTube rows already carry the `yt:` prefix on their id (see youtube.ts),
+  // so prefixing again would key them as `yt:yt:<videoId>`.
+  return track.source === 'youtube' ? track.id : `jio:${track.id}`;
 }
 
 /** LRC timestamps stripped down to readable words, one line per lyric line. */
@@ -86,11 +88,14 @@ export async function getLyrics(track: Track, signal?: AbortSignal): Promise<Lyr
       },
       signal,
     );
-  } catch (error) {
-    // A timeout is neither hit nor miss — return without caching so a later
-    // open retries instead of replaying a recorded miss.
-    if (error instanceof LrclibTimeoutError) return EMPTY_LYRICS;
-    lrclib = null;
+  } catch {
+    // Nothing reaching here is a miss: lrclib.ts throws on its own timeout and
+    // on any non-404 status, and rethrows those rather than reporting "no
+    // lyrics". A caller abort returns null instead of throwing and is caught by
+    // the signal checks below. Either way the answer is unknown, so return
+    // without caching — recording EMPTY_LYRICS here would turn a 503 into a
+    // permanent miss for the rest of the session.
+    return EMPTY_LYRICS;
   }
   if (signal?.aborted) return EMPTY_LYRICS;
 

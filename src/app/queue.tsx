@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -89,6 +89,10 @@ export default function QueueScreen() {
   // as a flicker rather than a settle. (requestIdleCallback is the
   // replacement for the deprecated InteractionManager.)
   const [artworkReady, setArtworkReady] = useState(false);
+  // The reveal timer outlives an idle callback the cleanup already cancels, so
+  // it needs a handle of its own — without it every reorder left a ~680ms timer
+  // pending that could still flip artworkReady on an unmounted screen.
+  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     let cancelled = false;
     const revealMs = REVEAL_COUNT * REVEAL_STEP + REVEAL_DURATION;
@@ -97,7 +101,8 @@ export default function QueueScreen() {
         if (cancelled) return;
         prefetchArtwork(order.slice(0, REVEAL_COUNT).map((item) => rowArtwork(item.artwork)));
         // Let the prefetch land (or time out) before mounting real artwork.
-        setTimeout(() => {
+        revealTimerRef.current = setTimeout(() => {
+          revealTimerRef.current = null;
           if (!cancelled) setArtworkReady(true);
         }, revealMs);
       },
@@ -106,6 +111,10 @@ export default function QueueScreen() {
     return () => {
       cancelled = true;
       cancelIdleCallback(start);
+      if (revealTimerRef.current !== null) {
+        clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
     };
   }, [order]);
   const dragY = useSharedValue(0);

@@ -249,9 +249,12 @@ export function NowPlayingBubble({ style }: NowPlayingBubbleProps) {
         setSeekTarget(frac * duration);
       })
       .runOnJS(true);
-    // scrubSV is a stable shared value — intentionally omitted.
+    // scrubSV and the setState fns are stable — intentionally omitted. The
+    // scrub fraction and seek target are written on every touch frame, so
+    // listing them rebuilt this gesture mid-drag and swapped the native
+    // handler out from under the finger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waveWidth, duration, seek, seekTarget, scrubFrac]);
+  }, [waveWidth, duration, seek]);
 
   if (!track) return null;
 

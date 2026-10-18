@@ -90,7 +90,7 @@ async function callApi(params: Record<string, string>): Promise<Record<string, a
 
 function upscaleArtwork(url: string): string {
   if (!url) return '';
-  return url.replace(/\b\d+x\d+\b(?=\.\w+$)/, '500x500');
+  return url.replace(/(\d{2,4}x\d{2,4})(?=[.?#]|$)/, '500x500');
 }
 
 /** Reads a response field as display text, decoding its HTML entities. */
@@ -535,7 +535,7 @@ export async function getPlaylistTracks(listid: string, force = false): Promise<
       return {
         id: listid,
         title: text(data.listname) || text(data.title) || 'Playlist',
-        artist: text(data.username) || text(data.firstname),
+        artist: text(data.firstname) || text(data.lastname) || text(data.username),
         artwork: upscaleArtwork(text(data.image)),
         tracks: songs.filter(isPlayableSong).map(mapTrack),
       };

@@ -234,7 +234,11 @@ function CardListScreen({ kind, title }: { kind: CardKind; title: string }) {
             />
           )}
           onLayout={(event) => {
-            const width = event.nativeEvent.layout.width - spacing.md;
+            // onLayout measures the list's own frame; the grid is inset by
+            // gridContent's horizontal padding, and MediaSquareCard takes an
+            // explicit width instead of flexing — so both paddings come off
+            // before halving for two columns.
+            const width = event.nativeEvent.layout.width - spacing.lg * 2 - spacing.md;
             const next = Math.max(Math.floor(width / 2), 140);
             if (Math.abs(next - cardWidth) > 1) setCardWidth(next);
           }}
@@ -309,7 +313,10 @@ function TrackListScreen({
   const seqRef = useRef(0);
 
   useEffect(() => {
-    if (!id && !albumId && !yt) return;
+    // Custom playlists are local-only (their id is `custom:<ts>-<rand>`), so
+    // there is nothing remote to fetch — hitting the API with that id would
+    // burn a request per open and per pull-to-refresh for a guaranteed miss.
+    if (!hasRemote) return;
     const seq = ++seqRef.current;
     let cancelled = false;
 
@@ -356,7 +363,7 @@ function TrackListScreen({
     return () => {
       cancelled = true;
     };
-  }, [id, albumId, yt, retryToken, key]);
+  }, [id, albumId, yt, retryToken, key, hasRemote]);
 
   const resolved = hasRemote && state.key === key;
   const remoteOk = resolved && !state.error;
@@ -395,6 +402,11 @@ function TrackListScreen({
   const isPickLoading = trackKind === 'picks' && picks.status === 'loading';
   const isPickError = trackKind === 'picks' && picks.status === 'error';
   const isLoading = status === 'loading' || isPickLoading;
+  // Only lists with something to re-fetch get a refresh control: a remote
+  // playlist/album/YouTube list, or picks (which are generated locally but do
+  // refetch). Favorites, downloads, top-50, history and custom playlists are
+  // already in memory — a control there spins forever and does nothing.
+  const canRefresh = hasRemote || trackKind === 'picks';
 
   const playAt = useCallback(
     (list: Track[], index: number) => {
@@ -450,15 +462,17 @@ function TrackListScreen({
         viewabilityConfig={trackArt.viewabilityConfig}
         onViewableItemsChanged={trackArt.onViewableItemsChanged}
         refreshControl={
-          <RefreshControl
-            refreshing={isLoading}
-            onRefresh={() => {
-              if (isPickError) picks.retry();
-              else setRetryToken((t) => t + 1);
-            }}
-            tintColor={colors.accent}
-            colors={[colors.accent]}
-          />
+          canRefresh ? (
+            <RefreshControl
+              refreshing={isLoading}
+              onRefresh={() => {
+                if (isPickError) picks.retry();
+                else setRetryToken((t) => t + 1);
+              }}
+              tintColor={colors.accent}
+              colors={[colors.accent]}
+            />
+          ) : undefined
         }
         ListHeaderComponent={
           <View style={styles.hero}>

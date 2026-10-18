@@ -21,21 +21,36 @@ const PAGE_HEADERS = {
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
 };
 
+const REQUEST_TIMEOUT_MS = 12_000;
+
 /**
  * Reads the listid out of a JioSaavn playlist page. Their share links
  * (`/featured/<slug>/<token>`) don't carry the id, but the page embeds it.
  */
 async function fetchJiosaavnListId(url: string): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   // Page HTML has no CORS headers either, so web scrapes via the dev proxy.
   const target = IS_WEB ? pageProxyUrl(url) : url;
-  const init = IS_WEB ? {} : { headers: PAGE_HEADERS };
-  const response = await fetch(target, init);
-  if (!response.ok) {
-    throw new Error(`That link did not load (HTTP ${response.status}).`);
+  const init = IS_WEB
+    ? { signal: controller.signal }
+    : { headers: PAGE_HEADERS, signal: controller.signal };
+  try {
+    const response = await fetch(target, init);
+    if (!response.ok) {
+      throw new Error(`That link did not load (HTTP ${response.status}).`);
+    }
+    const html = await response.text();
+    const match = /"listid"\s*:\s*"(\d+)"/.exec(html) ?? /listid=(\d+)/.exec(html);
+    return match ? match[1] : null;
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error('That link took too long to load.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
   }
-  const html = await response.text();
-  const match = /"listid"\s*:\s*"(\d+)"/.exec(html) ?? /listid=(\d+)/.exec(html);
-  return match ? match[1] : null;
 }
 
 function normalizeInput(input: string): string {
@@ -84,7 +99,7 @@ export async function resolvePlaylistLink(input: string): Promise<ResolvedPlayli
     };
   }
 
-  if (host.endsWith('jiosaavn.com')) {
+  if (host === 'jiosaavn.com' || host.endsWith('.jiosaavn.com')) {
     if (/(^|\/)song\//.test(new URL(url).pathname)) {
       throw new Error("That's a song link — open the playlist's link instead.");
     }

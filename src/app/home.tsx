@@ -63,8 +63,14 @@ const SOURCE_OPTIONS: { key: SearchSource; label: string; hint: string }[] = [
   { key: 'youtube', label: 'YouTube', hint: 'Largest catalog, ranked by views' },
 ];
 
-function timeGreeting(): string {
-  const hour = new Date().getHours();
+/**
+ * Greeting derived from a clock value rather than `Date.now()` read inline:
+ * with `reactCompiler` on, an impure call during render can be frozen for the
+ * screen's lifetime, leaving a greeting that never follows the hour. `now`
+ * comes from `useNow`; it reads 0 until the first tick lands.
+ */
+function timeGreeting(now: number): string {
+  const hour = new Date(now).getHours();
   if (hour < 12) return 'Good morning';
   if (hour < 17) return 'Good afternoon';
   return 'Good evening';
@@ -126,6 +132,9 @@ export default function HomeScreen() {
   const searchArt = useArtworkReporter<Track>((item) => item.artwork);
   const sleepActive = sleepUntil !== null || sleepEndOfTrack;
   const now = useNow(15_000, sleepActive);
+  // Separate minute-resolution clock for the greeting — cheap, and it keeps
+  // render pure (see timeGreeting).
+  const clock = useNow(60_000);
   const sleepMinutes =
     sleepUntil !== null && now > 0 ? Math.ceil(Math.max(sleepUntil - now, 0) / 60000) : null;
 
@@ -308,7 +317,7 @@ export default function HomeScreen() {
       <View style={styles.zoneARow}>
         <View style={styles.greetingWrap}>
           <Text style={styles.greeting}>
-            {timeGreeting()}
+            {timeGreeting(clock)}
             {prefs?.name ? `, ${prefs.name}` : ''}
           </Text>
           <Text style={styles.tagline}>
@@ -316,6 +325,18 @@ export default function HomeScreen() {
           </Text>
         </View>
         <View style={styles.headerActions}>
+          <PressableScale
+            onPress={() => router.push('/charts')}
+            hitSlop={10}
+            style={styles.headerButton}
+            accessibilityRole="button"
+            accessibilityLabel="Open top charts">
+            <SymbolView
+              name={{ ios: 'chart.bar.fill', android: 'bar_chart', web: 'bar_chart' }}
+              size={20}
+              tintColor={colors.textSecondary}
+            />
+          </PressableScale>
           <PressableScale
             onPress={() => setTimerVisible(true)}
             hitSlop={10}

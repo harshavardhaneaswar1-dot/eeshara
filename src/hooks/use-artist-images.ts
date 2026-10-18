@@ -14,12 +14,18 @@ export function useArtistImages(names: readonly string[]): Record<string, string
 
   useEffect(() => {
     let cancelled = false;
+    // Read the names back out of `key` so the effect depends on the joined
+    // string only: a parent re-rendering with a fresh array of the same
+    // artists produces the same key and must not refetch. `key` is
+    // `names.join('|')`, and artist names carry no '|', so the round-trip is
+    // the original list.
+    const target = key.split('|');
 
     (async () => {
       const BATCH = 4;
-      for (let index = 0; index < names.length; index += BATCH) {
+      for (let index = 0; index < target.length; index += BATCH) {
         if (cancelled) return;
-        const batch = names.slice(index, index + BATCH);
+        const batch = target.slice(index, index + BATCH);
         const settled = await Promise.allSettled(batch.map((name) => getArtistImage(name)));
         if (cancelled) return;
         setImages((previous) => {
@@ -37,9 +43,7 @@ export function useArtistImages(names: readonly string[]): Record<string, string
     return () => {
       cancelled = true;
     };
-    // `key` mirrors `names` identity; re-running on the derived string avoids
-    // refetching when a parent re-renders with a freshly memoized list.
-  }, [key, names]);
+  }, [key]);
 
   return images;
 }

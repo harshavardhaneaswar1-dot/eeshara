@@ -144,7 +144,7 @@ export function LibraryTab({ onReset }: Props) {
 
         <Text style={styles.hint}>
           {playlists.length > 0
-            ? 'Long-press a playlist to remove it. Pull down on Home or Playlists to refresh.'
+            ? 'Long-press a playlist to remove it. Pull down on a remote playlist or your picks to refresh.'
             : 'Tap Add playlist and paste a JioSaavn or YouTube link to get started.'}
         </Text>
 

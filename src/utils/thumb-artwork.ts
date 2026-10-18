@@ -9,16 +9,30 @@
  */
 const YOUTUBE_HOSTS = /googleusercontent\.com|ytimg\.com/;
 
+/**
+ * The two size markers the CDNs write. YouTube sizes the image in its query
+ * string (`=w544-h544-l90-rj`, `=s1200`); JioSaavn sizes it in the filename
+ * (`…-150x150bb.jpg`, `…_50x50.jpg`), never before a `?bch=…` tail. Neither
+ * marker sits at the end of the URL, so nothing here is anchored to `$`.
+ */
+const CROP_SIZE = /w\d+-h\d+/;
+const SIZE_PARAM = /=s\d+/;
+const FILENAME_SIZE = /(^|[^0-9])\d{2,4}x\d{2,4}/;
+
+function resize(url: string, size: string): string {
+  if (YOUTUBE_HOSTS.test(url)) {
+    return url
+      .replace(CROP_SIZE, `w${size}-h${size}`)
+      .replace(SIZE_PARAM, `=s${size}`);
+  }
+  // `\b500x500\b` never matched `500x500bb` and never a `-150x150.jpg`, so
+  // list art silently stayed at full size; match the digits themselves.
+  return url.replace(FILENAME_SIZE, `$1${size}x${size}`);
+}
+
 export function thumbArtwork(url: string | undefined): string | undefined {
   if (!url) return url;
-  const size = YOUTUBE_HOSTS.test(url) ? '100' : '150';
-  return url
-    .replace(/\b500x500\b/, `${size}x${size}`)
-    .replace(/\b100x100\b/, `${size}x${size}`)
-    .replace(/\b50x50\b/, `${size}x${size}`)
-    .replace(/\bw544-h544\b/, `w${size}-h${size}`)
-    .replace(/\bw100-h100\b/, `w${size}-h${size}`)
-    .replace(/\bw50-h50\b/, `w${size}-h${size}`);
+  return resize(url, YOUTUBE_HOSTS.test(url) ? '100' : '150');
 }
 
 /**
@@ -28,11 +42,5 @@ export function thumbArtwork(url: string | undefined): string | undefined {
  */
 export function rowArtwork(url: string | undefined): string | undefined {
   if (!url) return url;
-  return url
-    .replace(/\b500x500\b/, '50x50')
-    .replace(/\b150x150\b/, '50x50')
-    .replace(/\b100x100\b/, '50x50')
-    .replace(/\bw544-h544\b/, 'w50-h50')
-    .replace(/\bw150-h150\b/, 'w50-h50')
-    .replace(/\bw100-h100\b/, 'w50-h50');
+  return resize(url, '50');
 }

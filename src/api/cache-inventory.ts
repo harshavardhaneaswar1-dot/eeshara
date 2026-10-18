@@ -41,7 +41,7 @@ export const JS_CACHES: CacheInfo[] = [
   {
     key: 'previews',
     label: 'Playlist previews',
-    detail: 'Saved-playlist rows · session lifetime',
+    detail: 'Saved-playlist rows · last 30, session lifetime',
     ...statsOf(playlistPreviewCacheStats),
     clear: clearPlaylistPreviewCache,
   },

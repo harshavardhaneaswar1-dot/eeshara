@@ -53,7 +53,9 @@ export async function fetchSuggestions(query: string): Promise<string[]> {
 
   try {
     const items = (await getYouTubeMusicSuggestions(trimmed)).slice(0, MAX_SUGGESTIONS);
-    remember(key, items);
+    // Only successful responses are cached — a 200 that carried no suggestions
+    // is a miss, not an answer, so the next keystroke tries again.
+    if (items.length > 0) remember(key, items);
     return items;
   } catch {
     return [];

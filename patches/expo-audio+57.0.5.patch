@@ -86,7 +86,7 @@ index 86880d9..694478e 100644
  
  enum class InterruptionMode(val value: String) : Enumerable {
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-index 196a5d5..cc25e75 100644
+index 196a5d5..82991ff 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 @@ -90,6 +90,10 @@ class AudioControlsService : MediaSessionService() {
@@ -100,62 +100,19 @@ index 196a5d5..cc25e75 100644
        }
      }
  
-@@ -274,8 +278,69 @@ class AudioControlsService : MediaSessionService() {
+@@ -274,8 +278,26 @@ class AudioControlsService : MediaSessionService() {
        )
      }
  
-+    // Track skip and mode toggles. These use session commands rather than
-+    // player commands because the queue lives in JS: the button emits to JS,
-+    // which decides what to play next.
-+    if (currentOptions?.showPreviousTrack == true) {
-+      mediaButtons.add(
-+        CommandButton.Builder(CommandButton.ICON_PREVIOUS)
-+          .setDisplayName("Previous")
-+          .setEnabled(true)
-+          .setSessionCommand(SessionCommand(ACTION_PREVIOUS_TRACK, Bundle.EMPTY))
-+          .setSlots(CommandButton.SLOT_BACK)
-+          .build()
-+      )
-+    }
++    // Previous, next, shuffle and repeat are all intentionally absent here.
++    // Each is now driven by a real Player command — COMMAND_SEEK_TO_NEXT /
++    // COMMAND_SEEK_TO_PREVIOUS and COMMAND_SET_SHUFFLE_MODE /
++// COMMAND_SET_REPEAT_MODE, exposed in resolveSessionPlayer() — which is what
++    // media3 and SystemUI actually dispatch on Android 13+. A CommandButton
++    // bound to a SessionCommand in the custom layout is not dispatched by
++    // SystemUI there at all, so it would render inert or merely duplicate the
++    // buttons media3 builds from the session's own available commands.
 +
-+    if (currentOptions?.showShuffle == true) {
-+      val shuffleIcon = if (currentPlayer?.ref?.shuffleModeEnabled == true) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF
-+      mediaButtons.add(
-+        CommandButton.Builder(shuffleIcon)
-+          .setDisplayName("Shuffle")
-+          .setEnabled(true)
-+          .setSessionCommand(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
-+          .setSlots(CommandButton.SLOT_BACK)
-+          .build()
-+      )
-+    }
-+
-+    if (currentOptions?.showRepeat == true) {
-+      val repeatIcon = when (currentPlayer?.ref?.repeatMode) {
-+        Player.REPEAT_MODE_ONE -> CommandButton.ICON_REPEAT_ONE
-+        Player.REPEAT_MODE_ALL -> CommandButton.ICON_REPEAT_ALL
-+        else -> CommandButton.ICON_REPEAT_OFF
-+      }
-+      mediaButtons.add(
-+        CommandButton.Builder(repeatIcon)
-+          .setDisplayName("Repeat")
-+          .setEnabled(true)
-+          .setSessionCommand(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
-+          .setSlots(CommandButton.SLOT_FORWARD)
-+          .build()
-+      )
-+    }
-+
-+    if (currentOptions?.showNextTrack == true) {
-+      mediaButtons.add(
-+        CommandButton.Builder(CommandButton.ICON_NEXT)
-+          .setDisplayName("Next")
-+          .setEnabled(true)
-+          .setSessionCommand(SessionCommand(ACTION_NEXT_TRACK, Bundle.EMPTY))
-+          .setSlots(CommandButton.SLOT_FORWARD)
-+          .build()
-+      )
-+    }
 +    // setCustomLayout only feeds NotificationCompat.Builder actions, which the
 +    // MediaStyle used here never populates on API > 32, so it cannot render the
 +    // skip buttons on its own.
@@ -171,7 +128,7 @@ index 196a5d5..cc25e75 100644
    }
  
    private fun postOrStartForegroundNotification(startInForeground: Boolean) {
-@@ -322,8 +387,37 @@ class AudioControlsService : MediaSessionService() {
+@@ -322,8 +344,57 @@ class AudioControlsService : MediaSessionService() {
  
    private fun resolveSessionPlayer(player: AudioPlayer, options: AudioLockScreenOptions?): Player {
      val isLive = options?.isLiveStream ?: player.isLive
@@ -196,6 +153,8 @@ index 196a5d5..cc25e75 100644
 +          return super.getAvailableCommands().buildUpon()
 +            .add(Player.COMMAND_SEEK_TO_NEXT)
 +            .add(Player.COMMAND_SEEK_TO_PREVIOUS)
++            .add(Player.COMMAND_SET_SHUFFLE_MODE)
++            .add(Player.COMMAND_SET_REPEAT_MODE)
 +            .build()
 +        }
 +
@@ -206,11 +165,29 @@ index 196a5d5..cc25e75 100644
 +        override fun seekToPrevious() {
 +          player.emit("onRemotePreviousTrack", emptyMap<String, Any?>())
 +        }
++
++        // Shuffle state lives in JS, so the real ExoPlayer is never told about
++        // it. Forward the request instead of mutating the underlying player.
++        override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
++          player.emit("onRemoteShuffle", mapOf("enabled" to shuffleModeEnabled))
++        }
++
++        // Repeat mode is owned by JS for the same reason: the real ExoPlayer
++        // holds a single item, so applying REPEAT_MODE_ALL to it directly would
++        // do nothing useful. Forward the requested mode as a plain string.
++        override fun setRepeatModeEnabled(repeatMode: Int) {
++          val mode = when (repeatMode) {
++            Player.REPEAT_MODE_ONE -> "one"
++            Player.REPEAT_MODE_ALL -> "all"
++            else -> "off"
++          }
++          player.emit("onRemoteRepeat", mapOf("mode" to mode))
++        }
 +      }
      }
  
      return object : ForwardingPlayer(player.ref) {
-@@ -371,7 +465,14 @@ class AudioControlsService : MediaSessionService() {
+@@ -371,7 +442,14 @@ class AudioControlsService : MediaSessionService() {
            updateMetadata(metadata)
          }
          val session = MediaSession.Builder(context, sessionPlayer)
@@ -226,7 +203,27 @@ index 196a5d5..cc25e75 100644
            .build()
  
          // Replace the basic media session with a session connected to our playback service.
-@@ -452,7 +553,17 @@ class AudioControlsService : MediaSessionService() {
+@@ -411,14 +489,17 @@ class AudioControlsService : MediaSessionService() {
+   }
+ 
+   private fun clearSessionInternal() {
+-    currentPlayer?.isActiveForLockScreen = false
++    // Hold on to the player so the session can be restored after the field is
++    // cleared; reading currentPlayer after the assignment below is a no-op.
++    val player = currentPlayer
++    player?.isActiveForLockScreen = false
+     removePlayerListener()
+     currentPlayer = null
+     currentMetadata = null
+     mediaSession?.release()
+     mediaSession = null
+     sessionMetadataPlayer = null
+-    currentPlayer?.assignBasicMediaSession()
++    player?.assignBasicMediaSession()
+     stopForeground(STOP_FOREGROUND_REMOVE)
+   }
+ 
+@@ -452,7 +533,17 @@ class AudioControlsService : MediaSessionService() {
            updateMetadata(metadata)
          }
          val session = MediaSession.Builder(context, sessionPlayer)
@@ -245,7 +242,7 @@ index 196a5d5..cc25e75 100644
            .build()
  
          player.mediaSession.release()
-@@ -558,7 +669,10 @@ class AudioControlsService : MediaSessionService() {
+@@ -558,7 +649,10 @@ class AudioControlsService : MediaSessionService() {
  
      const val ACTION_SEEK_FORWARD = "expo.modules.audio.action.SEEK_FORWARD"
      const val ACTION_SEEK_BACKWARD = "expo.modules.audio.action.SEEK_BACKWARD"
@@ -258,7 +255,7 @@ index 196a5d5..cc25e75 100644
    }
  }
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
-index 839aaef..4d464ba 100644
+index 839aaef..6691db0 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
 @@ -7,10 +7,13 @@ import androidx.media3.session.SessionCommand
@@ -276,10 +273,20 @@ index 839aaef..4d464ba 100644
    override fun onConnect(
      session: MediaSession,
      controller: MediaSession.ControllerInfo
-@@ -24,17 +27,21 @@ class AudioMediaSessionCallback : MediaSession.Callback {
+@@ -20,21 +23,28 @@ class AudioMediaSessionCallback : MediaSession.Callback {
+       return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+         .setAvailablePlayerCommands(
+           MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+-            // Keep seek commands for the seek slider
++            // Keep the scrubber command; it is what makes the seek bar work.
++            // COMMAND_SEEK_FORWARD / COMMAND_SEEK_BACK are deliberately not
++            // added: the app turns the ±10s skip buttons off in JS
++            // (showSeekBackward / showSeekForward are false), and advertising
++            // them here only crowded COMMAND_SEEK_TO_NEXT / COMMAND_SEEK_TO_PREVIOUS
++            // out of the notification's limited button slots.
              .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
-             .add(Player.COMMAND_SEEK_FORWARD)
-             .add(Player.COMMAND_SEEK_BACK)
+-            .add(Player.COMMAND_SEEK_FORWARD)
+-            .add(Player.COMMAND_SEEK_BACK)
 -            // Remove track navigation commands
 -            .remove(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
 -            .remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
@@ -303,7 +310,7 @@ index 839aaef..4d464ba 100644
              .build()
          )
          .build()
-@@ -56,7 +63,13 @@ class AudioMediaSessionCallback : MediaSession.Callback {
+@@ -56,7 +66,13 @@ class AudioMediaSessionCallback : MediaSession.Callback {
        AudioControlsService.ACTION_SEEK_BACKWARD -> {
          session.player.seekTo(session.player.currentPosition - AudioControlsService.SEEK_INTERVAL_MS)
        }

@@ -5,7 +5,7 @@ export const IS_WEB = Platform.OS === 'web';
 
 /** Local dev proxy (see `scripts/web-proxy.js`, `npm run proxy`). */
 export const WEB_PROXY_BASE = (
-  process.env.EXPO_PUBLIC_WEB_PROXY ?? 'http://localhost:8083'
+  process.env.EXPO_PUBLIC_WEB_PROXY || 'http://localhost:8083'
 ).replace(/\/$/, '');
 
 export function jiosaavnProxyUrl(query: string): string {

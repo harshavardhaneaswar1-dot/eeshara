@@ -45,6 +45,25 @@ function alternate(jio: Track[], yt: Track[]): Track[] {
 }
 
 /**
+ * Every history write is a read-modify-write over AsyncStorage, so two writes
+ * issued in the same tick (submit + tap a suggestion, submit twice) both read
+ * the same stored list and the second `setItem` clobbers the first. Chaining
+ * the calls keeps them strictly ordered. The queue is module-scoped because
+ * `search-history.ts` is the shared store, not the hook, that owns the data.
+ */
+let historyWrites: Promise<unknown> = Promise.resolve();
+
+function enqueueHistoryWrite<T>(write: () => Promise<T>): Promise<T> {
+  // Run on both settle paths — one failed write must not stall the queue.
+  const result = historyWrites.then(write, write);
+  historyWrites = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
+/**
  * Text/language rules per source: JioSaavn rows are ordered by title match
  * with the preferred language breaking ties (rankJiosaavnRows); YouTube rows
  * keep raw views order here and are re-sorted by likes/views/date later in
@@ -238,7 +257,7 @@ export function useTrackSearch() {
         setRetryToken((token) => token + 1);
       }
       setSubmitted(next);
-      addSearchHistory(next).then(setHistory);
+      enqueueHistoryWrite(() => addSearchHistory(next)).then(setHistory);
     },
     [query, submitted],
   );
@@ -249,7 +268,7 @@ export function useTrackSearch() {
     (value?: string) => {
       const next = (value ?? query).trim();
       if (!next) return;
-      addSearchHistory(next).then(setHistory);
+      enqueueHistoryWrite(() => addSearchHistory(next)).then(setHistory);
     },
     [query],
   );
@@ -261,11 +280,11 @@ export function useTrackSearch() {
   }, [submitted]);
 
   const removeHistory = useCallback((item: string) => {
-    removeSearchHistory(item).then(setHistory);
+    enqueueHistoryWrite(() => removeSearchHistory(item)).then(setHistory);
   }, []);
 
   const clearHistory = useCallback(() => {
-    clearSearchHistory().then(() => setHistory([]));
+    enqueueHistoryWrite(clearSearchHistory).then(() => setHistory([]));
   }, []);
 
   // Box text that differs from what's on screen — the state in which chips
