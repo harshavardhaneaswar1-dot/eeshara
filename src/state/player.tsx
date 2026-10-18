@@ -335,6 +335,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // playTrack/next()/previous() own the list; this owns the audio.
   const startTrack = useCallback(
     (next: Track) => {
+      // TEMP DIAGNOSTIC: see the remote-control listener below.
+      console.log('[remote] startTrack called', JSON.stringify({ title: next.title }));
       const seq = ++seqRef.current;
       trackRef.current = next;
       setTrack(next);
@@ -538,10 +540,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   );
 
   const next = useCallback(() => {
+    // TEMP DIAGNOSTIC: see the remote-control listener above.
+    console.log('[remote] next() called', JSON.stringify({ idx: indexRef.current, listLen: listRef.current.length, hasTarget: Boolean(listRef.current[indexRef.current + 1]) }));
     const at = indexRef.current + 1;
     const target = listRef.current[at];
     // End of recommendations: stop rather than loop or replay.
     if (!target) {
+      // TEMP DIAGNOSTIC: distinguishes "event never arrived" from "arrived but
+      // there was nothing to step to".
+      console.log('[remote] next() reached END OF LIST -> pausing');
       player.pause();
       return;
     }
@@ -765,8 +772,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!supportsBackgroundService) return;
     const sub = addRemoteControlListeners(player, {
-      onNext: () => next(),
-      onPrevious: () => previous(),
+      // TEMP DIAGNOSTIC: the notification's previous button works but next does
+      // nothing, despite identical native emit patterns. These logs say which
+      // remote events actually arrive, and let next()/startTrack below narrate
+      // what they decide. Logging only — remove once next() is fixed.
+      onNext: (payload?: { enabled?: unknown }) => {
+        console.log('[remote] onRemoteNextTrack fired', JSON.stringify(payload ?? null));
+        next();
+      },
+      onPrevious: (payload?: { enabled?: unknown }) => {
+        console.log('[remote] onRemotePreviousTrack fired', JSON.stringify(payload ?? null));
+        previous();
+      },
       // Honour the absolute `enabled` the patched command sends; a payload-less
       // event (older native side) still toggles.
       onShuffle: (payload?: { enabled?: unknown }) =>
