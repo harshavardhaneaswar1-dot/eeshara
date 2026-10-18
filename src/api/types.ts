@@ -30,6 +30,12 @@ export interface JiosaavnTrack extends BaseTrack {
 export interface YoutubeTrack extends BaseTrack {
   source: 'youtube';
   videoId: string;
+  /**
+   * Per-row content tag suffix (`ATV`, `OMV`…) from the row's watch endpoint —
+   * absent on shapes that carry none. UGC uploads and podcast episodes are
+   * dropped at parse time, so a present tag here is always queue-safe.
+   */
+  musicVideoType?: string;
 }
 
 export type Track = JiosaavnTrack | YoutubeTrack;

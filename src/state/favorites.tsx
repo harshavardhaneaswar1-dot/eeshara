@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 
 import type { Track } from '@/api/types';
+import { registerReset } from '@/state/reset';
 
 const KEY = '@music/favorites';
 const MAX_FAVORITES = 200;
@@ -37,6 +38,10 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
       // favorites persistence is best-effort
     });
   }, [favorites, loaded]);
+
+  // "Reset app" must empty this in memory too, otherwise the next
+  // `toggleFavorite` would write the pre-reset list straight back.
+  useEffect(() => registerReset(() => setFavorites([])), []);
 
   const isFavorite = useCallback(
     (id: string) => favorites.some((item) => item.id === id),

@@ -1,13 +1,29 @@
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import Constants, { AppOwnership } from 'expo-constants';
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 
 import { resolveStreamUrl } from '@/api/stream';
-import { fetchTrackSuggestions } from '@/api/suggestions';
 import type { Track } from '@/api/types';
 import { useFavorites } from '@/state/favorites';
 import { addPlayHistory, clearPlayHistory, loadPlayHistory } from '@/state/play-history';
 import { usePlayStats } from '@/state/play-stats';
+import { registerReset } from '@/state/reset';
+import {
+  activateForLockScreen,
+  addRemoteControlListeners,
+  setSessionRepeat,
+  setSessionShuffle,
+  updateLockScreenMetadata,
+} from '@/utils/expo-audio-notification';
 
 export type PlayerPhase = 'idle' | 'loading' | 'ready' | 'error';
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -68,27 +84,37 @@ const FLOW_SAMPLE_MS = 400;
 // be skipped there to avoid native binding errors.
 const supportsBackgroundService = Constants.appOwnership !== AppOwnership.Expo;
 
-type PlayerContextValue = {
-  track: Track | null;
-  phase: PlayerPhase;
-  error: string | null;
-  playing: boolean;
-  buffering: boolean;
-  currentTime: number;
-  duration: number;
-  history: Track[];
-  /** Local recommendations behind the current song (excludes it). */
-  upNext: Track[];
-  /** Full play order — played songs, current track, and the tail.
-   *  The queue screen renders this; `upNextIndex` marks the current row. */
-  order: Track[];
-  /** Position of the current track inside `order`. */
-  upNextIndex: number;
-  shuffle: boolean;
-  repeat: RepeatMode;
-  sleepUntil: number | null;
-  sleepEndOfTrack: boolean;
-  volume: number;
+/** Seek ±10s in the notification, plus track skip when the native patch is applied. */
+const LOCK_SCREEN_OPTIONS = {
+  showSeekForward: false,
+  showSeekBackward: false,
+  showNextTrack: true,
+  showPreviousTrack: true,
+  showShuffle: true,
+  showRepeat: true,
+} as const;
+
+/**
+ * The player is split across four contexts rather than one.
+ *
+ * `useAudioPlayerStatus` ticks once a second, so anything holding `currentTime`
+ * changes identity every second. With a single context that forced all twelve
+ * consumers to re-render every second — and because each one feeds inline
+ * `renderItem` arrows into `FlatList`, that cascaded into every mounted card.
+ *
+ * Callers now take the narrowest slice they need:
+ * - `usePlayerActions`  — callbacks only; identity never changes
+ * - `usePlayerQueue`    — order/upNext/history/shuffle/repeat
+ * - `usePlayerTransport`— track/phase/playing/currentTime (the 1 Hz slice)
+ * - `usePlayerPrefs`    — volume and sleep timer
+ *
+ * `usePlayer()` still returns everything, but it subscribes to all four and so
+ * re-renders on every tick. It is meant for the three screens that genuinely
+ * display playback progress.
+ */
+
+/** Every callback the player exposes. Identity is stable across renders. */
+type PlayerActions = {
   playTrack: (track: Track, opts?: { seedYouTube?: boolean }) => void;
   playFromList: (list: Track[], index: number) => void;
   /** Reorder two slots by ABSOLUTE order positions. The current song follows
@@ -100,11 +126,15 @@ type PlayerContextValue = {
   previous: () => void;
   toggleShuffle: () => void;
   cycleRepeat: () => void;
-  playAt: (index: number) => void;
+  /** Jump to a track in the live order — resolved by id at call time. */
+  playAt: (track: Track) => void;
   moveUpNext: (from: number, to: number) => void;
-  addToQueue: (track: Track) => void;
-  playNext: (track: Track) => void;
-  removeFromQueue: (index: number) => void;
+  /** Append to the end. False if the track is already in the order. */
+  addToQueue: (track: Track) => boolean;
+  /** Insert straight after the current song. False if already in the order. */
+  playNext: (track: Track) => boolean;
+  /** Drop one upcoming track — resolved by id at call time. */
+  removeFromQueue: (track: Track) => void;
   clearQueue: () => void;
   seek: (seconds: number) => void;
   setVolume: (value: number) => void;
@@ -114,7 +144,47 @@ type PlayerContextValue = {
   clearHistory: () => void;
 };
 
-const PlayerContext = createContext<PlayerContextValue | null>(null);
+/** Queue and library state — changes only when the order or history changes. */
+type PlayerQueueState = {
+  history: Track[];
+  /** Local recommendations behind the current song (excludes it). */
+  upNext: Track[];
+  /** Full play order — played songs, current track, and the tail.
+   *  The queue screen renders this; `upNextIndex` marks the current row. */
+  order: Track[];
+  /** Position of the current track inside `order`. */
+  upNextIndex: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+};
+
+/** Playback transport — this is the slice that changes every second. */
+type PlayerTransportState = {
+  track: Track | null;
+  phase: PlayerPhase;
+  error: string | null;
+  playing: boolean;
+  buffering: boolean;
+  currentTime: number;
+  duration: number;
+};
+
+/** User preferences that gate playback rather than describe it. */
+type PlayerPrefsState = {
+  sleepUntil: number | null;
+  sleepEndOfTrack: boolean;
+  volume: number;
+};
+
+type PlayerContextValue = PlayerTransportState &
+  PlayerQueueState &
+  PlayerPrefsState &
+  PlayerActions;
+
+const PlayerActionsContext = createContext<PlayerActions | null>(null);
+const PlayerQueueContext = createContext<PlayerQueueState | null>(null);
+const PlayerTransportContext = createContext<PlayerTransportState | null>(null);
+const PlayerPrefsContext = createContext<PlayerPrefsState | null>(null);
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   // 1s status ticks: progress interpolates between ticks on the UI thread,
@@ -142,10 +212,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const { recordPlay, topTracks } = usePlayStats();
   const { favorites } = useFavorites();
   const seqRef = useRef(0);
-  // Supersede token for YouTube suggestion merges — a slow search for song A
-  // must never land in song B's queue after a fast tap. Separate from seqRef
-  // (audio loading) so the two lifecycles can't cancel each other.
-  const seedSeqRef = useRef(0);
   const trackRef = useRef<Track | null>(null);
   // Internal play order: [current, ...upNext]. Rebuilt on every playTrack,
   // stepped by next()/previous() — the only navigation model left.
@@ -183,6 +249,53 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     statusRef.current = { playing: status.playing, currentTime: status.currentTime };
   }, [status.playing, status.currentTime]);
+
+  // The notification shows 00:00 until media3 knows the duration. `play()`
+  // resolves before buffering finishes, so the real length only appears on a
+  // later status tick — push it across once, then leave it alone.
+  const pushedDurationRef = useRef(0);
+  useEffect(() => {
+    if (!supportsBackgroundService || !track) return;
+    const decoded = status.duration;
+    if (decoded <= 0 || decoded === pushedDurationRef.current) return;
+    pushedDurationRef.current = decoded;
+    try {
+      updateLockScreenMetadata(player, {
+        title: track.title,
+        artist: track.artist,
+        albumTitle: track.album,
+        artworkUrl: track.artwork || undefined,
+        duration: decoded,
+      });
+    } catch {
+      // lock-screen metadata is non-essential
+    }
+  }, [player, status.duration, track]);
+
+  // Mirror shuffle/repeat into the notification. media3 reads these from the
+  // underlying player, so the native patch forwards them; without it both
+  // calls are no-ops and the notification simply omits the toggles.
+  const shuffleRemoteRef = useRef(shuffle);
+  useEffect(() => {
+    if (!supportsBackgroundService || shuffleRemoteRef.current === shuffle) return;
+    shuffleRemoteRef.current = shuffle;
+    try {
+      setSessionShuffle(player, shuffle);
+    } catch {
+      // not supported without the native patch
+    }
+  }, [player, shuffle]);
+
+  const repeatRemoteRef = useRef(repeat);
+  useEffect(() => {
+    if (!supportsBackgroundService || repeatRemoteRef.current === repeat) return;
+    repeatRemoteRef.current = repeat;
+    try {
+      setSessionRepeat(player, repeat);
+    } catch {
+      // not supported without the native patch
+    }
+  }, [player, repeat]);
 
   useEffect(() => {
     let cancelled = false;
@@ -306,12 +419,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
                 if (seq !== seqRef.current) return;
                 if (supportsBackgroundService) {
                   try {
-                    player.setActiveForLockScreen(true, {
-                      title: next.title,
-                      artist: next.artist,
-                      albumTitle: next.album,
-                      artworkUrl: next.artwork || undefined,
-                    });
+                    // `player.play()` resolves before the source finishes
+                    // buffering, so the decoded duration is still 0 here. Seed
+                    // the session with the catalog duration so the notification
+                    // is never stuck at 00:00; the effect above swaps in the
+                    // real value once the player reports it.
+                    activateForLockScreen(
+                      player,
+                      {
+                        title: next.title,
+                        artist: next.artist,
+                        albumTitle: next.album,
+                        artworkUrl: next.artwork || undefined,
+                        duration: next.duration > 0 ? next.duration : undefined,
+                      },
+                      LOCK_SCREEN_OPTIONS,
+                    );
                   } catch {
                     // lock-screen controls are non-essential
                   }
@@ -354,58 +477,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [player, recordPlay, stopFlowWatch],
   );
 
-  // Merge YouTube hits directly behind the current track. YouTube-first,
-  // offline recs fill the remainder so the queue is never bare if the search
-  // fails. Re-anchors the playing index by object identity, same as moveUpNext.
-  const mergeSuggestions = useCallback((seed: Track, incoming: Track[]) => {
-    if (incoming.length === 0) return;
-    const list = listRef.current;
-    const current = trackRef.current;
-    // Seed changed underneath us (fast tap) — drop these results.
-    if (!current || current.id !== seed.id) return;
-    const seen = new Set<string>(list.map((t) => t.id));
-    const fresh: Track[] = [];
-    for (const track of incoming) {
-      if (seen.has(track.id)) continue;
-      seen.add(track.id);
-      fresh.push(track);
-    }
-    if (fresh.length === 0) return;
-    const at = Math.max(list.indexOf(current), 0);
-    const insertAt = at + 1;
-    const tail = list.slice(insertAt);
-    const merged = [...fresh, ...tail].slice(0, MAX_RECS);
-    const nextList = [...list.slice(0, insertAt), ...merged];
-    listRef.current = nextList;
-    setOrder(nextList);
-    indexRef.current = at;
-    setUpNext(nextList.slice(at + 1));
-    setUpNextIndex(at);
-  }, []);
-
-  // Fire-and-forget YouTube seed. Playback never waits — the queue grows when
-  // the search lands. The seq guard drops stale results after a fast tap.
-  const seedFromYouTube = useCallback(
-    (seed: Track) => {
-      const seq = ++seedSeqRef.current;
-      fetchTrackSuggestions(seed)
-        .then((tracks) => {
-          if (seq !== seedSeqRef.current) return;
-          mergeSuggestions(seed, tracks);
-        })
-        .catch(() => {
-          // Suggestions are best-effort — the offline recs already hold the queue.
-        });
-    },
-    [mergeSuggestions],
-  );
-
   // Fresh selection: the order becomes [track, ...recommendations].
   // A lit shuffle shuffles the fresh recs too — the icon promises an order
-  // the list actually plays.
+  // the list actually plays. `opts.seedYouTube` is accepted but inert — home
+  // screens still pass it; recs come from the offline build below.
   const playTrack = useCallback(
     (next: Track, opts?: { seedYouTube?: boolean }) => {
-      seedSeqRef.current += 1;
       const base = buildRecommendations(next, favorites, topTracks, history);
       unshuffledRef.current = null;
       let recs = base;
@@ -424,9 +501,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setUpNext(recs);
       setUpNextIndex(0);
       startTrack(next);
-      if (opts?.seedYouTube) seedFromYouTube(next);
     },
-    [favorites, topTracks, history, startTrack, seedFromYouTube],
+    [favorites, topTracks, history, startTrack],
   );
 
   // A song inside an explicit list (playlist, artist top tracks): the queue
@@ -435,7 +511,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const playFromList = useCallback(
     (list: Track[], index: number) => {
       if (list.length === 0) return;
-      seedSeqRef.current += 1;
       const from = index >= 0 && index < list.length ? index : 0;
       const rest = list.slice(from);
       unshuffledRef.current = null;
@@ -491,15 +566,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     });
   }, [player, startTrack]);
 
-  // Jump to an absolute position in [current, ...upNext]. Powers tap-to-play
-  // on Up Next rows (row i → playAt(i + 1)).
+  // Jump to a queued track. Position resolves by id against the live order at
+  // call time — queue rows hold track objects, not indices, so their props
+  // stay identical through every queue mutation and memo can skip them.
   const playAt = useCallback(
-    (index: number) => {
+    (target: Track) => {
       const list = listRef.current;
-      if (index < 0 || index >= list.length) return;
-      indexRef.current = index;
-      setUpNextIndex(index);
-      startTrack(list[index]);
+      const at = list.findIndex((t) => t.id === target.id);
+      if (at < 0) return;
+      indexRef.current = at;
+      setUpNextIndex(at);
+      // Play the canonical list entry, not the caller's object: moveOrder
+      // re-anchors the highlight by reference.
+      startTrack(list[at]);
     },
     [startTrack],
   );
@@ -550,49 +629,52 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Tracks already in the order are ignored — the queue screen keys rows by
   // track id so the drag library can resolve drop targets, and a second copy of
   // the same id would collide.
-  const addToQueue = useCallback((track: Track) => {
+  const addToQueue = useCallback((track: Track): boolean => {
     const list = listRef.current;
-    if (list.some((t) => t.id === track.id)) return;
+    if (list.some((t) => t.id === track.id)) return false;
     if (list.length === 0) {
       listRef.current = [track];
       setOrder([track]);
       setUpNext([]);
       setUpNextIndex(0);
-      return;
+      return true;
     }
     const nextList = [...list, track];
     listRef.current = nextList;
     setOrder(nextList);
     setUpNext(nextList.slice(indexRef.current + 1));
+    return true;
   }, []);
 
   // Insert a track immediately after the current one (plays next). Same
   // duplicate rule as addToQueue — re-queuing a track already in the order is a
   // no-op rather than a second row sharing an id.
-  const playNext = useCallback((track: Track) => {
+  const playNext = useCallback((track: Track): boolean => {
     const list = listRef.current;
-    if (list.some((t) => t.id === track.id)) return;
+    if (list.some((t) => t.id === track.id)) return false;
     if (list.length === 0) {
       listRef.current = [track];
       setOrder([track]);
       setUpNext([]);
       setUpNextIndex(0);
-      return;
+      return true;
     }
     const insertAt = indexRef.current + 1;
     const nextList = [...list.slice(0, insertAt), track, ...list.slice(insertAt)];
     listRef.current = nextList;
     setOrder(nextList);
     setUpNext(nextList.slice(indexRef.current + 1));
+    return true;
   }, []);
 
-  // Drop one track from the tail. `index` is 0-based inside the upNext slice,
-  // so the live list position is current index + 1 + index.
-  const removeFromQueue = useCallback((index: number) => {
+  // Drop one upcoming track. Position resolves by id against the live order
+  // at removal time (a row may have shifted since it rendered), and anything
+  // at or before the current song is refused so playback can't be orphaned.
+  const removeFromQueue = useCallback((target: Track) => {
     const list = listRef.current;
-    const listIndex = indexRef.current + 1 + index;
-    if (listIndex < 1 || listIndex >= list.length) return;
-    const nextList = list.filter((_, i) => i !== listIndex);
+    const at = list.findIndex((t) => t.id === target.id);
+    if (at <= indexRef.current) return;
+    const nextList = list.filter((t) => t.id !== target.id);
     listRef.current = nextList;
     setOrder(nextList);
     setUpNext(nextList.slice(indexRef.current + 1));
@@ -650,6 +732,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     repeatRef.current = mode;
     setRepeat(mode);
   }, []);
+
+  // Notification / headset / Bluetooth controls. Without the native patch these
+  // events never fire, so the listeners stay inert — the same code starts
+  // working the moment expo-audio is patched.
+  useEffect(() => {
+    if (!supportsBackgroundService) return;
+    const sub = addRemoteControlListeners(player, {
+      onNext: () => next(),
+      onPrevious: () => previous(),
+      onShuffle: () => toggleShuffle(),
+      onRepeat: () => cycleRepeat(),
+    });
+    return sub.remove;
+  }, [next, player, previous, toggleShuffle, cycleRepeat]);
 
   // Track end: nothing else listens for playback ending, so mirror the
   // status flag through a fire-once ref (status.didJustFinish stays true
@@ -823,23 +919,32 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setError(null);
   }, [player, stopFlowWatch]);
 
-  const value: PlayerContextValue = {
-    track,
-    phase,
-    error,
-    playing: status.playing,
-    buffering: status.isBuffering,
-    currentTime: status.currentTime,
-    duration: status.duration || track?.duration || 0,
-    history,
-    upNext,
-    order,
-    upNextIndex,
-    shuffle,
-    repeat,
-    sleepUntil,
-    sleepEndOfTrack,
-    volume,
+  // "Reset app" wipes `@music/playHistory` on disk, but this provider is mounted
+  // in the root layout and outlives the `router.replace('/')` that follows.
+  // Left alone, the Home history shelf keeps rendering the old rows and the
+  // next `addPlayHistory` writes the pre-reset list straight back over the
+  // wipe.
+  //
+  // Playback stops too, and the queue goes with it: otherwise the queue screen
+  // opens onto tracks the user just erased and a stale `unshuffledRef` could
+  // restore them later if shuffle got toggled.
+  useEffect(
+    () =>
+      registerReset(() => {
+        stop();
+        clearHistory();
+        clearQueue();
+        listRef.current = [];
+        indexRef.current = 0;
+        unshuffledRef.current = null;
+        setOrder([]);
+        setUpNext([]);
+        setUpNextIndex(0);
+      }),
+    [clearHistory, clearQueue, stop],
+  );
+
+  const actions: PlayerActions = {
     playTrack,
     playFromList,
     moveOrder,
@@ -863,13 +968,91 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     clearHistory,
   };
 
-  return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
+  // Each slice is memoized separately so a 1 Hz transport tick only wakes
+  // components that actually read playback progress.
+  const actionsValue = useMemo(() => actions, [
+    actions,
+  ]);
+  const queueValue = useMemo<PlayerQueueState>(
+    () => ({ history, upNext, order, upNextIndex, shuffle, repeat }),
+    [history, upNext, order, upNextIndex, shuffle, repeat],
+  );
+  const transportValue = useMemo<PlayerTransportState>(
+    () => ({
+      track,
+      phase,
+      error,
+      playing: status.playing,
+      buffering: status.isBuffering,
+      currentTime: status.currentTime,
+      duration: status.duration || track?.duration || 0,
+    }),
+    [
+      track,
+      phase,
+      error,
+      status.playing,
+      status.isBuffering,
+      status.currentTime,
+      status.duration,
+    ],
+  );
+  const prefsValue = useMemo<PlayerPrefsState>(
+    () => ({ sleepUntil, sleepEndOfTrack, volume }),
+    [sleepUntil, sleepEndOfTrack, volume],
+  );
+
+  return (
+    <PlayerActionsContext.Provider value={actionsValue}>
+      <PlayerQueueContext.Provider value={queueValue}>
+        <PlayerPrefsContext.Provider value={prefsValue}>
+          <PlayerTransportContext.Provider value={transportValue}>
+            {children}
+          </PlayerTransportContext.Provider>
+        </PlayerPrefsContext.Provider>
+      </PlayerQueueContext.Provider>
+    </PlayerActionsContext.Provider>
+  );
 }
 
-export function usePlayer(): PlayerContextValue {
-  const context = useContext(PlayerContext);
-  if (!context) {
-    throw new Error('usePlayer must be used within PlayerProvider');
+function useRequiredContext<T>(context: React.Context<T | null>, name: string): T {
+  const value = useContext(context);
+  if (!value) {
+    throw new Error(`${name} must be used within PlayerProvider`);
   }
-  return context;
+  return value;
+}
+
+/** Callbacks only. Identity never changes, so this never triggers a re-render. */
+export function usePlayerActions(): PlayerActions {
+  return useRequiredContext(PlayerActionsContext, 'usePlayerActions');
+}
+
+/** Queue, history and mode toggles. */
+export function usePlayerQueue(): PlayerQueueState {
+  return useRequiredContext(PlayerQueueContext, 'usePlayerQueue');
+}
+
+/** Playback transport — re-renders once per second while audio plays. */
+export function usePlayerTransport(): PlayerTransportState {
+  return useRequiredContext(PlayerTransportContext, 'usePlayerTransport');
+}
+
+/** Volume and sleep-timer state. */
+export function usePlayerPrefs(): PlayerPrefsState {
+  return useRequiredContext(PlayerPrefsContext, 'usePlayerPrefs');
+}
+
+/**
+ * Every slice at once. Subscribes to all four contexts, so it re-renders on
+ * each transport tick — reserve it for screens that show playback progress and
+ * use the targeted hooks everywhere else.
+ */
+export function usePlayer(): PlayerContextValue {
+  return {
+    ...usePlayerTransport(),
+    ...usePlayerQueue(),
+    ...usePlayerPrefs(),
+    ...usePlayerActions(),
+  };
 }

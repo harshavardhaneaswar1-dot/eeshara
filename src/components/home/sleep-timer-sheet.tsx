@@ -5,13 +5,15 @@ import { SymbolView } from 'expo-symbols';
 import { PressableScale } from '@/components/pressable-scale';
 import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
 import { useNow } from '@/hooks/use-now';
-import { usePlayer } from '@/state/player';
+import { usePlayerActions, usePlayerPrefs } from '@/state/player';
 
 const OPTIONS = [5, 10, 15, 30, 45, 60];
 
 export function SleepTimerSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-  const { sleepUntil, sleepEndOfTrack, setSleepTimer, setSleepEndOfTrack, clearSleepTimer } =
-    usePlayer();
+  // Prefs and actions only — the sheet stays mounted even when hidden, so it
+  // must not subscribe to the once-per-second transport slice.
+  const { setSleepTimer, setSleepEndOfTrack, clearSleepTimer } = usePlayerActions();
+  const { sleepUntil, sleepEndOfTrack } = usePlayerPrefs();
   const ticking = visible && sleepUntil !== null;
   const now = useNow(5_000, ticking);
   const remainingMs =

@@ -1,12 +1,13 @@
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
+import { memo } from 'react';
 import { StyleSheet, Text, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
 
 import type { MediaCard } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
 import { PressableScale } from '@/components/pressable-scale';
 import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
-import { thumbArtwork } from '@/utils/thumb-artwork';
+import { rowArtwork, thumbArtwork } from '@/utils/thumb-artwork';
 
 export const SQUARE_CARD_WIDTH = 132;
 export const BANNER_HEIGHT = 168;
@@ -15,7 +16,7 @@ type CardProps = {
   onPress: () => void;
 };
 
-export function TrackCard({ track, onPress }: { track: Track } & CardProps) {
+function TrackCardImpl({ track, onPress }: { track: Track } & CardProps) {
   return (
     <View style={styles.square}>
       <PressableScale
@@ -35,18 +36,27 @@ export function TrackCard({ track, onPress }: { track: Track } & CardProps) {
   );
 }
 
+// Memoized so a parent re-render (tab switch, feed refresh) doesn't reconcile
+// every mounted card across all nine Home shelves.
+export const TrackCard = memo(TrackCardImpl);
+
 export function MediaSquareCard({
   item,
   onPress,
   width = SQUARE_CARD_WIDTH,
-}: { item: MediaCard; width?: number } & CardProps) {
+  artSize = 'thumb',
+}: { item: MediaCard; width?: number; artSize?: 'thumb' | 'row' } & CardProps) {
   return (
     <PressableScale
       onPress={onPress}
       style={[styles.square, { width }]}
       accessibilityRole="button"
       accessibilityLabel={`${item.title}, ${item.subtitle}`}>
-      <Art uri={item.artwork} style={[styles.squareArt, { width, height: width }]} />
+      <Art
+        uri={item.artwork}
+        style={[styles.squareArt, { width, height: width }]}
+        size={artSize}
+      />
       <Text numberOfLines={2} style={styles.title}>
         {item.title}
       </Text>
@@ -73,7 +83,7 @@ export function MediaBannerCard({
         style={StyleSheet.absoluteFill}
         contentFit="cover"
         transition={200}
-        cachePolicy="memory-disk"
+        cachePolicy="disk"
       />
       <View style={styles.bannerScrim} />
       <View style={styles.bannerBody}>
@@ -100,7 +110,16 @@ export function MediaBannerCard({
   );
 }
 
-function Art({ uri, style }: { uri?: string; style: StyleProp<ViewStyle> }) {
+function Art({
+  uri,
+  style,
+  size = 'thumb',
+}: {
+  uri?: string;
+  style: StyleProp<ViewStyle>;
+  /** 'thumb' = card-size (150/100), 'row' = 50px. See thumb-artwork.ts. */
+  size?: 'thumb' | 'row';
+}) {
   if (!uri) {
     return (
       <View style={[style, styles.artFallback]}>
@@ -114,11 +133,11 @@ function Art({ uri, style }: { uri?: string; style: StyleProp<ViewStyle> }) {
   }
   return (
     <Image
-      source={{ uri: thumbArtwork(uri) }}
+      source={{ uri: size === 'row' ? rowArtwork(uri) : thumbArtwork(uri) }}
       style={style as StyleProp<ImageStyle>}
       contentFit="cover"
       transition={150}
-      cachePolicy="memory-disk"
+      cachePolicy="disk"
     />
   );
 }

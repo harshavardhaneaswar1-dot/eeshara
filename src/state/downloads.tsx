@@ -20,6 +20,7 @@ import {
   loadDownloadIndex,
   type DownloadEntry,
 } from '@/state/download-index';
+import { registerReset } from '@/state/reset';
 
 export type DownloadStatus = 'none' | 'downloading' | 'done' | 'error';
 
@@ -109,6 +110,33 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
       pending.clear();
     };
   }, []);
+
+  // "Reset app" deletes the downloads directory on disk. This provider is
+  // mounted in the root layout and outlives the navigation that follows, so the
+  // index rows have to leave memory too — otherwise the next `toggleDownload`
+  // re-persists the pre-reset index over the wipe. In-flight transfers are
+  // aborted first: their `finally` would otherwise re-add an entry for a file
+  // that reset just deleted.
+  useEffect(
+    () =>
+      registerReset(() => {
+        for (const controller of controllers.current.values()) {
+          try {
+            controller.abort();
+          } catch {
+            // abort is best-effort
+          }
+        }
+        controllers.current.clear();
+        lastEmitted.current = {};
+        entriesRef.current = [];
+        setEntries([]);
+        setActiveIds({});
+        setProgressMap({});
+        setErrorIds({});
+      }),
+    [],
+  );
 
   const removeDownload = useCallback((trackId: string) => {
     deleteFileForTrack(trackId);

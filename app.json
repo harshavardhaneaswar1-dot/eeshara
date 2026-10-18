@@ -10,10 +10,8 @@
     "android": {
       "package": "com.harsha.music",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "backgroundColor": "#000C26",
+        "foregroundImage": "./assets/images/android-icon-foreground.png"
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
@@ -39,7 +37,8 @@
       [
         "expo-audio",
         {
-          "enableBackgroundPlayback": true
+          "enableBackgroundPlayback": true,
+          "recordAudioAndroid": false
         }
       ],
       "expo-asset",
@@ -55,6 +54,13 @@
         "projectId": "10aae8de-3cc0-43a4-94a2-e80d179e5a9b"
       }
     },
-    "owner": "harsha123456"
+    "owner": "harsha123456",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/10aae8de-3cc0-43a4-94a2-e80d179e5a9b"
+    },
+    "ios": {}
   }
 }

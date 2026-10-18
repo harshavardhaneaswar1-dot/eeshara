@@ -16,6 +16,12 @@ export type MenuOption = {
 type TrackMenuButtonProps = {
   options: MenuOption[];
   accessibilityLabel?: string;
+  /**
+   * How the menu opens. Defaults to 'hold' — a bare tap would fight the row's
+   * own tap-to-play target on lists where the button sits inside it. Pass
+   * 'tap' when the button is a sibling of the pressable row instead.
+   */
+  trigger?: 'tap' | 'hold';
 };
 
 const MENU_WIDTH = 200;
@@ -24,7 +30,11 @@ const EDGE_MARGIN = 12;
 /** Hold duration before the menu opens. */
 const HOLD_DELAY = 280;
 
-export function TrackMenuButton({ options, accessibilityLabel }: TrackMenuButtonProps) {
+export function TrackMenuButton({
+  options,
+  accessibilityLabel,
+  trigger = 'hold',
+}: TrackMenuButtonProps) {
   const anchorRef = useRef<View>(null);
   const [position, setPosition] = useState<{ left: number; top: number; openedBelow: boolean } | null>(
     null,
@@ -50,14 +60,15 @@ export function TrackMenuButton({ options, accessibilityLabel }: TrackMenuButton
     <>
       <View ref={anchorRef} collapsable={false} style={styles.anchor}>
         <PressableScale
-          onLongPress={open}
+          onPress={trigger === 'tap' ? open : undefined}
+          onLongPress={trigger === 'tap' ? undefined : open}
           delayLongPress={HOLD_DELAY}
           onAccessibilityTap={open}
           hitSlop={8}
           style={styles.button}
           accessibilityRole="button"
           accessibilityLabel={accessibilityLabel ?? 'More options'}
-          accessibilityHint="Hold for more options">
+          accessibilityHint={trigger === 'tap' ? 'Opens more options' : 'Hold for more options'}>
           <SymbolView
             name={{ ios: 'ellipsis', android: 'more_vert', web: 'more_vert' }}
             size={18}

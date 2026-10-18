@@ -1,26 +1,28 @@
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  FadeInDown,
   useAnimatedRef,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
+  withTiming,
+  type EntryExitAnimationFunction,
 } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Sortable, {
-  SortableItemEntering,
-  SortableItemExiting,
-} from 'react-native-sortables';
+import Sortable from 'react-native-sortables';
 
 import { PressableScale } from '@/components/pressable-scale';
 import { QueueEmpty } from '@/components/queue/queue-empty';
 import { QUEUE_ROW_HEIGHT, QueueRow } from '@/components/queue/queue-row';
 import { colors, radius, shadow, spacing, type } from '@/constants/tokens';
-import { usePlayer } from '@/state/player';
+import { usePlayerActions, usePlayerPrefs, usePlayerQueue } from '@/state/player';
 import { haptics } from '@/utils/haptics';
+import { rowArtwork } from '@/utils/thumb-artwork';
+import { prefetchArtwork } from '@/utils/visible-artwork';
 
 /** Downward travel (px) that dismisses the page. */
 const DISMISS_DISTANCE = 110;
@@ -30,12 +32,42 @@ const DISMISS_SPRING = { damping: 26, stiffness: 300, mass: 0.7 } as const;
 const QUEUE_ROW_GAP = 8;
 
 /**
+ * Staggered reveal on open. The player now pushes this page the instant the
+ * swipe commits, so the page paints fully-formed and reads as a hard cut. The
+ * cascade gives that arrival somewhere to go.
+ *
+ * Only the first REVEAL_COUNT rows animate — everything below is off-screen,
+ * and animating all of them is exactly what made the old `itemEntering`
+ * default feel slow. Wrapping each row is deliberate: Sortable's own layout
+ * animations and `itemsLayoutTransitionMode` stay untouched, so reorder drags
+ * can't be destabilised by a layout animation fighting the library.
+ */
+const REVEAL_COUNT = 12;
+const REVEAL_STEP = 40;
+const REVEAL_DURATION = 200;
+
+/**
+ * Delete exit: fade only, fast. The library default (300ms scale+fade)
+ * lingers on the slot while the list is already sliding up into it, which
+ * reads as the deleted row taking too long to clear.
+ */
+const QUEUE_ITEM_EXITING: EntryExitAnimationFunction = () => {
+  'worklet';
+  return {
+    initialValues: { opacity: 1 },
+    animations: { opacity: withTiming(0, { duration: 140 }) },
+  };
+};
+
+/**
  * Full-screen queue page — opened by tapping (or swiping up on) the UP NEXT
- * header of the player. Drag the grabber down to dismiss, tap the chevron to
- * close.
+ * header of the player. Three ways out: the grabber's own drag-down, the
+ * chevron, and the system back button. The header row carries its own drag
+ * down too. Nothing on the list may host a gesture handler — a page-wide one
+ * swallows the ScrollView's touches and the list stops moving.
  *
  * Renders the FULL order (played + current + upcoming), not just the tail:
- *   order[i]        absolute position i — tap plays it via playAt(i)
+ *   order[i]        absolute position i — tap plays that track (playAt)
  *   i < upNextIndex played, dimmed, draggable, not swipeable
  *   i === upNextIndex playing, accent tint, draggable
  *   i > upNextIndex upcoming, draggable + swipe to remove
@@ -47,10 +79,35 @@ const QUEUE_ROW_GAP = 8;
  * the player state). No local copy of the order is kept anywhere.
  */
 export default function QueueScreen() {
-  const { order, upNextIndex, playAt, moveOrder, removeFromQueue, clearQueue } =
-    usePlayer();
+  const { playAt, moveOrder, removeFromQueue, clearQueue } = usePlayerActions();
+  const { order, upNextIndex } = usePlayerQueue();
   // Songs after the current one — the badge counts these, not the whole list.
   const upcomingCount = Math.max(0, order.length - upNextIndex - 1);
+  // Phase 1: rows mount with text + fallback art only. Phase 2 waits for the
+  // staggered reveal to finish, THEN prefetches and flips real artwork in.
+  // Firing earlier dumped artwork onto rows that were still fading, which read
+  // as a flicker rather than a settle. (requestIdleCallback is the
+  // replacement for the deprecated InteractionManager.)
+  const [artworkReady, setArtworkReady] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    const revealMs = REVEAL_COUNT * REVEAL_STEP + REVEAL_DURATION;
+    const start = requestIdleCallback(
+      () => {
+        if (cancelled) return;
+        prefetchArtwork(order.slice(0, REVEAL_COUNT).map((item) => rowArtwork(item.artwork)));
+        // Let the prefetch land (or time out) before mounting real artwork.
+        setTimeout(() => {
+          if (!cancelled) setArtworkReady(true);
+        }, revealMs);
+      },
+      { timeout: 600 },
+    );
+    return () => {
+      cancelled = true;
+      cancelIdleCallback(start);
+    };
+  }, [order]);
   const dragY = useSharedValue(0);
   // Sortable auto-scroll drives our scroll view, so it needs an animated ref.
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
@@ -62,6 +119,12 @@ export default function QueueScreen() {
   // width measures identically for every row. It mirrors the Flex's own
   // horizontal padding so cards align edge to edge.
   const rowWidth = Math.max(0, windowWidth - spacing.sm * 2);
+  // One shared slot style for every row: a fresh array per row per render
+  // gives the native side a new style object to diff on every queue change.
+  const slotStyle = useMemo(
+    () => [styles.sortableRow, { width: rowWidth }],
+    [rowWidth],
+  );
 
   const close = useCallback(() => {
     if (router.canGoBack()) {
@@ -78,13 +141,11 @@ export default function QueueScreen() {
         .failOffsetX([-24, 24])
         .onUpdate((e) => {
           'worklet';
-          // eslint-disable-next-line react-hooks/immutability
           if (e.translationY > 0) dragY.value = e.translationY;
         })
         .onEnd((e) => {
           'worklet';
           if (e.translationY > DISMISS_DISTANCE || e.velocityY > 900) {
-            // eslint-disable-next-line react-hooks/immutability
             dragY.value = withSpring(600, { damping: 30, stiffness: 400 });
             close();
           } else {
@@ -92,7 +153,40 @@ export default function QueueScreen() {
           }
         })
         .runOnJS(true),
-    [close, dragY],
+    // dragY is a shared value — stable by nature, never a rebuild trigger.
+    // Listing it here also makes the immutability lint treat it as frozen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [close],
+  );
+
+  // Header drag-down — the same dismissal as the grabber, on a much bigger
+  // target. A plain Pan is deliberate here: the header doesn't scroll, so a
+  // downward drag inside it can never be wanted by anything else. (An earlier
+  // attempt wrapped the whole page in a Manual gesture gated on scroll
+  // position — but a handler that size swallows the list's touches and the
+  // ScrollView stops moving. Nothing above the list may host a gesture.)
+  const headerDismissGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetY([10, 10])
+        .failOffsetX([-24, 24])
+        .onUpdate((e) => {
+          'worklet';
+          if (e.translationY > 0) dragY.value = e.translationY;
+        })
+        .onEnd((e) => {
+          'worklet';
+          if (e.translationY > DISMISS_DISTANCE || e.velocityY > 900) {
+            dragY.value = withSpring(600, { damping: 30, stiffness: 400 });
+            close();
+          } else {
+            dragY.value = withSpring(0, DISMISS_SPRING);
+          }
+        })
+        .runOnJS(true),
+    // close is stable; dragY is a shared value, stable by nature.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [close],
   );
 
   const containerStyle = useAnimatedStyle(() => ({
@@ -108,7 +202,8 @@ export default function QueueScreen() {
           </View>
         </GestureDetector>
 
-        <View style={styles.header}>
+        <GestureDetector gesture={headerDismissGesture}>
+          <View style={styles.header}>
           <Text style={styles.title}>UP NEXT</Text>
           {upcomingCount > 0 && (
             <View style={styles.countBadge}>
@@ -128,10 +223,13 @@ export default function QueueScreen() {
               tintColor={colors.text}
             />
           </PressableScale>
-        </View>
+          </View>
+        </GestureDetector>
 
         {order.length === 0 ? (
-          <QueueEmpty />
+          <GestureDetector gesture={headerDismissGesture}>
+            <QueueEmpty />
+          </GestureDetector>
         ) : (
           <Animated.ScrollView
             ref={scrollRef}
@@ -140,10 +238,8 @@ export default function QueueScreen() {
             contentContainerStyle={styles.listContent}>
             {/* Children ARE the items — Sortable.Flex has no data/renderItem.
                 So the order of these children is `order`, which makes
-                fromIndex/toIndex absolute positions with no conversion on tap.
-                Drags map to moveUpNext's tail indices by subtracting 1 (see
-                onDragEnd) — played and current rows are locked so a drag can
-                only ever start among upcoming rows. */}
+                fromIndex/toIndex absolute positions handed straight to
+                moveOrder — no conversion. */}
             <Sortable.Flex
               flexDirection="column"
               width="fill"
@@ -164,8 +260,12 @@ export default function QueueScreen() {
               autoScrollEnabled
               autoScrollDirection="vertical"
               activeItemScale={1.02}
-              itemEntering={SortableItemEntering}
-              itemExiting={SortableItemExiting}
+              // No mount cascade: the default entering scales+fades every
+              // row over 300ms, so opening the page felt slow while 20+
+              // rows settled. Rows render instantly; the fast delete fade
+              // below is untouched.
+              itemEntering={null}
+              itemExiting={QUEUE_ITEM_EXITING}
               itemsLayoutTransitionMode="all"
               onDragStart={() => haptics.light()}
               onDragEnd={({ fromIndex, toIndex }) => {
@@ -179,22 +279,32 @@ export default function QueueScreen() {
                 const isPlayed = index < upNextIndex;
                 const isUpcoming = !isPlayed && !isCurrent;
                 return (
-                  <View key={item.id} style={[styles.sortableRow, { width: rowWidth }]}>
-                    <QueueRow
-                      track={item}
-                      index={index}
-                      // Absolute row → tail index relative to the current song
-                      // (removeFromQueue counts forward from it). Played and
-                      // current rows get none, so they can't be swiped.
-                      tailIndex={isUpcoming ? index - upNextIndex - 1 : undefined}
-                      // Stable context callbacks — inline closures here would
-                      // re-render every row on each player tick and mutation,
-                      // defeating QueueRow's memo.
-                      onPlay={playAt}
-                      onRemove={removeFromQueue}
-                      isCurrent={isCurrent}
-                      isPlayed={isPlayed}
-                    />
+                  <View key={item.id} style={slotStyle}>
+                    {/* Rows past the reveal window mount plain — they're off
+                        screen and animating them is wasted work. Rows are keyed
+                        by track id, so a reorder or delete re-renders rather
+                        than remounts and never replays the cascade. */}
+                    <Animated.View
+                      style={styles.rowReveal}
+                      entering={
+                        index < REVEAL_COUNT
+                          ? FadeInDown.delay(index * REVEAL_STEP).duration(REVEAL_DURATION)
+                          : undefined
+                      }>
+                      <QueueRow
+                        track={item}
+                        swipeable={isUpcoming}
+                        artEnabled={artworkReady}
+                        // Both callbacks and `track` stay identical through
+                        // queue mutations (positions resolve by id inside the
+                        // player), so memo skips every row a delete didn't
+                        // actually change — no full-list re-render on removal.
+                        onPlay={playAt}
+                        onRemove={removeFromQueue}
+                        isCurrent={isCurrent}
+                        isPlayed={isPlayed}
+                      />
+                    </Animated.View>
                   </View>
                 );
               })}
@@ -231,6 +341,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
   },
   flex: {
+    flex: 1,
+  },
+  rowReveal: {
+    // Fills the fixed-height slot so the Sortable measurement is unchanged —
+    // the reveal animates transform/opacity, never layout.
     flex: 1,
   },
   handleZone: {

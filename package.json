@@ -2,6 +2,14 @@
   "name": "music",
   "main": "expo-router/entry",
   "version": "1.0.0",
+  "packageManager": "npm@11.16.0",
+  "expo": {
+    "autolinking": {
+      "buildFromSource": [
+        "expo-audio"
+      ]
+    }
+  },
   "dependencies": {
     "@expo-google-fonts/poppins": "^0.4.1",
     "@expo-google-fonts/righteous": "^0.4.1",
@@ -29,6 +37,7 @@
     "expo-status-bar": "~57.0.1",
     "expo-symbols": "~57.0.3",
     "expo-system-ui": "~57.0.4",
+    "expo-updates": "~57.0.26",
     "expo-web-browser": "~57.0.3",
     "fflate": "^0.8.3",
     "jpeg-js": "^0.4.4",
@@ -47,13 +56,15 @@
     "@types/react": "~19.2.2",
     "eslint": "^9.39.5",
     "eslint-config-expo": "~57.0.2",
-    "typescript": "~6.0.3"
+    "patch-package": "^8.0.1",
+    "typescript": "6.0.3"
   },
   "scripts": {
+    "postinstall": "patch-package",
     "start": "expo start",
     "proxy": "node scripts/web-proxy.js",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
     "web": "expo start --web",
     "lint": "expo lint"
   },

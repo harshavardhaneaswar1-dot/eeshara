@@ -41,7 +41,7 @@ export function MoodPlaylists({ cards, onPressMood }: MoodPlaylistsProps) {
               style={styles.art}
               contentFit="cover"
               transition={150}
-              cachePolicy="memory-disk"
+              cachePolicy="disk"
             />
           ) : (
             <View style={[styles.art, styles.artFallback]}>

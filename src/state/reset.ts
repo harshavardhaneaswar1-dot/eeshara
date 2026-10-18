@@ -3,16 +3,46 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { downloadsDir } from '@/state/download-index';
 import { resetPreferencesSnapshots } from '@/state/preferences';
 
-const PREFIX = '@music/';
+const PREFIX = '@music';
+
+/**
+ * Reset callbacks registered by the mounted providers.
+ *
+ * The providers live in the root layout, so they outlive the `router.replace`
+ * that follows a reset. Wiping storage alone is not enough: each provider still
+ * holds the old data in memory, its `loaded` gate is already passed, so the
+ * next edit would serialize that stale state straight back to storage and
+ * resurrect everything the user just wiped. Clearing memory here keeps storage
+ * and the UI in agreement.
+ */
+const resetters = new Set<() => void>();
+
+/** Registers an in-memory reset. Returns the unsubscribe for the cleanup. */
+export function registerReset(reset: () => void): () => void {
+  resetters.add(reset);
+  return () => {
+    resetters.delete(reset);
+  };
+}
 
 /**
  * Wipes every key this app stores (preferences, search history, play
- * history, download index) so the app behaves like a fresh install: the
- * welcome screen routes back through setup instead of straight to home.
- * Downloaded audio files are deleted too, otherwise they would orphan on
- * disk once their index rows are gone.
+ * history, favorites, playlists, download index) so the app behaves like a
+ * fresh install: the welcome screen routes back through setup instead of
+ * straight to home.
+ *
+ * In-memory provider state is cleared first so nothing re-persists the data
+ * being deleted. Downloaded audio files are removed too, otherwise they would
+ * orphan on disk once their index rows are gone.
  */
 export async function resetAppData(): Promise<void> {
+  for (const reset of resetters) {
+    try {
+      reset();
+    } catch {
+      // one provider failing to clear must not stop the rest
+    }
+  }
   resetPreferencesSnapshots();
   try {
     const keys = await AsyncStorage.getAllKeys();

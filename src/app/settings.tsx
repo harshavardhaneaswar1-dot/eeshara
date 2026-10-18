@@ -25,7 +25,7 @@ import {
   type CountryCode,
   type LanguageCode,
 } from '@/state/preferences';
-import { usePlayer } from '@/state/player';
+import { usePlayerActions, usePlayerPrefs, usePlayerQueue } from '@/state/player';
 import { resetAppData } from '@/state/reset';
 import { haptics } from '@/utils/haptics';
 
@@ -67,7 +67,7 @@ function RowButton({
 }
 
 export default function SettingsScreen() {
-  const player = usePlayer();
+  const player = usePlayerActions();
   const toast = useToast();
   const [name, setName] = useState('');
   const [language, setLanguage] = useState<LanguageCode | null>(null);
@@ -171,8 +171,7 @@ export default function SettingsScreen() {
     );
   };
 
-  const sleepUntil = player.sleepUntil;
-  const sleepEndOfTrack = player.sleepEndOfTrack;
+  const { sleepUntil, sleepEndOfTrack } = usePlayerPrefs();
   const now = useNow(15_000, sleepUntil !== null);
   const remainingMin =
     sleepUntil !== null && now > 0 ? Math.ceil(Math.max(sleepUntil - now, 0) / 60000) : null;

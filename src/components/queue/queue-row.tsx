@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import { memo, useCallback } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
 import Sortable from 'react-native-sortables';
@@ -23,39 +23,45 @@ const GRIP = 28;
 
 type QueueRowProps = {
   track: Track;
-  /** Absolute position in the play order — tap plays this index. */
-  index: number;
-  /** 0-based position among upcoming songs (removeFromQueue counts forward
-   *  from the current one). Played and current rows get none, so they render
-   *  without the swipe wrapper and can't be removed. */
-  tailIndex?: number;
-  /** Stable callbacks from the player context. Passed as props instead of
-   *  inline closures so memo can bail for rows a change didn't touch. */
-  onPlay: (index: number) => void;
-  onRemove: (tailIndex: number) => void;
+  /** Upcoming rows swipe to remove; played and current rows render bare. */
+  swipeable?: boolean;
+  /** Stable callbacks from the player context, both keyed by track identity.
+   *  Rows keep identical props through every queue mutation, so memo skips
+   *  all of them except the one whose flags actually changed. */
+  onPlay: (track: Track) => void;
+  onRemove: (track: Track) => void;
   /** The playing row gets the accent card treatment. */
   isCurrent?: boolean;
   /** Played rows are dimmed. */
   isPlayed?: boolean;
+  /** Phase-2 gate: rows mount with fallback art until the artwork is warm. */
+  artEnabled?: boolean;
 };
 
 function QueueRowImpl({
   track,
-  index,
-  tailIndex,
+  swipeable,
   onPlay,
   onRemove,
   isCurrent,
   isPlayed,
+  artEnabled = false,
 }: QueueRowProps) {
-  // Row-local handlers keyed off the primitives above: stable as long as this
-  // row's index didn't move, which is exactly when the row must re-render.
-  const handlePress = useCallback(() => onPlay(index), [onPlay, index]);
+  // Handlers read the track object, never an index: the player resolves the
+  // position against the live order at call time, so this row's props (and
+  // the memo bail-out) survive every queue mutation.
+  const handlePress = useCallback(() => onPlay(track), [onPlay, track]);
   const handleRemove = useCallback(() => {
-    if (tailIndex === undefined) return;
     haptics.medium();
-    onRemove(tailIndex);
-  }, [onRemove, tailIndex]);
+    onRemove(track);
+  }, [onRemove, track]);
+
+  // Format once per URL — calling rowArtwork() per render hands expo-image a
+  // fresh source object every time.
+  const artworkUri = useMemo(
+    () => (track.artwork ? rowArtwork(track.artwork) : null),
+    [track.artwork],
+  );
 
   const content = (
     <View
@@ -71,13 +77,13 @@ function QueueRowImpl({
         accessibilityLabel={
           isCurrent ? `Playing now: ${track.title} by ${track.artist}` : `Play ${track.title} by ${track.artist}`
         }>
-        {track.artwork ? (
+        {artworkUri && artEnabled ? (
           <Image
-            source={{ uri: rowArtwork(track.artwork) }}
+            source={{ uri: artworkUri }}
             style={styles.art}
             contentFit="cover"
             transition={150}
-            cachePolicy="memory-disk"
+            cachePolicy="disk"
           />
         ) : (
           <View style={[styles.art, styles.artFallback]}>
@@ -116,12 +122,12 @@ function QueueRowImpl({
     </View>
   );
 
-  // Upcoming rows swipe to remove; played and current rows have no tailIndex
-  // and render bare. The trash reveals underneath as you pull — a full swipe
-  // either way fires the removal the moment the release commits (WillOpen),
-  // not after the panel's open spring settles (Open), so the list starts
-  // closing the gap immediately. Short swipes spring back.
-  if (tailIndex === undefined) return content;
+  // Upcoming rows swipe to remove; played and current rows render bare.
+  // The trash reveals underneath as you pull — a full swipe either way fires
+  // the removal the moment the release commits (WillOpen), not after the
+  // panel's open spring settles (Open), so the list starts closing the gap
+  // immediately. Short swipes spring back.
+  if (!swipeable) return content;
   return (
     <Swipeable
       renderLeftActions={renderTrash}

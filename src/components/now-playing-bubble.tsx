@@ -10,6 +10,7 @@ import Animated, {
   ZoomOut,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 
@@ -30,8 +31,9 @@ import { rowArtwork } from '@/utils/thumb-artwork';
  *   base and a bright copy clipped to an animated width — keeps the fill on
  *   the UI thread; the fill layer's inner row is pinned to the measured
  *   width so its flex bars line up 1:1 with the base row after clipping.
- * - Gestures: drag waveform = seek · swipe ←/→ = prev/next · swipe ↑ = full
- *   player · swipe ↓ = stop & dismiss (the old ✕'s job, no button needed).
+ * - Gestures: drag waveform = seek · swipe ←/→ = prev/next · drag ↑ = the
+ *   bubble follows the finger and release hands off to the full player's own
+ *   bottom slide · swipe ↓ = stop & dismiss (the old ✕'s job, no button).
  */
 
 type NowPlayingBubbleProps = {
@@ -39,6 +41,17 @@ type NowPlayingBubbleProps = {
 };
 
 const WAVE_BARS = 40;
+
+/** Upward travel (px) on the bubble that commits to the full player. */
+const EXPAND_COMMIT_DISTANCE = 70;
+
+/** Upward flick speed (px/s — negative is up) that commits on its own. */
+const EXPAND_FLICK_VELOCITY = -900;
+
+/** Travel past this point follows at 25% — a rubber band, never a fling. */
+const EXPAND_RESIST_DISTANCE = 160;
+
+const EXPAND_SPRING = { damping: 26, stiffness: 300, mass: 0.7 } as const;
 
 /**
  * Deterministic per-track waveform. A sine envelope keeps the ends lower
@@ -91,6 +104,9 @@ export function NowPlayingBubble({ style }: NowPlayingBubbleProps) {
   // the finger drives `scrubSV` — the fill animates on the UI thread.
   const progressSV = useSharedValue(0);
   const scrubSV = useSharedValue(0);
+  // Expand drag: 0 at rest, negative while the bubble is pulled toward the
+  // full player.
+  const dragY = useSharedValue(0);
 
   const SEEK_LANDED_TOLERANCE = 1.5;
   useEffect(() => {
@@ -125,11 +141,16 @@ export function NowPlayingBubble({ style }: NowPlayingBubbleProps) {
     return { width: `${frac * 100}%` };
   }, [scrubFrac]);
 
+  const expandStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: dragY.value }],
+  }));
+
   const bars = useMemo(() => (trackId ? seededBars(trackId) : []), [trackId]);
 
-  // Swipe right → next song, left → previous; up → full player, down →
-  // stop & dismiss. Two axis-locked pans raced so a drag commits to the axis
-  // it crossed first — a diagonal flick can only fire one action.
+  // Swipe right → next song, left → previous; drag up → the bubble follows
+  // the finger toward the full player; down → stop & dismiss. Two axis-locked
+  // pans raced so a drag commits to the axis it crossed first — a diagonal
+  // flick can only fire one action.
   const swipeHorizontal = useMemo(
     () =>
       Gesture.Pan()
@@ -153,16 +174,43 @@ export function NowPlayingBubble({ style }: NowPlayingBubbleProps) {
       Gesture.Pan()
         .activeOffsetY([-20, 20])
         .failOffsetX([-20, 20])
+        .onUpdate((e) => {
+          const y = e.translationY;
+          if (y >= 0) {
+            // Downward travel never moves the bubble — down is an instant
+            // stop & dismiss, not a drag.
+            // eslint-disable-next-line react-hooks/immutability
+            dragY.value = 0;
+          } else if (y > -EXPAND_RESIST_DISTANCE) {
+            dragY.value = y;
+          } else {
+            dragY.value = -EXPAND_RESIST_DISTANCE + (y + EXPAND_RESIST_DISTANCE) * 0.25;
+          }
+        })
         .onEnd((e) => {
-          if (e.translationY < -40) {
+          if (e.translationY < -EXPAND_COMMIT_DISTANCE || e.velocityY < EXPAND_FLICK_VELOCITY) {
             haptics.medium();
+            // eslint-disable-next-line react-hooks/immutability
+            dragY.value = 0;
             router.push('/player');
           } else if (e.translationY > 48) {
             haptics.medium();
+            dragY.value = 0;
             stop();
           }
         })
+        // Anything that released short of a commit — including cancelled
+        // gestures, where onEnd never fires — springs the bubble home from
+        // wherever the finger left it.
+        .onFinalize(() => {
+          if (dragY.value !== 0) {
+            // eslint-disable-next-line react-hooks/immutability
+            dragY.value = withSpring(0, EXPAND_SPRING);
+          }
+        })
         .runOnJS(true),
+    // dragY is a stable shared value — intentionally not a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [stop],
   );
 
@@ -210,12 +258,14 @@ export function NowPlayingBubble({ style }: NowPlayingBubbleProps) {
   const showSpinner = phase === 'loading' || (buffering && !playing);
   const openPlayer = () => router.push('/player');
 
+  // entering/exiting animates transform on this node, so the drag offset
+  // (also a transform) rides the card — two nodes, no overwrite warning.
   return (
     <Animated.View
       entering={ZoomIn.springify().damping(14).mass(0.6)}
       exiting={ZoomOut.duration(150)}
       style={[styles.bubble, style]}>
-      <View style={styles.card}>
+      <Animated.View style={[styles.card, expandStyle]}>
         <View style={styles.waveArea}>
           <GestureDetector gesture={scrubGesture}>
             <View
@@ -266,7 +316,7 @@ export function NowPlayingBubble({ style }: NowPlayingBubbleProps) {
                   style={styles.art}
                   contentFit="cover"
                   transition={150}
-                  cachePolicy="memory-disk"
+                  cachePolicy="disk"
                 />
               ) : (
                 <View style={[styles.art, styles.artFallback]}>
@@ -351,7 +401,7 @@ export function NowPlayingBubble({ style }: NowPlayingBubbleProps) {
             </View>
           </View>
         </GestureDetector>
-      </View>
+      </Animated.View>
     </Animated.View>
   );
 }

@@ -39,7 +39,7 @@ function LibraryBlock({ block }: { block: LibraryBlockData }) {
           style={styles.thumb}
           contentFit="cover"
           transition={150}
-          cachePolicy="memory-disk"
+          cachePolicy="disk"
         />
       ) : (
         <LinearGradient

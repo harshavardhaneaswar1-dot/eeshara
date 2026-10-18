@@ -1,8 +1,8 @@
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router } from 'expo-router';
+import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -34,19 +34,37 @@ import { haptics } from '@/utils/haptics';
 /**
  * Full-bleed player:
  *
- * - Background is the track artwork itself, blurred hard and scaled past its
- *   edges, washed with brand-only scrims. No artwork-color extraction.
- * - Scrubber is a 56-bar waveform (seeded per track, same family as the mini
- *   player) with the same optimistic seek-hold as the mini player.
- * - The whole page slides down to dismiss; a committed flag keeps the
- *   gesture's finalize from springing back over a committed close.
- * - Bottom slim QUEUE bar is the doorway to the existing queue page.
+ * - Background is the track artwork itself, blurred and scaled past its
+ *   edges, washed with brand-only scrims. No artwork-color extraction. It
+ *   renders at a third of screen size and scales back up, so the decoded
+ *   bitmap stays thumbnail-sized on every track change.
+ * - Scrubber is a 40-bar waveform (seeded per track, same family as the mini
+ *   player) with the same optimistic seek-hold as the mini player. The bar
+ *   row is memoized so the 1s playback tick doesn't reconcile it.
+ * - The whole page slides down to dismiss and up to open the queue; a pair of
+ *   committed flags keeps the gesture's finalize from springing the page back
+ *   over a transition it already committed to.
+ * - Bottom slim QUEUE bar is a second doorway to the same queue page (tap).
  */
 
 type Gradient = [string, string, string];
 
-/** Upward travel (px) on the queue bar that opens the queue page. */
-const QUEUE_OPEN_DISTANCE = 48;
+/**
+ * Upward travel (px) that commits to opening the queue. A flick faster than
+ * QUEUE_FLICK_VELOCITY commits regardless of distance, so a short throw works
+ * as well as a long drag.
+ *
+ * Both are deliberately low. The follow animation is rubber-banded, so the
+ * page visibly moves roughly RUBBER_CONSTANT × the finger distance — commit at
+ * 90px of raw travel needed ~165px of finger movement to feel right, and
+ * anything shorter silently sprang back and read as "nothing happened".
+ */
+const QUEUE_COMMIT = 55;
+const QUEUE_FLICK_VELOCITY = -650;
+/** Fraction of page height over which the dim/scale ramp saturates. */
+const QUEUE_FADE_SPAN = 0.45;
+/** Spring that flies the page off the top once the queue is committed. */
+const QUEUE_EXIT_SPRING = { damping: 26, stiffness: 420, mass: 0.6 } as const;
 
 const DEFAULT_GRADIENT: Gradient = [colors.ambientViolet, colors.ambientFade, colors.bg];
 const BOTTOM_SCRIM: [string, string] = ['rgba(5, 8, 18, 0)', colors.scrim];
@@ -54,7 +72,23 @@ const ART_SWIPE_COMMIT = 64;
 const ART_SWIPE_FOLLOW = 0.35;
 const SPRING_BACK = { mass: 0.8, damping: 18, stiffness: 220 } as const;
 const DISMISS_COMMIT = 80;
-const WAVE_BARS = 56;
+const WAVE_BARS = 40;
+
+/**
+ * iOS rubber-band constant for the swipe-up follow: the further the page is
+ * pulled, the less it moves per pixel, so a long swipe stays anchored to the
+ * finger instead of running away from it.
+ *
+ * The curve itself is inlined into `pageStyle` below rather than living in a
+ * helper function — a module-level function called from a worklet is exactly
+ * the shape that triggers "tried to synchronously call a non-worklet function
+ * on the UI thread", which crashed the page on every swipe.
+ *
+ * 0.85 rather than the iOS 0.55: at 0.55 the page crawls at roughly half finger
+ * speed, which reads as broken rather than elastic. At 0.85 it tracks closely
+ * and still eases off as travel grows.
+ */
+const RUBBER_CONSTANT = 0.85;
 
 /**
  * Deterministic per-track waveform. A sine envelope keeps the ends lower
@@ -81,6 +115,32 @@ function seededBars(seedText: string): number[] {
   }
   return bars;
 }
+
+/**
+ * One static row of waveform bars. Memoized so the 1-second playback tick
+ * (and every other parent re-render) never reconciles the ~80 views — only
+ * a new track's bar heights or a measured width can re-render it.
+ */
+const WaveBars = memo(function WaveBars({
+  bars,
+  fill = false,
+  width,
+}: {
+  bars: number[];
+  fill?: boolean;
+  width?: number;
+}) {
+  return (
+    <View style={[styles.waveRow, fill ? { width } : null]}>
+      {bars.map((barHeight, index) => (
+        <View
+          key={index}
+          style={[styles.waveBar, fill && styles.waveBarFill, { height: barHeight }]}
+        />
+      ))}
+    </View>
+  );
+});
 
 export default function PlayerScreen() {
   const {
@@ -118,12 +178,15 @@ export default function PlayerScreen() {
   const [seekTarget, setSeekTarget] = useState<number | null>(null);
   // Dismiss committed (page is sliding away to close): the pan's onFinalize
   // must not spring the page back over a close it already committed to.
+  // Queue committed (page is flying off the top to open the queue): same
+  // reason — the finalize must not undo a transition already under way.
   // Seek committed (finger lifted after a real seek): the scrub pan's
   // onFinalize fires after onEnd too, and must not wipe the hold — only an
   // uncommitted (cancelled/failed) touch clears its preview.
   // Shared values, not refs: these flags are read inside gesture callbacks
   // created during render, where the refs lint forbids .current access.
   const dismissCommittedSV = useSharedValue(false);
+  const queueCommittedSV = useSharedValue(false);
   const scrubCommittedSV = useSharedValue(false);
   const [sleepNow, setSleepNow] = useState(() => Date.now());
   const [sleepSheetVisible, setSleepSheetVisible] = useState(false);
@@ -137,29 +200,32 @@ export default function PlayerScreen() {
     }
   }, []);
 
-  // Swipe up on the queue bar to open the existing queue page. The gesture is
-  // JS-thread (runOnJS(true)), and onEnd fires once per release, so no
-  // guard state is needed — no ref is read during render.
+  // The queue has two open paths (the bar's tap, and the page gesture's
+  // swipe-up onEnd), and a short swipe or fast double-tap can fire both —
+  // stacking duplicate /queue modals. The flag collapses them into one push
+  // per visit; regaining focus re-arms it for the next open.
+  const queueNavRef = useRef(false);
+  // Raw upward travel from the page gesture — kept linear so the commit maths
+  // in onEnd can compare it against QUEUE_COMMIT, and rubber-banded on read.
+  const queueY = useSharedValue(0);
+  const dismissY = useSharedValue(0);
   const openQueuePage = useCallback(() => {
+    if (queueNavRef.current) return;
+    queueNavRef.current = true;
     haptics.medium();
     router.push('/queue');
   }, []);
-  const queueOpenGesture = useMemo(
-    () =>
-      Gesture.Pan()
-        .activeOffsetY([-12, 12])
-        .failOffsetX([-16, 16])
-        .onEnd((e) => {
-          if (e.translationY < -QUEUE_OPEN_DISTANCE) openQueuePage();
-        })
-        .runOnJS(true),
-    [openQueuePage],
+  useFocusEffect(
+    useCallback(() => {
+      queueNavRef.current = false;
+    }, []),
   );
+
+  const isFocused = useIsFocused();
 
   const [statsById, setStatsById] = useState<Record<string, YouTubeStats>>({});
   const artX = useSharedValue(0);
   const heartScale = useSharedValue(1);
-  const dismissY = useSharedValue(0);
 
   const progressSV = useSharedValue(0);
   const scrubSV = useSharedValue(0);
@@ -304,40 +370,104 @@ export default function PlayerScreen() {
   const sleepRemainingMs = sleepUntil !== null ? Math.max(0, sleepUntil - sleepNow) : 0;
   const sleepActive = sleepEndOfTrack || (sleepUntil !== null && sleepRemainingMs > 0);
 
-  // Whole-page vertical gesture: drag down anywhere to dismiss. Upward
-  // travel is ignored here (the queue bar owns swipe-up) so the two never
-  // fight — the page only ever follows downward movement.
+  // Stable JS-thread wrappers for the buzzes the page gesture fires. Defined
+  // here so the worklet only ever captures a plain function reference — an
+  // inline `() => haptics.light()` would drag the whole `haptics` object (a
+  // bundle of functions) across the thread boundary and crash the UI thread.
+  const buzzOpen = useCallback(() => haptics.light(), []);
+  const buzzCommit = useCallback(() => haptics.light(), []);
+
+  // Whole-page gesture, two directions:
+  //   down → drag to dismiss
+  //   up   → drag the player off the top to open the queue
+  // The two are mutually exclusive — onUpdate zeroes whichever axis it isn't
+  // using — so one pan can never drive both. Upward travel is rubber-banded
+  // (see RUBBER_CONSTANT) so the page stays anchored to the finger.
+  //
+  // Runs on the JS thread, like every other gesture in this file. A UI-thread
+  // version tracked the finger more tightly but reached across the thread
+  // boundary for `haptics` and a rubber-band helper, which killed the UI
+  // thread on every swipe. The player is a fixed-column layout with no
+  // ScrollView, so the difference is not visible — and it cannot crash.
+  /*
+   * Gesture worklets mutate Reanimated shared values by design. The React
+   * Compiler lint cannot tell a shared value from a React prop; the refs rule
+   * cannot see that openQueuePage/closePlayer touch queueNavRef only when the
+   * gesture actually fires. Same pattern the other gestures here use.
+   */
   const pageGesture = useMemo(
     () =>
       Gesture.Pan()
         .activeOffsetY([-12, 12])
         .failOffsetX([-16, 16])
         .onUpdate((e) => {
-          if (dismissCommittedSV.value) return;
+          'worklet';
+          if (dismissCommittedSV.value || queueCommittedSV.value) return;
+          // Mirror the original dismiss line exactly and add an upward twin.
+          // Each axis is clamped to its own sign, so they can never both be
+          // non-zero and one pan can never drive both.
           dismissY.value = Math.max(0, e.translationY);
+          queueY.value = Math.max(0, -e.translationY);
         })
+        // openQueuePage/closePlayer reach a ref (queueNavRef) and the router,
+        // but only ever when the gesture actually fires — the lint can't see
+        // past the worklet boundary that these are not render.
+        // eslint-disable-next-line react-hooks/refs
         .onEnd((e) => {
-          if (e.translationY > DISMISS_COMMIT) {
+          'worklet';
+          if (dismissCommittedSV.value || queueCommittedSV.value) return;
+          const up = -e.translationY;
+          if (up > 0 && (up > QUEUE_COMMIT || e.velocityY < QUEUE_FLICK_VELOCITY)) {
+            queueCommittedSV.value = true;
+            buzzCommit();
+            // Travel far enough that the damped offset clears the screen
+            // (pageStyle multiplies by RUBBER_CONSTANT).
+            queueY.value = withSpring(height / RUBBER_CONSTANT, QUEUE_EXIT_SPRING);
+            // Navigate NOW, not on the spring's completion callback — that
+            // callback proved unreliable from a runOnJS gesture. Waiting a
+            // beat for the exit to play was worse still: it left ~540ms of
+            // dead air before the queue appeared. The queue modal covers the
+            // exit immediately, and its own staggered rows carry the reveal.
+            openQueuePage();
+          } else if (e.translationY > DISMISS_COMMIT) {
             dismissCommittedSV.value = true;
             dismissY.value = withSpring(height, { damping: 22, stiffness: 260 });
-            haptics.light();
+            buzzOpen();
             closePlayer();
           } else {
+            queueY.value = withSpring(0, SPRING_BACK);
             dismissY.value = withSpring(0, SPRING_BACK);
           }
         })
         .onFinalize(() => {
-          // A committed dismiss is already navigating away — a stale
-          // finalize must never spring the page back over it.
-          if (!dismissCommittedSV.value) {
+          'worklet';
+          // A committed transition is already running — a stale finalize must
+          // never spring the page back over it.
+          if (!dismissCommittedSV.value && !queueCommittedSV.value) {
+            queueY.value = withSpring(0, SPRING_BACK);
             dismissY.value = withSpring(0, SPRING_BACK);
           }
         })
         .runOnJS(true),
-    // closePlayer is stable; height is the dismiss travel target.
+    // Shared values are stable refs — the gesture never needs rebuilding for
+    // them, and `height` is the only changing input (dismiss travel + queue
+    // exit distance).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [closePlayer, height],
+    [closePlayer, openQueuePage, height, buzzOpen, buzzCommit],
   );
+
+  // Re-arm the page gesture every time this screen regains focus. The queue is
+  // opened with push(), so the player stays MOUNTED underneath it: without
+  // this reset the committed flags stay true and every later swipe is ignored,
+  // and the page stays parked off-screen after coming back.
+  useEffect(() => {
+    if (!isFocused) return;
+    queueCommittedSV.value = false;
+    dismissCommittedSV.value = false;
+    queueY.value = 0;
+    dismissY.value = 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFocused]);
 
   // Waveform scrub: tap or drag to preview, release to commit and HOLD the
   // preview until the native position converges (see the tick effect).
@@ -412,9 +542,24 @@ export default function PlayerScreen() {
     [previous, next, reducedMotion],
   );
 
-  const dismissStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: dismissY.value }],
-  }));
+  // One style for the whole page. Downward travel dismisses, upward travel
+  // opens the queue — the gesture guarantees only one axis is ever non-zero,
+  // so a single translateY covers both. Two separate useAnimatedStyles writing
+  // `transform` on one view would fight, last writer winning.
+  const pageStyle = useAnimatedStyle(() => {
+    'worklet';
+    const dim = Math.max(height, 1);
+    // Linear damping, NOT an asymptotic rubber band: the classic curve
+    // approaches `height` but never reaches it, so a committed exit stalled
+    // at ~46% of the screen instead of leaving. A straight multiplier keeps
+    // the same 0.85 feel while letting the page actually clear the screen.
+    const up = Math.max(0, queueY.value) * RUBBER_CONSTANT;
+    const progress = Math.min(1, up / (dim * QUEUE_FADE_SPAN));
+    return {
+      opacity: 1 - progress * 0.35,
+      transform: [{ translateY: dismissY.value - up }, { scale: 1 - progress * 0.06 }],
+    };
+  }, [height]);
   const artStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: artX.value }],
   }));
@@ -480,22 +625,27 @@ export default function PlayerScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-      {/* Full-bleed artwork, blurred hard and overscaled past the blur's soft
-          edges, then washed with brand-only scrims. */}
+      {/* Full-bleed artwork, blurred and overscaled past the blur's soft
+          edges, then washed with brand-only scrims. The image renders at a
+          third of screen size (expo-image decodes at view size) and the
+          transform scales it back up — ~9× less bitmap to decode, blur and
+          keep in memory on every track change. */}
       {track.artwork ? (
-        <Image
-          source={{ uri: track.artwork }}
-          style={styles.bgArt}
-          contentFit="cover"
-          blurRadius={30}
-          cachePolicy="memory-disk"
-        />
+        <View style={styles.bgArtHost} pointerEvents="none">
+          <Image
+            source={{ uri: track.artwork }}
+            style={[styles.bgArt, { width: width / 3, height: height / 3 }]}
+            contentFit="cover"
+            blurRadius={10}
+            cachePolicy="disk"
+          />
+        </View>
       ) : null}
       <LinearGradient colors={DEFAULT_GRADIENT} style={StyleSheet.absoluteFill} />
       <LinearGradient colors={BOTTOM_SCRIM} style={StyleSheet.absoluteFill} />
 
       <GestureDetector gesture={pageGesture}>
-        <Animated.View style={[styles.flex, dismissStyle]}>
+        <Animated.View style={[styles.flex, pageStyle]}>
           {/* Top Dismiss Grab Handle */}
           <View style={styles.dragHandleZone} accessibilityLabel="Drag down to close player">
             <View style={styles.dragHandle} />
@@ -658,7 +808,9 @@ export default function PlayerScreen() {
             </Animated.View>
           </View>
 
-          {/* Waveform scrubber — tap or drag to seek */}
+          {/* Waveform scrubber — tap or drag to seek. Vertical drags here fail out of
+              the scrub gesture (failOffsetY) and fall through to the page
+              gesture, so a swipe up from the waveform opens the queue too. */}
           <View style={styles.waveArea}>
             <GestureDetector gesture={scrubGesture}>
               <View
@@ -673,20 +825,9 @@ export default function PlayerScreen() {
                   now: Math.round(elapsed),
                   text: `${formatTime(Math.max(elapsed, 0))} of ${formatTime(duration)}`,
                 }}>
-                <View style={styles.waveRow}>
-                  {bars.map((barHeight, index) => (
-                    <View key={index} style={[styles.waveBar, { height: barHeight }]} />
-                  ))}
-                </View>
+                <WaveBars bars={bars} />
                 <Animated.View style={[styles.waveFillLayer, fillStyle]} pointerEvents="none">
-                  <View style={[styles.waveRow, { width: barWidth }]}>
-                    {bars.map((barHeight, index) => (
-                      <View
-                        key={index}
-                        style={[styles.waveBar, styles.waveBarFill, { height: barHeight }]}
-                      />
-                    ))}
-                  </View>
+                  <WaveBars bars={bars} fill width={barWidth} />
                 </Animated.View>
               </View>
             </GestureDetector>
@@ -899,34 +1040,34 @@ export default function PlayerScreen() {
             </PressableScale>
           </Animated.View>
 
-          {/* Slim queue doorway — the existing queue page, untouched. Tap the
-              bar or swipe it upward; the page gesture above owns downward. */}
-          <GestureDetector gesture={queueOpenGesture}>
-            <PressableScale
-              onPress={openQueuePage}
-              haptic={false}
-              style={styles.queueBar}
-              accessibilityRole="button"
-              accessibilityLabel={
-                upcomingCount > 0
-                  ? `Open queue, ${upcomingCount} ${upcomingCount === 1 ? 'track' : 'tracks'} coming up`
-                  : 'Open queue'
-              }>
-              <View style={styles.queueHead}>
-                <Text style={styles.queueTitle}>QUEUE</Text>
-                {upcomingCount > 0 && (
-                  <View style={styles.queueCountBadge}>
-                    <Text style={styles.queueCount}>{upcomingCount}</Text>
-                  </View>
-                )}
-              </View>
-              <SymbolView
-                name={{ ios: 'chevron.up', android: 'keyboard_arrow_up', web: 'expand_less' }}
-                size={14}
-                tintColor={colors.textSecondary}
-              />
-            </PressableScale>
-          </GestureDetector>
+          {/* Slim queue doorway — the existing queue page, untouched. Tap the bar,
+              or swipe up anywhere else on the page; the page gesture owns
+              upward travel and still dismisses on the way down. */}
+          <PressableScale
+            onPress={openQueuePage}
+            haptic={false}
+            hitSlop={8}
+            style={styles.queueBar}
+            accessibilityRole="button"
+            accessibilityLabel={
+              upcomingCount > 0
+                ? `Open queue, ${upcomingCount} ${upcomingCount === 1 ? 'track' : 'tracks'} coming up`
+                : 'Open queue'
+            }>
+            <View style={styles.queueHead}>
+              <Text style={styles.queueTitle}>QUEUE</Text>
+              {upcomingCount > 0 && (
+                <View style={styles.queueCountBadge}>
+                  <Text style={styles.queueCount}>{upcomingCount}</Text>
+                </View>
+              )}
+            </View>
+            <SymbolView
+              name={{ ios: 'chevron.up', android: 'keyboard_arrow_up', web: 'expand_less' }}
+              size={14}
+              tintColor={colors.textSecondary}
+            />
+          </PressableScale>
         </Animated.View>
       </GestureDetector>
 
@@ -948,14 +1089,20 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
-  // Overscaled past the blur's soft edges so no sharp rim ever shows.
-  bgArt: {
+  // Center host for the low-res backdrop.
+  bgArtHost: {
     position: 'absolute',
     left: 0,
     right: 0,
     top: 0,
     bottom: 0,
-    transform: [{ scale: 1.2 }],
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  // Sized inline at a third of the screen, then scaled 3× — with the extra
+  // 1.2 overscale past the blur's soft edges so no sharp rim ever shows.
+  bgArt: {
+    transform: [{ scale: 3.6 }],
   },
   dragHandleZone: {
     alignItems: 'center',
@@ -1128,6 +1275,9 @@ const styles = StyleSheet.create({
   waveArea: {
     width: '100%',
     paddingHorizontal: spacing.lg,
+    // Lifts the waveform (and its time labels) well clear of the transport
+    // row, which itself keeps its 8px top margin.
+    marginBottom: spacing.xxl,
   },
   waveHit: {
     height: 40,
@@ -1174,6 +1324,9 @@ const styles = StyleSheet.create({
     width: '100%',
     paddingHorizontal: spacing.lg,
     marginTop: spacing.sm,
+    // Kept tight: the ±10s pill row below now sits close under the
+    // transport (total gap 12 + 4 = 16px).
+    marginBottom: spacing.md,
   },
   controlButton: {
     width: 46,
@@ -1214,7 +1367,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-around',
-    width: '100%',
+    // No width here: with marginHorizontal set, width 100% overflowed the
+    // screen and clipped the bar's right edge. Stretch fills between margins.
+    // Gap above the ±10s pills — this joint had no margin and the two bars touched.
+    marginTop: spacing.sm,
     marginHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
@@ -1241,7 +1397,11 @@ const styles = StyleSheet.create({
   },
   queueBar: {
     width: '100%',
-    minHeight: 52,
+    minHeight: 68,
+    // Floor of the stack: lifts the section above (waveform, transport,
+    // ±10s pills, action pill) a small step off the queue band, which
+    // itself stays pinned to the bottom edge.
+    marginTop: spacing.md,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
     flexDirection: 'row',

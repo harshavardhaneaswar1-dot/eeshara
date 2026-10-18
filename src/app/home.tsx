@@ -23,6 +23,7 @@ import { NowPlayingBubble } from '@/components/now-playing-bubble';
 import { PlaylistPickerSheet } from '@/components/playlist-picker-sheet';
 import { PressableScale } from '@/components/pressable-scale';
 import { TrackRow } from '@/components/track-row';
+import { useToast } from '@/components/toast';
 import { colors, fonts, motion, radius, spacing, type } from '@/constants/tokens';
 import { useNow } from '@/hooks/use-now';
 import { useTrackSearch, type SearchSource } from '@/hooks/use-track-search';
@@ -33,7 +34,8 @@ import {
   type Preferences,
 } from '@/state/preferences';
 import { useSavedPlaylists } from '@/state/playlists';
-import { usePlayer } from '@/state/player';
+import { usePlayStats } from '@/state/play-stats';
+import { usePlayerActions, usePlayerPrefs } from '@/state/player';
 import { resetAppData } from '@/state/reset';
 import { useArtworkReporter } from '@/utils/visible-artwork';
 
@@ -99,11 +101,29 @@ export default function HomeScreen() {
     };
   }, []);
   const search = useTrackSearch();
-  const player = usePlayer();
+  // Sleep state plus the playback callbacks — Home never renders progress, so
+  // it stays off the once-per-second transport slice.
+  const player = usePlayerActions();
+  const { sleepUntil, sleepEndOfTrack } = usePlayerPrefs();
+  const toast = useToast();
+  // Stable identities so TrackRow's memo survives — an inline arrow here would
+  // rebuild every visible row on each parent render.
+  const { addToQueue: queueTrack, playNext } = player;
+  const handlePlayNext = useCallback(
+    (target: Track) => {
+      toast(playNext(target) ? 'Playing next' : 'Already in queue');
+    },
+    [playNext, toast],
+  );
+  const handleAddToQueue = useCallback(
+    (target: Track) => {
+      toast(queueTrack(target) ? 'Added to queue' : 'Already in queue');
+    },
+    [queueTrack, toast],
+  );
+  const { clearStats } = usePlayStats();
   const { playlists } = useSavedPlaylists();
   const searchArt = useArtworkReporter<Track>((item) => item.artwork);
-  const sleepUntil = player.sleepUntil;
-  const sleepEndOfTrack = player.sleepEndOfTrack;
   const sleepActive = sleepUntil !== null || sleepEndOfTrack;
   const now = useNow(15_000, sleepActive);
   const sleepMinutes =
@@ -176,6 +196,7 @@ export default function HomeScreen() {
             resetAppData().then(() => {
               search.clearHistory();
               player.clearHistory();
+              clearStats();
               router.replace('/');
             });
           },
@@ -519,6 +540,8 @@ export default function HomeScreen() {
                 // behind it instead of queuing every other search hit.
                 player.playTrack(item, { seedYouTube: true });
               }}
+              onPlayNext={handlePlayNext}
+              onAddToQueue={handleAddToQueue}
             />
           )}
           keyboardShouldPersistTaps="handled"

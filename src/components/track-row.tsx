@@ -1,11 +1,12 @@
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { formatTime } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
 import { PressableScale } from '@/components/pressable-scale';
+import { TrackMenuButton, type MenuOption } from '@/components/track-menu-button';
 import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
@@ -14,10 +15,37 @@ export const TRACK_ROW_HEIGHT = 64;
 type TrackRowProps = {
   track: Track;
   onPress?: () => void;
+  /**
+   * Queue actions. Omit both and the row renders exactly as it always has —
+   * that's what keeps the artist and playlist screens untouched. When present
+   * the ⋮ button is rendered as a SIBLING of the pressable row, never inside
+   * it, so one tap can't both start the song and open the menu.
+   */
+  onPlayNext?: (track: Track) => void;
+  onAddToQueue?: (track: Track) => void;
 };
 
-function TrackRowImpl({ track, onPress }: TrackRowProps) {
+function TrackRowImpl({ track, onPress, onPlayNext, onAddToQueue }: TrackRowProps) {
   const isYoutube = track.source === 'youtube';
+  const showMenu = Boolean(onPlayNext && onAddToQueue);
+
+  const menuOptions = useMemo<MenuOption[]>(() => {
+    if (!showMenu) return [];
+    return [
+      {
+        key: 'play-next',
+        label: 'Play next',
+        icon: { ios: 'text.insert', android: 'playlist_play', web: 'playlist_play' },
+        onSelect: () => onPlayNext?.(track),
+      },
+      {
+        key: 'add-to-queue',
+        label: 'Add to queue',
+        icon: { ios: 'text.append', android: 'queue_music', web: 'queue_music' },
+        onSelect: () => onAddToQueue?.(track),
+      },
+    ];
+  }, [showMenu, onPlayNext, onAddToQueue, track]);
 
   return (
     <View style={styles.rowWrap}>
@@ -32,7 +60,7 @@ function TrackRowImpl({ track, onPress }: TrackRowProps) {
             style={styles.art}
             contentFit="cover"
             transition={150}
-            cachePolicy="memory-disk"
+            cachePolicy="disk"
           />
         ) : (
           <View style={[styles.art, styles.artFallback]}>
@@ -64,6 +92,13 @@ function TrackRowImpl({ track, onPress }: TrackRowProps) {
         </View>
         <Text style={styles.duration}>{formatTime(track.duration)}</Text>
       </PressableScale>
+      {showMenu && (
+        <TrackMenuButton
+          trigger="tap"
+          options={menuOptions}
+          accessibilityLabel={`More options for ${track.title}`}
+        />
+      )}
     </View>
   );
 }

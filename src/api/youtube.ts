@@ -1,5 +1,4 @@
 import { getCountry } from '@/state/preferences';
-import { createDeduper } from '@/utils/track-text';
 
 import type { Track, YoutubeTrack } from './types';
 import { IS_WEB, youtubeProxyUrl } from './web-proxy';
@@ -28,6 +27,16 @@ const FILTER_SONGS = 'EgWKAQIIAWoSEAQQAxAJEAoQBRAVEA4QERAQ';
 
 /** Rows InnerTube returns per search page. */
 const SEARCH_PAGE_SIZE = 20;
+
+/**
+ * Row kinds that can never appear in music results: user uploads (lyric rips,
+ * slowed edits, farm re-uploads) and podcast episodes that matched song
+ * words. Everything else — ATV audio, OMV official videos, rows with no tag
+ * at all — passes through, so a tag YouTube invents tomorrow can't blank
+ * results. Checked at parse time, so search, playlists, and the related mix
+ * are all guarded by the same line.
+ */
+const DROPPED_VIDEO_TYPES: ReadonlySet<string> = new Set(['UGC', 'PODCAST_EPISODE']);
 
 // VISIONOS returns direct (unciphered) stream URLs that serve the complete
 // file, and needs no JS player. ANDROID_VR (our old client) now requires a
@@ -254,18 +263,36 @@ function subtitleSegments(subtitleRuns: any[], hasTypeTag: boolean): string[] {
   return body;
 }
 
-function mapItem(item: Record<string, any>): YoutubeTrack | null {
+/**
+ * Per-row content tag from a watch endpoint (`MUSIC_VIDEO_TYPE_ATV` and kin).
+ * Only the suffix is kept; null when the endpoint carries none. Lives beside
+ * the mappers because both search rows and panel rows bury it at the same
+ * `watchEndpointMusicSupportedConfigs.watchEndpointMusicConfig` address.
+ */
+function endpointVideoType(endpoint: Record<string, any> | undefined): string | null {
+  const raw: unknown =
+    endpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType;
+  if (typeof raw !== 'string') return null;
+  return raw.replace(/^MUSIC_VIDEO_TYPE_/, '') || null;
+}
+
+function mapItem(item: Record<string, any>, keepNonMusic = true): YoutubeTrack | null {
   const columns: any[][] = (item.flexColumns ?? []).map(
     (column: any) => column?.musicResponsiveListItemFlexColumnRenderer?.text?.runs ?? [],
   );
   const titleRuns = columns[0] ?? [];
   const title = titleRuns.map((run: any) => run?.text ?? '').join('');
-  const videoId: string | undefined =
+  const watchEndpoint: Record<string, any> | undefined =
     titleRuns.find((run: any) => run?.navigationEndpoint?.watchEndpoint?.videoId)?.navigationEndpoint
-      ?.watchEndpoint?.videoId ??
+      ?.watchEndpoint ??
     item?.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer
-      ?.playNavigationEndpoint?.watchEndpoint?.videoId;
+      ?.playNavigationEndpoint?.watchEndpoint;
+  const videoId: string | undefined = watchEndpoint?.videoId;
   if (!videoId || !title) return null;
+  // UGC uploads and podcast episodes never belong in SEARCH results — but a
+  // playlist is explicit user intent, so the browse path opts out of this.
+  const videoType = endpointVideoType(watchEndpoint);
+  if (keepNonMusic && videoType !== null && DROPPED_VIDEO_TYPES.has(videoType)) return null;
 
   const subtitleRuns = columns[1] ?? [];
   const type = rowType(subtitleRuns);
@@ -294,6 +321,7 @@ function mapItem(item: Record<string, any>): YoutubeTrack | null {
     artwork,
     duration: toSeconds(durationRun?.text ?? ''),
     playCount: parsePlayCount(columns),
+    ...(videoType ? { musicVideoType: videoType } : null),
   };
 }
 
@@ -514,7 +542,27 @@ function runsText(node: any): string {
   return (node?.runs ?? []).map((run: any) => String(run?.text ?? '')).join('');
 }
 
-/** Browse a YouTube Music playlist, following continuation pages up to `limit`. */
+/**
+ * Runaway backstop for the continuation walk. Not a content limit — the
+ * caller's `limit` is what stops it. This only exists so a malformed token
+ * chain can't loop forever.
+ */
+const YT_MAX_PAGES = 200;
+
+/**
+ * Browse a YouTube Music playlist, following continuation pages up to `limit`.
+ *
+ * Deliberately unfiltered: every row YouTube returns is kept, including live
+ * takes, remixes and the same recording uploaded more than once. The
+ * recording-level dedupe that used to run here collapsed legitimate variants
+ * — `normalizeText` strips punctuation, so "Song", "Song (Live)" and
+ * "Song - Remix" all shared one key and all but the first were dropped.
+ *
+ * Two guards remain, neither of which hides content:
+ *   - a row must resolve to a videoId + title, or it cannot be played at all
+ *   - a videoId already seen is skipped, because continuation pages re-serve
+ *     rows they have already delivered
+ */
 export async function getYouTubePlaylist(
   playlistId: string,
   limit = 200,
@@ -529,7 +577,9 @@ export async function getYouTubePlaylist(
   const collectPage = (page: Record<string, any>): boolean => {
     const items: any[] = collectKey(page, 'musicResponsiveListItemRenderer');
     for (const item of items) {
-      const track = mapItem(item);
+      // keepNonMusic=false: an imported playlist is explicit user intent, so
+      // UGC uploads and podcast episodes are kept too.
+      const track = mapItem(item, false);
       if (!track || seen.has(track.videoId)) continue;
       seen.add(track.videoId);
       tracks.push(track);
@@ -551,7 +601,10 @@ export async function getYouTubePlaylist(
   collectPage(page);
 
   let token = continuationToken(page);
-  for (let guard = 0; token && tracks.length < limit && guard < 12; guard += 1) {
+  // Page guard is only a runaway backstop now — the `tracks.length < limit`
+  // condition is what actually stops the walk, so a playlist longer than the
+  // old 12-page ceiling is no longer silently truncated.
+  for (let guard = 0; token && tracks.length < limit && guard < YT_MAX_PAGES; guard += 1) {
     page = await postJson(url, { context, continuation: token }, headers);
     if (collectPage(page)) break;
     const next = continuationToken(page);
@@ -559,13 +612,7 @@ export async function getYouTubePlaylist(
     token = next;
   }
 
-  // Continuations can re-serve rows, and playlists themselves often carry the
-  // same recording twice under two uploads — the recording-level dedupe
-  // (normalized title + contained artist credit) collapses both kinds.
-  const deduper = createDeduper();
-  const unique = tracks.filter((track) => deduper.accept(track));
-
-  return { id: playlistId, title, artwork, tracks: unique };
+  return { id: playlistId, title, artwork, tracks };
 }
 
 const VIEWS_SEGMENT = /^\d[\d.,]*[KMB]?\s*views$/i;
@@ -594,6 +641,10 @@ function mapPanelItem(item: Record<string, any>): YoutubeTrack | null {
   const videoId = String(item?.videoId ?? '');
   const title = runsText(item?.title);
   if (!videoId || !title) return null;
+  // Same denylist as search rows — a podcast or re-upload in the mix or a
+  // playlist is dropped before it can reach the queue.
+  const videoType = endpointVideoType(item?.navigationEndpoint?.watchEndpoint);
+  if (videoType !== null && DROPPED_VIDEO_TYPES.has(videoType)) return null;
 
   const byline: any[] = item?.longBylineText?.runs ?? item?.shortBylineText?.runs ?? [];
   const segments = subtitleSegments(byline, false);
@@ -613,6 +664,7 @@ function mapPanelItem(item: Record<string, any>): YoutubeTrack | null {
         ? lastThumb.url.replace(/w\d+-h\d+/, 'w544-h544')
         : '',
     duration: toSeconds(runsText(item?.lengthText)),
+    ...(videoType ? { musicVideoType: videoType } : null),
   };
 }
 

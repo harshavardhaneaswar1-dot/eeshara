@@ -1,0 +1,333 @@
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
+index 992239b..b95737a 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
+@@ -525,6 +525,22 @@ class AudioModule : Module() {
+         }
+       }
+ 
++      // Mirrors shuffle state into the media session so the notification's
++      // shuffle button renders in the correct on/off state. The queue lives in
++      // JS, so this only updates the session flag — it never reorders audio.
++      Function("setShuffleModeEnabled") { ref: AudioPlayer, enabled: Boolean ->
++        runOnMain {
++          ref.setShuffleModeEnabled(enabled)
++        }
++      }
++
++      // Same idea for repeat: "off" | "all" | "one".
++      Function("setRepeatMode") { ref: AudioPlayer, mode: String ->
++        runOnMain {
++          ref.setRepeatMode(mode)
++        }
++      }
++
+       Function("setAudioSamplingEnabled") { player: AudioPlayer, enabled: Boolean ->
+         runOnMain {
+           player.setSamplingEnabled(enabled)
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
+index c76a9fd..a5eb4fc 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
+@@ -123,6 +123,24 @@ class AudioPlayer(
+     }
+   }
+ 
++  /**
++   * Mirrors shuffle state into the media session so the notification renders it.
++   * Exposed for apps whose queue lives in JS rather than in a native playlist.
++   */
++  fun setShuffleModeEnabled(enabled: Boolean) {
++    ref.shuffleModeEnabled = enabled
++  }
++
++  /**
++   * Mirrors repeat mode into the media session. Accepts off, ll, or one.
++   */
++  fun setRepeatMode(mode: String) {
++    ref.repeatMode = when (mode) {
++      "all" -> Player.REPEAT_MODE_ALL
++      "one" -> Player.REPEAT_MODE_ONE
++      else -> Player.REPEAT_MODE_OFF
++    }
++  }
+   fun updateLockScreenMetadata(metadata: Metadata) {
+     if (isActiveForLockScreen) {
+       this.metadata = metadata
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
+index 86880d9..694478e 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
+@@ -55,7 +55,12 @@ class Metadata(
+   @Field val title: String?,
+   @Field val artist: String?,
+   @Field val albumTitle: String?,
+-  @Field val artworkUrl: URL?
++  @Field val artworkUrl: URL?,
++  // Track length in whole seconds. The system media notification reads the
++  // duration from MediaMetadata, and the underlying ExoPlayer playlist is
++  // empty here (JS owns the queue), so without this the lock screen always
++  // shows 00:00 / 00:00.
++  @Field val duration: Int? = null
+ ) : Record
+ 
+ enum class AndroidOutputFormat(val value: String) : Enumerable {
+@@ -110,7 +115,11 @@ enum class AndroidAudioEncoder(val value: String) : Enumerable {
+ class AudioLockScreenOptions(
+   @Field val showSeekForward: Boolean,
+   @Field val showSeekBackward: Boolean,
+-  @Field val isLiveStream: Boolean? = null
++  @Field val isLiveStream: Boolean? = null,
++  @Field val showNextTrack: Boolean? = null,
++  @Field val showPreviousTrack: Boolean? = null,
++  @Field val showShuffle: Boolean? = null,
++  @Field val showRepeat: Boolean? = null
+ ) : Record
+ 
+ enum class InterruptionMode(val value: String) : Enumerable {
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
+index 196a5d5..cc25e75 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
+@@ -90,6 +90,10 @@ class AudioControlsService : MediaSessionService() {
+ 
+         ACTION_SEEK_FORWARD -> currentPlayerRef.seekTo(currentPlayerRef.currentPosition + SEEK_INTERVAL_MS)
+         ACTION_SEEK_BACKWARD -> currentPlayerRef.seekTo(currentPlayerRef.currentPosition - SEEK_INTERVAL_MS)
++        ACTION_NEXT_TRACK -> currentPlayer?.emit("onRemoteNextTrack", emptyMap<String, Any>())
++        ACTION_PREVIOUS_TRACK -> currentPlayer?.emit("onRemotePreviousTrack", emptyMap<String, Any>())
++        ACTION_TOGGLE_SHUFFLE -> currentPlayer?.emit("onRemoteShuffle", emptyMap<String, Any>())
++        ACTION_CYCLE_REPEAT -> currentPlayer?.emit("onRemoteRepeat", emptyMap<String, Any>())
+       }
+     }
+ 
+@@ -274,8 +278,69 @@ class AudioControlsService : MediaSessionService() {
+       )
+     }
+ 
++    // Track skip and mode toggles. These use session commands rather than
++    // player commands because the queue lives in JS: the button emits to JS,
++    // which decides what to play next.
++    if (currentOptions?.showPreviousTrack == true) {
++      mediaButtons.add(
++        CommandButton.Builder(CommandButton.ICON_PREVIOUS)
++          .setDisplayName("Previous")
++          .setEnabled(true)
++          .setSessionCommand(SessionCommand(ACTION_PREVIOUS_TRACK, Bundle.EMPTY))
++          .setSlots(CommandButton.SLOT_BACK)
++          .build()
++      )
++    }
++
++    if (currentOptions?.showShuffle == true) {
++      val shuffleIcon = if (currentPlayer?.ref?.shuffleModeEnabled == true) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF
++      mediaButtons.add(
++        CommandButton.Builder(shuffleIcon)
++          .setDisplayName("Shuffle")
++          .setEnabled(true)
++          .setSessionCommand(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
++          .setSlots(CommandButton.SLOT_BACK)
++          .build()
++      )
++    }
++
++    if (currentOptions?.showRepeat == true) {
++      val repeatIcon = when (currentPlayer?.ref?.repeatMode) {
++        Player.REPEAT_MODE_ONE -> CommandButton.ICON_REPEAT_ONE
++        Player.REPEAT_MODE_ALL -> CommandButton.ICON_REPEAT_ALL
++        else -> CommandButton.ICON_REPEAT_OFF
++      }
++      mediaButtons.add(
++        CommandButton.Builder(repeatIcon)
++          .setDisplayName("Repeat")
++          .setEnabled(true)
++          .setSessionCommand(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
++          .setSlots(CommandButton.SLOT_FORWARD)
++          .build()
++      )
++    }
++
++    if (currentOptions?.showNextTrack == true) {
++      mediaButtons.add(
++        CommandButton.Builder(CommandButton.ICON_NEXT)
++          .setDisplayName("Next")
++          .setEnabled(true)
++          .setSessionCommand(SessionCommand(ACTION_NEXT_TRACK, Bundle.EMPTY))
++          .setSlots(CommandButton.SLOT_FORWARD)
++          .build()
++      )
++    }
++    // setCustomLayout only feeds NotificationCompat.Builder actions, which the
++    // MediaStyle used here never populates on API > 32, so it cannot render the
++    // skip buttons on its own.
+     session.setCustomLayout(mediaButtons)
+-    session.setMediaButtonPreferences(mediaButtons)
++    // setMediaButtonPreferences is deliberately NOT called: when a non-empty
++    // preference list is present, MediaSessionLegacyStub clears
++    // ACTION_SKIP_TO_PREVIOUS / ACTION_SKIP_TO_NEXT from the PlaybackState
++    // unless the matching EXTRAS_KEY_SLOT_RESERVATION_* extra is set. Calling it
++    // therefore strips the very buttons the JS-side queue needs. The buttons
++    // themselves come from the player's available commands (see
++    // resolveSessionPlayer) plus MediaSession.ConnectionResult.
+   }
+ 
+   private fun postOrStartForegroundNotification(startInForeground: Boolean) {
+@@ -322,8 +387,37 @@ class AudioControlsService : MediaSessionService() {
+ 
+   private fun resolveSessionPlayer(player: AudioPlayer, options: AudioLockScreenOptions?): Player {
+     val isLive = options?.isLiveStream ?: player.isLive
++
++    // media3's MediaSessionLegacyStub derives the notification's transport
++    // actions from intersect(sessionCommands, player.getAvailableCommands()),
++    // and only sets ACTION_SKIP_TO_NEXT / ACTION_SKIP_TO_PREVIOUS when the
++    // player reports COMMAND_SEEK_TO_NEXT / COMMAND_SEEK_TO_PREVIOUS. The real
++    // ExoPlayer holds a single item because JS owns the queue, so it reports
++    // them unavailable and SystemUI drops the skip buttons.
++    //
++    // This wrapper reports a queue that only exists in JS. Skip requests are
++    // forwarded to the JS side (which owns the real queue); nothing here
++    // mutates the underlying player's timeline.
+     if (!isLive) {
+-      return player.ref
++      return object : ForwardingPlayer(player.ref) {
++        override fun hasNextMediaItem(): Boolean = true
++        override fun hasPreviousMediaItem(): Boolean = true
++
++        override fun getAvailableCommands(): Player.Commands {
++          return super.getAvailableCommands().buildUpon()
++            .add(Player.COMMAND_SEEK_TO_NEXT)
++            .add(Player.COMMAND_SEEK_TO_PREVIOUS)
++            .build()
++        }
++
++        override fun seekToNext() {
++          player.emit("onRemoteNextTrack", emptyMap<String, Any?>())
++        }
++
++        override fun seekToPrevious() {
++          player.emit("onRemotePreviousTrack", emptyMap<String, Any?>())
++        }
++      }
+     }
+ 
+     return object : ForwardingPlayer(player.ref) {
+@@ -371,7 +465,14 @@ class AudioControlsService : MediaSessionService() {
+           updateMetadata(metadata)
+         }
+         val session = MediaSession.Builder(context, sessionPlayer)
+-          .setCallback(AudioMediaSessionCallback())
++          .setCallback(AudioMediaSessionCallback { action ->
++            when (action) {
++              ACTION_NEXT_TRACK -> currentPlayer?.emit("onRemoteNextTrack", emptyMap<String, Any?>())
++              ACTION_PREVIOUS_TRACK -> currentPlayer?.emit("onRemotePreviousTrack", emptyMap<String, Any?>())
++              ACTION_TOGGLE_SHUFFLE -> currentPlayer?.emit("onRemoteShuffle", emptyMap<String, Any?>())
++              ACTION_CYCLE_REPEAT -> currentPlayer?.emit("onRemoteRepeat", emptyMap<String, Any?>())
++            }
++          })
+           .build()
+ 
+         // Replace the basic media session with a session connected to our playback service.
+@@ -452,7 +553,17 @@ class AudioControlsService : MediaSessionService() {
+           updateMetadata(metadata)
+         }
+         val session = MediaSession.Builder(context, sessionPlayer)
+-          .setCallback(AudioMediaSessionCallback())
++          // Same custom-action wiring as setActivePlayerInternal. Without it
++          // this rebuild path renders the skip buttons but leaves every one
++          // of them inert.
++          .setCallback(AudioMediaSessionCallback { action ->
++            when (action) {
++              ACTION_NEXT_TRACK -> currentPlayer?.emit("onRemoteNextTrack", emptyMap<String, Any?>())
++              ACTION_PREVIOUS_TRACK -> currentPlayer?.emit("onRemotePreviousTrack", emptyMap<String, Any?>())
++              ACTION_TOGGLE_SHUFFLE -> currentPlayer?.emit("onRemoteShuffle", emptyMap<String, Any?>())
++              ACTION_CYCLE_REPEAT -> currentPlayer?.emit("onRemoteRepeat", emptyMap<String, Any?>())
++            }
++          })
+           .build()
+ 
+         player.mediaSession.release()
+@@ -558,7 +669,10 @@ class AudioControlsService : MediaSessionService() {
+ 
+     const val ACTION_SEEK_FORWARD = "expo.modules.audio.action.SEEK_FORWARD"
+     const val ACTION_SEEK_BACKWARD = "expo.modules.audio.action.SEEK_BACKWARD"
+-
++    const val ACTION_NEXT_TRACK = "expo.modules.audio.action.NEXT_TRACK"
++    const val ACTION_PREVIOUS_TRACK = "expo.modules.audio.action.PREVIOUS_TRACK"
++    const val ACTION_TOGGLE_SHUFFLE = "expo.modules.audio.action.TOGGLE_SHUFFLE"
++    const val ACTION_CYCLE_REPEAT = "expo.modules.audio.action.CYCLE_REPEAT"
+     const val SEEK_INTERVAL_MS = 10000L
+   }
+ }
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
+index 839aaef..4d464ba 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
+@@ -7,10 +7,13 @@ import androidx.media3.session.SessionCommand
+ import androidx.media3.session.SessionResult
+ import androidx.annotation.OptIn
+ import androidx.media3.common.util.UnstableApi
++import com.google.common.util.concurrent.Futures
+ import com.google.common.util.concurrent.ListenableFuture
+ 
+ @OptIn(UnstableApi::class)
+-class AudioMediaSessionCallback : MediaSession.Callback {
++class AudioMediaSessionCallback(
++  private val onCustomAction: ((String) -> Unit)? = null
++) : MediaSession.Callback {
+   override fun onConnect(
+     session: MediaSession,
+     controller: MediaSession.ControllerInfo
+@@ -24,17 +27,21 @@ class AudioMediaSessionCallback : MediaSession.Callback {
+             .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+             .add(Player.COMMAND_SEEK_FORWARD)
+             .add(Player.COMMAND_SEEK_BACK)
+-            // Remove track navigation commands
+-            .remove(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+-            .remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+-            .remove(Player.COMMAND_SEEK_TO_PREVIOUS)
+-            .remove(Player.COMMAND_SEEK_TO_NEXT)
++            // Track navigation is deliberately NOT removed. media3 derives
++            // ACTION_SKIP_TO_NEXT / ACTION_SKIP_TO_PREVIOUS from exactly these
++            // commands, so stripping them leaves the notification's skip
++            // buttons inert. The JS side owns the queue, so the underlying
++            // playlist stays empty and nothing plays out of sequence here.
+             .build()
+         )
+         .setAvailableSessionCommands(
+           MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+             .add(SessionCommand(AudioControlsService.ACTION_SEEK_BACKWARD, Bundle.EMPTY))
+             .add(SessionCommand(AudioControlsService.ACTION_SEEK_FORWARD, Bundle.EMPTY))
++            .add(SessionCommand(AudioControlsService.ACTION_NEXT_TRACK, Bundle.EMPTY))
++            .add(SessionCommand(AudioControlsService.ACTION_PREVIOUS_TRACK, Bundle.EMPTY))
++            .add(SessionCommand(AudioControlsService.ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
++            .add(SessionCommand(AudioControlsService.ACTION_CYCLE_REPEAT, Bundle.EMPTY))
+             .build()
+         )
+         .build()
+@@ -56,7 +63,13 @@ class AudioMediaSessionCallback : MediaSession.Callback {
+       AudioControlsService.ACTION_SEEK_BACKWARD -> {
+         session.player.seekTo(session.player.currentPosition - AudioControlsService.SEEK_INTERVAL_MS)
+       }
++      AudioControlsService.ACTION_NEXT_TRACK,
++      AudioControlsService.ACTION_PREVIOUS_TRACK,
++      AudioControlsService.ACTION_TOGGLE_SHUFFLE,
++      AudioControlsService.ACTION_CYCLE_REPEAT -> {
++        onCustomAction?.invoke(command.customAction)
++      }
+     }
+-    return super.onCustomCommand(session, controller, command, args)
++    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+   }
+ }
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
+index 18203a3..0985ac1 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
+@@ -45,6 +45,8 @@ internal class MetadataInjectingPlayer(
+       .setAlbumTitle(metadata?.albumTitle)
+       .setArtworkUri(metadata?.artworkUrl?.toString()?.toUri())
+       .setArtworkData(null, null)
++      .setDurationMs(metadata?.duration?.toLong()?.times(1000L))
++      .setIsPlayable(metadata != null)
+       .build()
+   }
+ 

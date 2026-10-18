@@ -5,7 +5,6 @@ import { artColorCacheStats, clearArtColorCache } from '@/utils/art-colors';
 import { feedCacheStats, clearFeedCache } from './jiosaavn';
 import { lyricsCacheStats, clearLyricsCache } from './lyrics';
 import { suggestCacheStats, clearSuggestCache } from './suggest';
-import { suggestionsCacheStats, clearSuggestionsCache } from './suggestions';
 import {
   streamCacheStats,
   clearStreamCache,
@@ -87,12 +86,5 @@ export const JS_CACHES: CacheInfo[] = [
     detail: 'Synced + plain lyrics · demand-only · cap 20',
     ...statsOf(lyricsCacheStats),
     clear: clearLyricsCache,
-  },
-  {
-    key: 'suggestions',
-    label: 'Queue suggestions',
-    detail: 'YouTube search per played song · 10 min TTL · cap 20',
-    ...statsOf(suggestionsCacheStats),
-    clear: clearSuggestionsCache,
   },
 ];

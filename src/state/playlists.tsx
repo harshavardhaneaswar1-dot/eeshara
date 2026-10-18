@@ -3,6 +3,8 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 
 import { resolvePlaylistLink, type PlaylistSource } from '@/api/playlist-link';
 import type { Track } from '@/api/types';
+import { clearPlaylistPreviewCache } from '@/hooks/use-playlist-tracks';
+import { registerReset } from '@/state/reset';
 
 const KEY = '@music/playlists';
 const MAX_PLAYLISTS = 60;
@@ -62,6 +64,18 @@ export function SavedPlaylistsProvider({ children }: { children: ReactNode }) {
       // playlist persistence is best-effort
     });
   }, [playlists, loaded]);
+
+  // Without this the saved playlists survive a reset in memory and the next
+  // add/rename re-persists them over the wiped storage. The preview cache goes
+  // too, so a re-added playlist cannot render a stale pre-reset track list.
+  useEffect(
+    () =>
+      registerReset(() => {
+        setPlaylists([]);
+        clearPlaylistPreviewCache();
+      }),
+    [],
+  );
 
   const isSaved = useCallback(
     (id: string) => playlists.some((item) => item.id === id),

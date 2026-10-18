@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { PressableScale } from '@/components/pressable-scale';
@@ -15,7 +16,7 @@ type ArtistCardProps = {
 };
 
 /** Circular artist photo (initial-letter circle until it loads) with name. */
-export function ArtistCard({ name, image, onPress }: ArtistCardProps) {
+function ArtistCardImpl({ name, image, onPress }: ArtistCardProps) {
   return (
     <PressableScale
       onPress={onPress}
@@ -28,7 +29,7 @@ export function ArtistCard({ name, image, onPress }: ArtistCardProps) {
           style={styles.photo}
           contentFit="cover"
           transition={200}
-          cachePolicy="memory-disk"
+          cachePolicy="disk"
         />
       ) : (
         <View style={[styles.photo, styles.photoFallback]}>
@@ -41,6 +42,8 @@ export function ArtistCard({ name, image, onPress }: ArtistCardProps) {
     </PressableScale>
   );
 }
+
+export const ArtistCard = memo(ArtistCardImpl);
 
 const styles = StyleSheet.create({
   card: {

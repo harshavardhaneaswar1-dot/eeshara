@@ -22,6 +22,7 @@ import { MediaSquareCard } from '@/components/home/cards';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { SkeletonGrid, SkeletonRows } from '@/components/home/skeleton-shelf';
 import { PlaylistPickerSheet } from '@/components/playlist-picker-sheet';
+import { useToast } from '@/components/toast';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { TrackRow } from '@/components/track-row';
@@ -30,17 +31,27 @@ import { usePicks } from '@/hooks/use-picks';
 import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
 import { useFavorites } from '@/state/favorites';
 import { languageLabel, loadPreferences } from '@/state/preferences';
-import { usePlayer } from '@/state/player';
+import { usePlayerActions, usePlayerPrefs, usePlayerQueue } from '@/state/player';
 import { useDownloads } from '@/state/downloads';
 import { usePlayStats } from '@/state/play-stats';
 import { useSavedPlaylists } from '@/state/playlists';
 import { haptics } from '@/utils/haptics';
-import { thumbArtwork } from '@/utils/thumb-artwork';
+import { rowArtwork } from '@/utils/thumb-artwork';
 import { useArtworkReporter } from '@/utils/visible-artwork';
 
 type CardKind = 'language' | 'trending' | 'featured';
 type TrackKind = 'history' | 'favorites' | 'picks' | 'top50' | 'custom' | 'downloads';
 type Status = 'loading' | 'ready' | 'error';
+
+/**
+ * Ceiling on songs pulled from a YouTube playlist.
+ *
+ * JioSaavn and albums return every track, so only YouTube ever truncated —
+ * it was capped at 300 and now isn't for any real playlist. The bound still
+ * exists because each continuation page is a network round-trip and an
+ * unbounded walk would eventually hit YouTube's rate limits.
+ */
+const YT_PLAYLIST_TRACK_LIMIT = 2000;
 
 type Params = {
   id?: string;
@@ -107,7 +118,7 @@ type RemoteState = {
 };
 
 function CardListScreen({ kind, title }: { kind: CardKind; title: string }) {
-  const player = usePlayer();
+  const player = usePlayerActions();
   useClearImagesOnBlur();
   const cardArt = useArtworkReporter<MediaCard>((item) => item.artwork);
   const [state, setState] = useState<CardListState>({ key: '', cards: [], error: null });
@@ -215,7 +226,12 @@ function CardListScreen({ kind, title }: { kind: CardKind; title: string }) {
             />
           }
           renderItem={({ item }: ListRenderItemInfo<MediaCard>) => (
-            <MediaSquareCard item={item} width={cardWidth || undefined} onPress={() => openCard(item)} />
+            <MediaSquareCard
+              item={item}
+              width={cardWidth || undefined}
+              artSize="row"
+              onPress={() => openCard(item)}
+            />
           )}
           onLayout={(event) => {
             const width = event.nativeEvent.layout.width - spacing.md;
@@ -254,14 +270,31 @@ function TrackListScreen({
   paramSubtitle?: string;
   paramArtwork?: string;
 }) {
-  const player = usePlayer();
+  const player = usePlayerActions();
   const { favorites } = useFavorites();
   const { downloadedTracks } = useDownloads();
   const { topTracks } = usePlayStats();
   useClearImagesOnBlur();
+  const toast = useToast();
   const trackArt = useArtworkReporter<Track>((item) => item.artwork);
+  // Stable identities so TrackRow's memo survives — an inline arrow in the
+  // FlatList's renderItem would rebuild every visible row on each re-render.
+  const { addToQueue: queueTrack, playNext } = player;
+  const handlePlayNext = useCallback(
+    (target: Track) => {
+      toast(playNext(target) ? 'Playing next' : 'Already in queue');
+    },
+    [playNext, toast],
+  );
+  const handleAddToQueue = useCallback(
+    (target: Track) => {
+      toast(queueTrack(target) ? 'Added to queue' : 'Already in queue');
+    },
+    [queueTrack, toast],
+  );
   const { playlists, renamePlaylist, removePlaylist } = useSavedPlaylists();
-  const picks = usePicks(player.history, favorites, trackKind === 'picks');
+  const { history } = usePlayerQueue();
+  const picks = usePicks(history, favorites, trackKind === 'picks');
   const [pickerTrack, setPickerTrack] = useState<Track | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [draftName, setDraftName] = useState('');
@@ -281,7 +314,11 @@ function TrackListScreen({
     let cancelled = false;
 
     const request = yt
-      ? getYouTubePlaylist(yt, 300).then((playlist) => ({
+      ? // Effectively unlimited: YouTube is the only source that needed a
+        // truncation at all (JioSaavn's playlist.getDetails returns every
+        // song). Each page is a network round-trip, so the ceiling is set
+        // high enough that no real playlist reaches it rather than infinite.
+        getYouTubePlaylist(yt, YT_PLAYLIST_TRACK_LIMIT).then((playlist) => ({
           id: playlist.id,
           title: playlist.title,
           artist: '',
@@ -328,14 +365,14 @@ function TrackListScreen({
   const remoteMeta = remoteOk ? state.meta : {};
 
   const localTracks: Track[] | null = useMemo(() => {
-    if (trackKind === 'history') return player.history;
+    if (trackKind === 'history') return history;
     if (trackKind === 'favorites') return favorites;
     if (trackKind === 'downloads') return downloadedTracks;
     if (trackKind === 'top50') return topTracks;
     if (trackKind === 'picks') return picks.status === 'ready' ? picks.tracks : null;
     if (trackKind === 'custom') return customPlaylist?.tracks ?? [];
     return null;
-  }, [trackKind, player.history, favorites, downloadedTracks, topTracks, picks.status, picks.tracks, customPlaylist?.tracks]);
+  }, [trackKind, history, favorites, downloadedTracks, topTracks, picks.status, picks.tracks, customPlaylist?.tracks]);
 
   const tracks = remoteTracks ?? localTracks;
   const count = tracks?.length ?? 0;
@@ -402,6 +439,8 @@ function TrackListScreen({
           <TrackRow
             track={item}
             onPress={() => playAt(tracks ?? [item], (tracks ?? []).findIndex((t) => t.id === item.id))}
+            onPlayNext={handlePlayNext}
+            onAddToQueue={handleAddToQueue}
           />
         )}
         contentContainerStyle={styles.listContent}
@@ -425,11 +464,11 @@ function TrackListScreen({
           <View style={styles.hero}>
             {artwork ? (
               <Image
-                source={{ uri: thumbArtwork(artwork) }}
+                source={{ uri: rowArtwork(artwork) }}
                 style={styles.heroArt}
                 contentFit="cover"
                 transition={200}
-                cachePolicy="memory-disk"
+                cachePolicy="disk"
               />
             ) : (
               <View style={[styles.heroArt, styles.heroArtFallback]}>

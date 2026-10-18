@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useEffect } from 'react';
+import { memo, useEffect } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
@@ -20,11 +20,9 @@ import { useMoodPlaylists } from '@/hooks/use-mood-playlists';
 import { LANGUAGES, type LanguageCode } from '@/state/preferences';
 import { useFavorites } from '@/state/favorites';
 import { MIN_TRACKS_FOR_TOP, usePlayStats } from '@/state/play-stats';
-import { usePlayer } from '@/state/player';
+import { usePlayerActions, usePlayerQueue } from '@/state/player';
 import { useSavedPlaylists, type SavedPlaylist } from '@/state/playlists';
 import { haptics } from '@/utils/haptics';
-import { prefetchArtwork } from '@/utils/visible-artwork';
-import { rowArtwork, thumbArtwork } from '@/utils/thumb-artwork';
 
 /** Sections fade up one after another, 60 ms apart — runs once per mount. */
 function sectionEntrance(index: number) {
@@ -91,8 +89,11 @@ type HomeTabProps = {
   language: string;
 };
 
-export function HomeTab({ language }: HomeTabProps) {
-  const player = usePlayer();
+function HomeTabImpl({ language }: HomeTabProps) {
+  // Home's busiest screen: it renders nine shelves. Reading only the action and
+  // queue slices keeps the 1 Hz transport tick from re-rendering every card.
+  const player = usePlayerActions();
+  const { history } = usePlayerQueue();
   const { topTracks, distinctTracks } = usePlayStats();
   const { favorites } = useFavorites();
   const { playlists: savedPlaylists } = useSavedPlaylists();
@@ -107,18 +108,8 @@ export function HomeTab({ language }: HomeTabProps) {
   const allTrending = useAllTrendingSongs();
   const moods = useMoodPlaylists(languageCode);
 
-  // Load-once: prefetch the first window of home artwork a single time per
-  // URL. Everything after browses from the disk cache; closing the app wipes it.
-  useEffect(() => {
-    prefetchArtwork([
-      ...player.history.slice(0, 4).map((track) => rowArtwork(track.artwork)),
-      ...topTracks.slice(0, 6).map((track) => thumbArtwork(track.artwork)),
-      ...trending.songs.slice(0, 6).map((track) => thumbArtwork(track.artwork)),
-      ...favorites.slice(0, 4).map((track) => thumbArtwork(track.artwork)),
-      ...allTrending.songs.slice(0, 4).map((track) => thumbArtwork(track.artwork)),
-    ]);
-    // Feeds resolve at different times; re-running only prefetches new URLs.
-  }, [player.history, topTracks, trending.songs, favorites, allTrending.songs]);
+  // On-screen only: no eager prefetch. Each ShelfList mounts its visible
+  // window and expo-image loads from disk/network on demand.
 
   // Mood cards are hand-picked YouTube playlists; tapping one opens the
   // existing playlist screen, which already knows how to load a `yt` list.
@@ -168,11 +159,15 @@ export function HomeTab({ language }: HomeTabProps) {
           </Animated.View>
         )}
       <Animated.View style={styles.block} entering={sectionEntrance(0)}>
-        <SectionHeader title="History" />
-        {player.history.length > 0 ? (
+        <SectionHeader
+          title="History"
+          onSeeAll={() => router.push({ pathname: '/playlist', params: { kind: 'history', title: 'History' } })}
+        />
+        {history.length > 0 ? (
           <HistoryShelf
-            tracks={player.history}
+            tracks={history.slice(0, 12)}
             onPlay={(track) => player.playTrack(track, { seedYouTube: true })}
+            onSeeAll={() => router.push({ pathname: '/playlist', params: { kind: 'history', title: 'History' } })}
           />
         ) : (
           <Text style={styles.emptyText}>Songs you play will show up here.</Text>
@@ -310,6 +305,10 @@ export function HomeTab({ language }: HomeTabProps) {
     </ScrollView>
   );
 }
+
+// Memoized: Home renders nine shelves, so an unmemoized HomeTab re-reconciles
+// every mounted card on each parent render.
+export const HomeTab = memo(HomeTabImpl);
 
 const styles = StyleSheet.create({
   scroll: {

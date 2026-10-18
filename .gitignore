@@ -41,3 +41,12 @@ example
 # generated native folders
 /ios
 /android
+
+# Gradle build output inside node_modules (created when a patched module is
+# built from source via expo.autolinking.buildFromSource). Never commit these -
+# they are binaries, not source, and patch-package would try to diff them.
+node_modules/*/android/build/
+
+# Old pre-cleanup copies of the expo-audio patch and its .kt sources. These are
+# scratch/backup files, never committed.
+.patch-backup/

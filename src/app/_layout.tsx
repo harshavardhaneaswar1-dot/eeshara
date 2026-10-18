@@ -46,12 +46,13 @@ function usePreferencesHydrated(): boolean {
 }
 
 export default function RootLayout() {
-  // Backgrounding frees image RAM so the next open starts clean. Disk
-  // cache is left alone — wiping it every time would refetch all artwork.
+  // Closing/backgrounding wipes image RAM + disk so next open refetches.
+  // Disk delete saves storage but costs network on return.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
       if (state !== 'background') return;
       Image.clearMemoryCache().catch(() => {});
+      Image.clearDiskCache().catch(() => {});
     });
     return () => subscription.remove();
   }, []);

@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import type { Track } from '@/api/types';
+import { registerReset } from '@/state/reset';
 
 const KEY = '@music/playStats';
 /**
@@ -65,6 +66,20 @@ export function PlayStatsProvider({ children }: { children: ReactNode }) {
       // play-stat persistence is best-effort
     });
   }, [stats, loaded]);
+
+  // "Reset app" wipes `@music/playStats`; without clearing memory the Top 50
+  // keeps rendering the old ranking, and the next `recordPlay` would
+  // re-persist the pre-reset counts over the wipe.
+  useEffect(
+    () =>
+      registerReset(() => {
+        // Drop plays buffered before hydration too, or the pending merge would
+        // fold them into the freshly-wiped map.
+        pendingRef.current = [];
+        setStats({});
+      }),
+    [],
+  );
 
   const recordPlay = useCallback((track: Track) => {
     // Buffer pre-hydration plays so the load above can merge them instead of

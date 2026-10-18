@@ -18,7 +18,7 @@ import { TrackRow } from '@/components/track-row';
 import { colors, spacing, type } from '@/constants/tokens';
 import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
 import { runSearch } from '@/hooks/use-track-search';
-import { usePlayer } from '@/state/player';
+import { usePlayerActions, usePlayerPrefs, usePlayerQueue } from '@/state/player';
 import { useArtworkReporter } from '@/utils/visible-artwork';
 
 function str(value: string | string[] | undefined): string | undefined {
@@ -29,7 +29,7 @@ function str(value: string | string[] | undefined): string | undefined {
 export default function ArtistScreen() {
   const params = useLocalSearchParams<{ name?: string }>();
   const name = str(params.name) ?? 'Unknown artist';
-  const player = usePlayer();
+  const player = usePlayerActions();
   useClearImagesOnBlur();
   const trackArt = useArtworkReporter<Track>((item) => item.artwork);
   const [tracks, setTracks] = useState<Track[] | null>(null);

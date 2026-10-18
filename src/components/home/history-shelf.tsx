@@ -1,15 +1,24 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useState } from 'react';
-import { ScrollView, Share, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { useMemo, useRef, useState } from 'react';
+import {
+  FlatList,
+  Share,
+  StyleSheet,
+  Text,
+  View,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 
 import type { Track } from '@/api/types';
 import { PressableScale } from '@/components/pressable-scale';
 import { TrackMenuButton } from '@/components/track-menu-button';
 import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
 import { useFavorites } from '@/state/favorites';
-import { usePlayer } from '@/state/player';
+import { usePlayerActions } from '@/state/player';
 import { haptics } from '@/utils/haptics';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
@@ -18,6 +27,7 @@ const PAGE_SIZE = 3;
 type HistoryShelfProps = {
   tracks: Track[];
   onPlay: (track: Track) => void;
+  onSeeAll?: () => void;
 };
 
 function chunkTracks(items: Track[]): Track[][] {
@@ -28,12 +38,17 @@ function chunkTracks(items: Track[]): Track[][] {
   return pages;
 }
 
-export function HistoryShelf({ tracks, onPlay }: HistoryShelfProps) {
+export function HistoryShelf({ tracks, onPlay, onSeeAll }: HistoryShelfProps) {
   const [pageWidth, setPageWidth] = useState(0);
   const { isFavorite, toggleFavorite } = useFavorites();
-  const { addToQueue } = usePlayer();
+  // Only `addToQueue` — subscribing to the transport slice here would re-render
+  // this whole shelf once per second for no reason.
+  const { addToQueue } = usePlayerActions();
+  const firedRef = useRef(false);
 
-  const pages = chunkTracks(tracks);
+  // Chunking in the render body produced a new array every time, which changed
+  // FlatList's `data` identity and re-rendered every mounted page.
+  const pages = useMemo(() => chunkTracks(tracks), [tracks]);
 
   const onLayout = (event: LayoutChangeEvent) => {
     const width = Math.round(event.nativeEvent.layout.width);
@@ -42,15 +57,40 @@ export function HistoryShelf({ tracks, onPlay }: HistoryShelfProps) {
     }
   };
 
+  // 5th swipe past 3+3+3+3 opens history directly — no extra button page.
+  const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (!onSeeAll || pageWidth <= 0) return;
+    const offsetX = event.nativeEvent.contentOffset.x;
+    const maxOffset = (pages.length - 1) * pageWidth;
+    if (offsetX > maxOffset + 60) {
+      if (!firedRef.current) {
+        firedRef.current = true;
+        onSeeAll();
+      }
+    } else if (offsetX < maxOffset + 20) {
+      firedRef.current = false;
+    }
+  };
+
   return (
     <View onLayout={onLayout}>
-      <ScrollView
-        horizontal={pageWidth > 0}
-        pagingEnabled={pageWidth > 0}
-        showsHorizontalScrollIndicator={false}
-        decelerationRate="fast">
-          {pages.map((group, pageIndex) => (
-            <View key={pageIndex} style={[styles.page, pageWidth > 0 && { width: pageWidth }]}>
+      {pageWidth > 0 && (
+        <FlatList
+          data={pages}
+          keyExtractor={(_, index) => String(index)}
+          horizontal
+          pagingEnabled
+          showsHorizontalScrollIndicator={false}
+          decelerationRate="fast"
+          removeClippedSubviews
+          initialNumToRender={1}
+          maxToRenderPerBatch={1}
+          windowSize={3}
+          getItemLayout={(_, index) => ({ length: pageWidth, offset: pageWidth * index, index })}
+          scrollEventThrottle={16}
+          onScroll={onScroll}
+          renderItem={({ item: group, index: pageIndex }) => (
+            <View style={[styles.page, { width: pageWidth }]}>
               {group.map((track, rowIndex) => {
                 const flatIndex = pageIndex * PAGE_SIZE + rowIndex;
                 return (
@@ -68,7 +108,7 @@ export function HistoryShelf({ tracks, onPlay }: HistoryShelfProps) {
                           style={styles.art}
                           contentFit="cover"
                           transition={150}
-                          cachePolicy="memory-disk"
+                          cachePolicy="disk"
                         />
                       ) : (
                         <View style={[styles.art, styles.artFallback]}>
@@ -137,8 +177,9 @@ export function HistoryShelf({ tracks, onPlay }: HistoryShelfProps) {
                 );
               })}
             </View>
-          ))}
-        </ScrollView>
+          )}
+        />
+      )}
     </View>
   );
 }
