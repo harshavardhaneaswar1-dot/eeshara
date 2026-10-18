@@ -86,10 +86,23 @@ index 86880d9..694478e 100644
  
  enum class InterruptionMode(val value: String) : Enumerable {
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-index 196a5d5..a24a892 100644
+index 196a5d5..b5630d7 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-@@ -90,6 +90,10 @@ class AudioControlsService : MediaSessionService() {
+@@ -43,6 +43,12 @@ class AudioControlsService : MediaSessionService() {
+   private val binder = AudioPlaybackServiceBinder(this)
+   private var mediaSession: MediaSession? = null
+   private var sessionMetadataPlayer: MetadataInjectingPlayer? = null
++  // A MediaSession must outlive a track change. Rebuilding it on every update released
++  // the very session the notification had just been built from, so the transport buttons
++  // kept rendering while their taps landed on a dead object. These record what the
++  // installed session was built around so an update can be pushed into it instead.
++  private var sessionOwner: AudioPlayer? = null
++  private var sessionLiveStream: Boolean? = null
+   private var currentMetadata: Metadata? = null
+   private var currentPlayer: AudioPlayer? = null
+   private var currentOptions: AudioLockScreenOptions? = null
+@@ -90,6 +96,10 @@ class AudioControlsService : MediaSessionService() {
  
          ACTION_SEEK_FORWARD -> currentPlayerRef.seekTo(currentPlayerRef.currentPosition + SEEK_INTERVAL_MS)
          ACTION_SEEK_BACKWARD -> currentPlayerRef.seekTo(currentPlayerRef.currentPosition - SEEK_INTERVAL_MS)
@@ -100,7 +113,7 @@ index 196a5d5..a24a892 100644
        }
      }
  
-@@ -274,8 +278,26 @@ class AudioControlsService : MediaSessionService() {
+@@ -274,8 +284,26 @@ class AudioControlsService : MediaSessionService() {
        )
      }
  
@@ -128,7 +141,7 @@ index 196a5d5..a24a892 100644
    }
  
    private fun postOrStartForegroundNotification(startInForeground: Boolean) {
-@@ -322,8 +344,57 @@ class AudioControlsService : MediaSessionService() {
+@@ -322,8 +350,57 @@ class AudioControlsService : MediaSessionService() {
  
    private fun resolveSessionPlayer(player: AudioPlayer, options: AudioLockScreenOptions?): Player {
      val isLive = options?.isLiveStream ?: player.isLive
@@ -187,23 +200,166 @@ index 196a5d5..a24a892 100644
      }
  
      return object : ForwardingPlayer(player.ref) {
-@@ -371,7 +442,14 @@ class AudioControlsService : MediaSessionService() {
-           updateMetadata(metadata)
-         }
-         val session = MediaSession.Builder(context, sessionPlayer)
--          .setCallback(AudioMediaSessionCallback())
-+          .setCallback(AudioMediaSessionCallback { action ->
-+            when (action) {
-+              ACTION_NEXT_TRACK -> currentPlayer?.emit("onRemoteNextTrack", emptyMap<String, Any?>())
-+              ACTION_PREVIOUS_TRACK -> currentPlayer?.emit("onRemotePreviousTrack", emptyMap<String, Any?>())
-+              ACTION_TOGGLE_SHUFFLE -> currentPlayer?.emit("onRemoteShuffle", emptyMap<String, Any?>())
-+              ACTION_CYCLE_REPEAT -> currentPlayer?.emit("onRemoteRepeat", emptyMap<String, Any?>())
-+            }
-+          })
-           .build()
+@@ -335,6 +412,107 @@ class AudioControlsService : MediaSessionService() {
+     }
+   }
  
-         // Replace the basic media session with a session connected to our playback service.
-@@ -411,14 +489,17 @@ class AudioControlsService : MediaSessionService() {
++  /**
++   * Releases [session] and detaches it from this service.
++   *
++   * removeSession() has to run before release(): MediaSession.release() does not take the
++   * session out of the service, so a released session stays registered as a routing target
++   * and Android keeps pointing media control at it. removeSession() throws when the session
++   * was never added, hence the guard.
++   */
++  private fun releaseSession(session: MediaSession?) {
++    if (session == null) {
++      return
++    }
++    if (isSessionAdded(session)) {
++      removeSession(session)
++    }
++    session.release()
++    if (session === mediaSession) {
++      mediaSession = null
++      sessionMetadataPlayer = null
++      sessionOwner = null
++      sessionLiveStream = null
++    }
++  }
++
++  /**
++   * Pushes [metadata] into the session this service already installed for [player].
++   * Returns false when the installed session cannot stand in for [player]/[options] and
++   * has to be rebuilt.
++   */
++  private fun updateInstalledSession(
++    player: AudioPlayer,
++    metadata: Metadata?,
++    options: AudioLockScreenOptions?
++  ): Boolean {
++    if (mediaSession == null || sessionOwner !== player) {
++      return false
++    }
++    // resolveSessionPlayer() picks a different player wrapper for live streams, so that is
++    // the only part of the options a live session cannot absorb after the fact.
++    if (sessionLiveStream != (options?.isLiveStream ?: player.isLive)) {
++      return false
++    }
++    // Same path a metadata-only update already takes, so reusing the session this way is
++    // no different from what setPlayerMetadata() does between tracks.
++    sessionMetadataPlayer?.updateMetadata(metadata)
++    updateSessionCustomLayout(player.ref.isPlaying)
++    return true
++  }
++
++  /**
++   * Builds the lock screen session for [player] and takes ownership of it. Returns false
++   * when no session could be built.
++   */
++  private fun installSession(
++    player: AudioPlayer,
++    metadata: Metadata?,
++    options: AudioLockScreenOptions?
++  ): Boolean {
++    // Bail out before tearing anything down: with no react context there is no way to build
++    // a replacement, and dropping the working session would only lose the controls.
++    val context = appContext?.reactContext ?: return false
++
++    val previousSession = mediaSession
++    // Torn down before the replacement is built so the service never advertises a session
++    // that is already gone, and so addSession() never trips over the previous session id.
++    releaseSession(previousSession)
++
++    val isLiveStream = options?.isLiveStream ?: player.isLive
++    val sessionPlayer = MetadataInjectingPlayer(resolveSessionPlayer(player, options)).apply {
++      updateMetadata(metadata)
++    }
++    val session = MediaSession.Builder(context, sessionPlayer)
++      .setCallback(AudioMediaSessionCallback { action ->
++        when (action) {
++          ACTION_NEXT_TRACK -> currentPlayer?.emit("onRemoteNextTrack", emptyMap<String, Any?>())
++          ACTION_PREVIOUS_TRACK -> currentPlayer?.emit("onRemotePreviousTrack", emptyMap<String, Any?>())
++          ACTION_TOGGLE_SHUFFLE -> currentPlayer?.emit("onRemoteShuffle", emptyMap<String, Any?>())
++          ACTION_CYCLE_REPEAT -> currentPlayer?.emit("onRemoteRepeat", emptyMap<String, Any?>())
++        }
++      })
++      .build()
++
++    // AudioPlayer.mediaSession is set to the session installed below, so once a session
++    // exists the player holds the very object the teardown above just released. Releasing
++    // it unconditionally is what logged the same session id as released twice in a row.
++    val playerSession = player.mediaSession
++    if (playerSession !== previousSession) {
++      playerSession.release()
++    }
++
++    player.mediaSession = session
++    addSession(session)
++    mediaSession = session
++    sessionMetadataPlayer = sessionPlayer
++    sessionOwner = player
++    sessionLiveStream = isLiveStream
++
++    updateSessionCustomLayout(player.ref.isPlaying)
++    return true
++  }
++
+   private fun setActivePlayerInternal(
+     player: AudioPlayer?,
+     metadata: Metadata? = null,
+@@ -361,38 +539,21 @@ class AudioControlsService : MediaSessionService() {
+     }
+     player?.isActiveForLockScreen = true
+ 
+-    if (player != null) {
+-      mediaSession?.release()
+-      sessionMetadataPlayer = null
+-
+-      appContext?.mainQueue?.launch {
+-        val context = appContext?.reactContext ?: return@launch
+-        val sessionPlayer = MetadataInjectingPlayer(resolveSessionPlayer(player, options)).apply {
+-          updateMetadata(metadata)
+-        }
+-        val session = MediaSession.Builder(context, sessionPlayer)
+-          .setCallback(AudioMediaSessionCallback())
+-          .build()
+-
+-        // Replace the basic media session with a session connected to our playback service.
+-        player.mediaSession.release()
+-        player.mediaSession = session
+-
+-        addSession(session)
+-        mediaSession = session
+-        sessionMetadataPlayer = sessionPlayer
+-
+-        updateSessionCustomLayout(player.ref.isPlaying)
++    if (player == null) {
++      clearSessionInternal()
++      return
++    }
+ 
+-        postOrStartForegroundNotification(startInForeground = true)
++    appContext?.mainQueue?.launch {
++      if (!updateInstalledSession(player, metadata, options) && !installSession(player, metadata, options)) {
++        return@launch
++      }
+ 
+-        addPlayerListener(player)
++      addPlayerListener(player)
++      postOrStartForegroundNotification(startInForeground = true)
+ 
+-        // Initial update now that session exists
+-        postOrStartForegroundNotification(startInForeground = false)
+-      }
+-    } else {
+-      clearSessionInternal()
++      // Initial update now that session exists
++      postOrStartForegroundNotification(startInForeground = false)
+     }
+   }
+ 
+@@ -411,14 +572,33 @@ class AudioControlsService : MediaSessionService() {
    }
  
    private fun clearSessionInternal() {
@@ -211,38 +367,79 @@ index 196a5d5..a24a892 100644
 +    // Hold on to the player so the session can be restored after the field is
 +    // cleared; reading currentPlayer after the assignment below is a no-op.
 +    val player = currentPlayer
++    // AudioPlayer.mediaSession is the session this service installed, so it has to come
++    // down here too - exactly once, and only when it is not the very session that
++    // releaseSession() is about to handle.
++    val playerSession = player?.mediaSession
++    val ownedSession = mediaSession
++
 +    player?.isActiveForLockScreen = false
      removePlayerListener()
      currentPlayer = null
      currentMetadata = null
-     mediaSession?.release()
-     mediaSession = null
-     sessionMetadataPlayer = null
+-    mediaSession?.release()
+-    mediaSession = null
+-    sessionMetadataPlayer = null
 -    currentPlayer?.assignBasicMediaSession()
-+    player?.assignBasicMediaSession()
++    currentOptions = null
++    releaseSession(ownedSession)
++
++    // audio.audio hands the player an ExpoAudioBasicMediaSession_* placeholder that only
++    // AudioPlayer.releasePlayer() ever releases, and that is never registered with this
++    // service. Building one here left it registered with the platform for the rest of the
++    // process - orphaned sessions that Android then routed media buttons to - because
++    // installSession() only ever releases the session of the player it is installing.
++    // Release whatever the player still holds instead and leave it session-less until a
++    // real lock screen session is built for it.
++    if (playerSession !== null && playerSession !== ownedSession) {
++      playerSession.release()
++    }
++
      stopForeground(STOP_FOREGROUND_REMOVE)
    }
  
-@@ -452,7 +533,17 @@ class AudioControlsService : MediaSessionService() {
-           updateMetadata(metadata)
-         }
-         val session = MediaSession.Builder(context, sessionPlayer)
--          .setCallback(AudioMediaSessionCallback())
-+          // Same custom-action wiring as setActivePlayerInternal. Without it
-+          // this rebuild path renders the skip buttons but leaves every one
-+          // of them inert.
-+          .setCallback(AudioMediaSessionCallback { action ->
-+            when (action) {
-+              ACTION_NEXT_TRACK -> currentPlayer?.emit("onRemoteNextTrack", emptyMap<String, Any?>())
-+              ACTION_PREVIOUS_TRACK -> currentPlayer?.emit("onRemotePreviousTrack", emptyMap<String, Any?>())
-+              ACTION_TOGGLE_SHUFFLE -> currentPlayer?.emit("onRemoteShuffle", emptyMap<String, Any?>())
-+              ACTION_CYCLE_REPEAT -> currentPlayer?.emit("onRemoteRepeat", emptyMap<String, Any?>())
-+            }
-+          })
-           .build()
+@@ -444,25 +624,12 @@ class AudioControlsService : MediaSessionService() {
+       currentMetadata = metadata
+       currentOptions = options
  
-         player.mediaSession.release()
-@@ -558,7 +649,10 @@ class AudioControlsService : MediaSessionService() {
+-      mediaSession?.release()
+-      sessionMetadataPlayer = null
+       appContext?.mainQueue?.launch {
+-        val context = appContext?.reactContext ?: return@launch
+-        val sessionPlayer = MetadataInjectingPlayer(resolveSessionPlayer(player, options)).apply {
+-          updateMetadata(metadata)
++        // Same custom-action wiring as installSession(). Without it this path renders the
++        // skip buttons but leaves every one of them inert.
++        if (!updateInstalledSession(player, metadata, options)) {
++          installSession(player, metadata, options)
+         }
+-        val session = MediaSession.Builder(context, sessionPlayer)
+-          .setCallback(AudioMediaSessionCallback())
+-          .build()
+-
+-        player.mediaSession.release()
+-        player.mediaSession = session
+-
+-        addSession(session)
+-        mediaSession = session
+-        sessionMetadataPlayer = sessionPlayer
+-
+-        updateSessionCustomLayout(player.ref.isPlaying)
+         postOrStartForegroundNotification(startInForeground = false)
+       }
+ 
+@@ -516,9 +683,7 @@ class AudioControlsService : MediaSessionService() {
+     artworkLoadJob?.cancel()
+     artworkLoadJob = null
+     scope.cancel()
+-    mediaSession?.release()
+-    mediaSession = null
+-    sessionMetadataPlayer = null
++    releaseSession(mediaSession)
+     currentPlayer = null
+     currentMetadata = null
+     currentOptions = null
+@@ -558,7 +723,10 @@ class AudioControlsService : MediaSessionService() {
  
      const val ACTION_SEEK_FORWARD = "expo.modules.audio.action.SEEK_FORWARD"
      const val ACTION_SEEK_BACKWARD = "expo.modules.audio.action.SEEK_BACKWARD"
