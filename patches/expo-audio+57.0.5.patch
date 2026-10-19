@@ -535,3 +535,103 @@ index 18203a3..0985ac1 100644
        .build()
    }
  
+diff --git a/node_modules/expo-audio/plugin/build/withAudio.js b/node_modules/expo-audio/plugin/build/withAudio.js
+index 00d0a69..18b30f6 100644
+--- a/node_modules/expo-audio/plugin/build/withAudio.js
++++ b/node_modules/expo-audio/plugin/build/withAudio.js
+@@ -5,6 +5,7 @@ const pkg = require('../../package.json');
+ const MICROPHONE_USAGE = 'Allow $(PRODUCT_NAME) to access your microphone';
+ const PLAYBACK_SERVICE_NAME = 'expo.modules.audio.service.AudioControlsService';
+ const RECORDING_SERVICE_NAME = 'expo.modules.audio.service.AudioRecordingService';
++const MEDIA_BUTTON_RECEIVER_NAME = 'androidx.media3.session.MediaButtonReceiver';
+ const withAudio = (config, { microphonePermission, recordAudioAndroid = true, enableBackgroundRecording = false, enableBackgroundPlayback = true, } = {}) => {
+     config_plugins_1.IOSConfig.Permissions.createPermissionsPlugin({
+         NSMicrophoneUsageDescription: MICROPHONE_USAGE,
+@@ -76,6 +77,35 @@ const withAudio = (config, { microphonePermission, recordAudioAndroid = true, en
+                 'android:foregroundServiceType': 'microphone',
+             },
+         });
++        // MediaSessionService resolves media button intents (notification buttons, headset keys)
++        // through a registered MediaButtonReceiver. Without it MediaSessionCompat logs
++        // "Couldn't find a unique registered media button receiver" and the notification's
++        // semantic next/previous actions are silently dropped.
++        const isMediaSessionEnabled = enableBackgroundPlayback || enableBackgroundRecording;
++        //@ts-ignore - The ManifestReceiver type is not exported from @expo/config-plugins
++        const existingReceiver = application.receiver?.find((receiver) => receiver.$?.['android:name'] === MEDIA_BUTTON_RECEIVER_NAME);
++        if (isMediaSessionEnabled) {
++            if (!existingReceiver) {
++                //@ts-ignore - The ManifestReceiver type is not exported from @expo/config-plugins
++                if (!application.receiver)
++                    application.receiver = [];
++                //@ts-ignore - The ManifestReceiver type is not exported from @expo/config-plugins
++                application.receiver.push({
++                    $: {
++                        'android:name': MEDIA_BUTTON_RECEIVER_NAME,
++                        'android:exported': 'true',
++                    },
++                    'intent-filter': [
++                        {
++                            action: [{ $: { 'android:name': 'android.intent.action.MEDIA_BUTTON' } }],
++                        },
++                    ],
++                });
++            }
++        }
++        else if (application.receiver && existingReceiver) {
++            application.receiver = application.receiver.filter((receiver) => receiver.$?.['android:name'] !== MEDIA_BUTTON_RECEIVER_NAME);
++        }
+         return config;
+     });
+     return config;
+diff --git a/node_modules/expo-audio/plugin/src/withAudio.ts b/node_modules/expo-audio/plugin/src/withAudio.ts
+index 6610bb3..1c47705 100644
+--- a/node_modules/expo-audio/plugin/src/withAudio.ts
++++ b/node_modules/expo-audio/plugin/src/withAudio.ts
+@@ -12,6 +12,7 @@ const pkg = require('../../package.json');
+ const MICROPHONE_USAGE = 'Allow $(PRODUCT_NAME) to access your microphone';
+ const PLAYBACK_SERVICE_NAME = 'expo.modules.audio.service.AudioControlsService';
+ const RECORDING_SERVICE_NAME = 'expo.modules.audio.service.AudioRecordingService';
++const MEDIA_BUTTON_RECEIVER_NAME = 'androidx.media3.session.MediaButtonReceiver';
+ 
+ export type Props = {
+   /**
+@@ -135,6 +136,39 @@ const withAudio: ConfigPlugin<Props | void> = (
+       },
+     });
+ 
++    // MediaSessionService resolves media button intents (notification buttons, headset keys)
++    // through a registered MediaButtonReceiver. Without it MediaSessionCompat logs
++    // "Couldn't find a unique registered media button receiver" and the notification's
++    // semantic next/previous actions are silently dropped.
++    const isMediaSessionEnabled = enableBackgroundPlayback || enableBackgroundRecording;
++
++    const existingReceiver = application.receiver?.find(
++      (receiver) => receiver.$?.['android:name'] === MEDIA_BUTTON_RECEIVER_NAME
++    );
++
++    if (isMediaSessionEnabled) {
++      if (!existingReceiver) {
++        //@ts-ignore - The ManifestReceiver type is not exported from @expo/config-plugins
++        if (!application.receiver) application.receiver = [];
++        //@ts-ignore - The ManifestReceiver type is not exported from @expo/config-plugins
++        application.receiver.push({
++          $: {
++            'android:name': MEDIA_BUTTON_RECEIVER_NAME,
++            'android:exported': 'true',
++          },
++          'intent-filter': [
++            {
++              action: [{ $: { 'android:name': 'android.intent.action.MEDIA_BUTTON' } }],
++            },
++          ],
++        });
++      }
++    } else if (application.receiver && existingReceiver) {
++      application.receiver = application.receiver.filter(
++        (receiver) => receiver.$?.['android:name'] !== MEDIA_BUTTON_RECEIVER_NAME
++      );
++    }
++
+     return config;
+   });
+ 
