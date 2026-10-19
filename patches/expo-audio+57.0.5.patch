@@ -86,10 +86,20 @@ index 86880d9..694478e 100644
  
  enum class InterruptionMode(val value: String) : Enumerable {
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-index 196a5d5..b5630d7 100644
+index 196a5d5..82c3381 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-@@ -43,6 +43,12 @@ class AudioControlsService : MediaSessionService() {
+@@ -16,7 +16,9 @@ import android.os.IBinder
+ import androidx.annotation.OptIn
+ import androidx.core.app.NotificationCompat
+ import androidx.media3.common.ForwardingPlayer
++import androidx.media3.common.MediaItem
+ import androidx.media3.common.Player
++import androidx.media3.common.Timeline
+ import androidx.media3.common.util.UnstableApi
+ import androidx.media3.session.CommandButton
+ import androidx.media3.session.MediaSession
+@@ -43,6 +45,12 @@ class AudioControlsService : MediaSessionService() {
    private val binder = AudioPlaybackServiceBinder(this)
    private var mediaSession: MediaSession? = null
    private var sessionMetadataPlayer: MetadataInjectingPlayer? = null
@@ -102,7 +112,7 @@ index 196a5d5..b5630d7 100644
    private var currentMetadata: Metadata? = null
    private var currentPlayer: AudioPlayer? = null
    private var currentOptions: AudioLockScreenOptions? = null
-@@ -90,6 +96,10 @@ class AudioControlsService : MediaSessionService() {
+@@ -90,6 +98,10 @@ class AudioControlsService : MediaSessionService() {
  
          ACTION_SEEK_FORWARD -> currentPlayerRef.seekTo(currentPlayerRef.currentPosition + SEEK_INTERVAL_MS)
          ACTION_SEEK_BACKWARD -> currentPlayerRef.seekTo(currentPlayerRef.currentPosition - SEEK_INTERVAL_MS)
@@ -113,7 +123,7 @@ index 196a5d5..b5630d7 100644
        }
      }
  
-@@ -274,8 +284,26 @@ class AudioControlsService : MediaSessionService() {
+@@ -274,8 +286,26 @@ class AudioControlsService : MediaSessionService() {
        )
      }
  
@@ -141,8 +151,58 @@ index 196a5d5..b5630d7 100644
    }
  
    private fun postOrStartForegroundNotification(startInForeground: Boolean) {
-@@ -322,8 +350,57 @@ class AudioControlsService : MediaSessionService() {
+@@ -320,10 +350,148 @@ class AudioControlsService : MediaSessionService() {
+     postOrStartForegroundNotification(startInForegroundRequired)
+   }
  
++  /**
++   * A [Timeline] that reports two windows/periods while delegating all of its data to the real
++   * one-item [delegate].
++   *
++   * media3's MediaSessionLegacyStub only dispatches ACTION_SKIP_TO_NEXT / ACTION_SKIP_TO_PREVIOUS
++   * when the timeline genuinely has a following/preceding window, so advertising
++   * COMMAND_SEEK_TO_NEXT is not enough on its own. Window and period 1 mirror index 0 instead of
++   * inventing data, which keeps every value media3 reads valid and makes an out-of-bounds index
++   * impossible. The real ExoPlayer is never asked to hold two items - only media3 sees this shape.
++   */
++  private class TwoItemTimeline(val delegate: Timeline) : Timeline() {
++    // The single place the item count is faked. It is also what makes Timeline.isEmpty() report
++    // false, since isEmpty() is final in media3 and is derived from this count.
++    override fun getWindowCount(): Int = 2
++
++    override fun getPeriodCount(): Int = 2
++
++    override fun getWindow(
++      windowIndex: Int,
++      window: Timeline.Window,
++      defaultPositionProjectionUs: Long
++    ): Timeline.Window {
++      return delegate.getWindow(
++        if (windowIndex > 0) 0 else windowIndex,
++        window,
++        defaultPositionProjectionUs
++      )
++    }
++
++    override fun getPeriod(periodIndex: Int, period: Timeline.Period, setIds: Boolean): Timeline.Period {
++      return delegate.getPeriod(if (periodIndex > 0) 0 else periodIndex, period, setIds)
++    }
++
++    // Both periods carry the real period 0's uid, so a lookup resolves to index 0, which is
++    // always a valid index here. These two are abstract on Timeline and would otherwise fail
++    // to compile.
++    override fun getIndexOfPeriod(uid: Any?): Int = delegate.getIndexOfPeriod(uid)
++
++    override fun getUidOfPeriod(periodIndex: Int): Any? =
++      delegate.getUidOfPeriod(if (periodIndex > 0) 0 else periodIndex)
++
++    // These would already follow from getWindowCount(), but stating them keeps the two-item
++    // shape explicit for media3 code that navigates relative to the first/last window.
++    override fun getFirstWindowIndex(shuffleModeEnabled: Boolean): Int = 0
++
++    override fun getLastWindowIndex(shuffleModeEnabled: Boolean): Int = 1
++  }
++
    private fun resolveSessionPlayer(player: AudioPlayer, options: AudioLockScreenOptions?): Player {
      val isLive = options?.isLiveStream ?: player.isLive
 +
@@ -159,6 +219,12 @@ index 196a5d5..b5630d7 100644
      if (!isLive) {
 -      return player.ref
 +      return object : ForwardingPlayer(player.ref) {
++        // Memoised per underlying Timeline so media3 gets the same wrapper back on every call
++        // instead of a fresh allocation, while a track change - which makes ExoPlayer build a
++        // new Timeline - still gets re-wrapped rather than leaving this pointing at a stale
++        // snapshot.
++        private var twoItemTimeline: TwoItemTimeline? = null
++
 +        override fun hasNextMediaItem(): Boolean = true
 +        override fun hasPreviousMediaItem(): Boolean = true
 +
@@ -171,11 +237,46 @@ index 196a5d5..b5630d7 100644
 +            .build()
 +        }
 +
++        // Advertises the other half of the skip buttons. hasNextMediaItem() above is what
++        // MediaSessionLegacyStub checks before it dispatches, but it is derived from this
++        // timeline on the way through, and with a single window the NEXT tap is dropped
++        // before seekToNext() is ever reached. Only media3 sees the two-item shape.
++        override fun getCurrentTimeline(): Timeline {
++          val real = super.getCurrentTimeline()
++          val cached = twoItemTimeline
++          if (cached != null && cached.delegate === real) {
++            return cached
++          }
++          val wrapped = TwoItemTimeline(real)
++          twoItemTimeline = wrapped
++          return wrapped
++        }
++
++        // The timeline above lies about the item count and media3 derives the lock-screen
++        // scrubber's duration from it, so every duration and media item accessor is pinned
++        // back to the real single-item values. Without these the progress bar would either
++        // go blank or claim the track is twice as long as it is.
++
++        override fun getDuration(): Long = super.getDuration()
++
++        override fun getContentDuration(): Long = super.getContentDuration()
++
++        override fun getCurrentMediaItemIndex(): Int = 0
++
++        override fun getMediaItemCount(): Int = super.getMediaItemCount()
++
++        // Clamped to index 0 deliberately. media3 walks the timeline it was just handed and
++        // may ask for the second item it saw there, which the real one-item player would
++        // answer with an IndexOutOfBoundsException.
++        override fun getMediaItemAt(index: Int): MediaItem = super.getMediaItemAt(0)
++
 +        override fun seekToNext() {
++          android.util.Log.e("EesharaSkip", "seekToNext invoked")
 +          player.emit("onRemoteNextTrack", emptyMap<String, Any?>())
 +        }
 +
 +        override fun seekToPrevious() {
++          android.util.Log.e("EesharaSkip", "seekToPrevious invoked")
 +          player.emit("onRemotePreviousTrack", emptyMap<String, Any?>())
 +        }
 +
@@ -200,7 +301,7 @@ index 196a5d5..b5630d7 100644
      }
  
      return object : ForwardingPlayer(player.ref) {
-@@ -335,6 +412,107 @@ class AudioControlsService : MediaSessionService() {
+@@ -335,6 +503,107 @@ class AudioControlsService : MediaSessionService() {
      }
    }
  
@@ -308,7 +409,7 @@ index 196a5d5..b5630d7 100644
    private fun setActivePlayerInternal(
      player: AudioPlayer?,
      metadata: Metadata? = null,
-@@ -361,38 +539,21 @@ class AudioControlsService : MediaSessionService() {
+@@ -361,38 +630,21 @@ class AudioControlsService : MediaSessionService() {
      }
      player?.isActiveForLockScreen = true
  
@@ -359,7 +460,7 @@ index 196a5d5..b5630d7 100644
      }
    }
  
-@@ -411,14 +572,33 @@ class AudioControlsService : MediaSessionService() {
+@@ -411,14 +663,33 @@ class AudioControlsService : MediaSessionService() {
    }
  
    private fun clearSessionInternal() {
@@ -398,7 +499,7 @@ index 196a5d5..b5630d7 100644
      stopForeground(STOP_FOREGROUND_REMOVE)
    }
  
-@@ -444,25 +624,12 @@ class AudioControlsService : MediaSessionService() {
+@@ -444,25 +715,12 @@ class AudioControlsService : MediaSessionService() {
        currentMetadata = metadata
        currentOptions = options
  
@@ -428,7 +529,7 @@ index 196a5d5..b5630d7 100644
          postOrStartForegroundNotification(startInForeground = false)
        }
  
-@@ -516,9 +683,7 @@ class AudioControlsService : MediaSessionService() {
+@@ -516,9 +774,7 @@ class AudioControlsService : MediaSessionService() {
      artworkLoadJob?.cancel()
      artworkLoadJob = null
      scope.cancel()
@@ -439,7 +540,7 @@ index 196a5d5..b5630d7 100644
      currentPlayer = null
      currentMetadata = null
      currentOptions = null
-@@ -558,7 +723,10 @@ class AudioControlsService : MediaSessionService() {
+@@ -558,7 +814,10 @@ class AudioControlsService : MediaSessionService() {
  
      const val ACTION_SEEK_FORWARD = "expo.modules.audio.action.SEEK_FORWARD"
      const val ACTION_SEEK_BACKWARD = "expo.modules.audio.action.SEEK_BACKWARD"
