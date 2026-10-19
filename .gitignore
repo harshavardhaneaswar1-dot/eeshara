@@ -33,6 +33,16 @@ yarn-error.*
 # local env files
 .env*.local
 
+# secrets and signing material
+# Bare .env files hold API keys and tokens. Only .env.example (committed with
+# placeholder values) is meant to be tracked, so every other variant is ignored.
+.env
+.env.*
+!.env.example
+# Android signing keys - never commit these, even for a private repo.
+*.keystore
+*.jks
+
 # typescript
 *.tsbuildinfo
 
