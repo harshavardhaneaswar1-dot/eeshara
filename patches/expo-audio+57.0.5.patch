@@ -86,7 +86,7 @@ index 86880d9..694478e 100644
  
  enum class InterruptionMode(val value: String) : Enumerable {
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-index 196a5d5..82c3381 100644
+index 196a5d5..dfac380 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 @@ -16,7 +16,9 @@ import android.os.IBinder
@@ -151,7 +151,7 @@ index 196a5d5..82c3381 100644
    }
  
    private fun postOrStartForegroundNotification(startInForeground: Boolean) {
-@@ -320,10 +350,148 @@ class AudioControlsService : MediaSessionService() {
+@@ -320,10 +350,150 @@ class AudioControlsService : MediaSessionService() {
      postOrStartForegroundNotification(startInForegroundRequired)
    }
  
@@ -191,9 +191,11 @@ index 196a5d5..82c3381 100644
 +    // Both periods carry the real period 0's uid, so a lookup resolves to index 0, which is
 +    // always a valid index here. These two are abstract on Timeline and would otherwise fail
 +    // to compile.
-+    override fun getIndexOfPeriod(uid: Any?): Int = delegate.getIndexOfPeriod(uid)
++    // androidx.media3.common is @NonNullApi (javax.annotation.Nonnull + TYPE_USE), so these are
++    // declared with non-null Any. The bodies stay unchanged: the clamp is all the logic there is.
++    override fun getIndexOfPeriod(uid: Any): Int = delegate.getIndexOfPeriod(uid)
 +
-+    override fun getUidOfPeriod(periodIndex: Int): Any? =
++    override fun getUidOfPeriod(periodIndex: Int): Any =
 +      delegate.getUidOfPeriod(if (periodIndex > 0) 0 else periodIndex)
 +
 +    // These would already follow from getWindowCount(), but stating them keeps the two-item
@@ -301,7 +303,7 @@ index 196a5d5..82c3381 100644
      }
  
      return object : ForwardingPlayer(player.ref) {
-@@ -335,6 +503,107 @@ class AudioControlsService : MediaSessionService() {
+@@ -335,6 +505,107 @@ class AudioControlsService : MediaSessionService() {
      }
    }
  
@@ -409,7 +411,7 @@ index 196a5d5..82c3381 100644
    private fun setActivePlayerInternal(
      player: AudioPlayer?,
      metadata: Metadata? = null,
-@@ -361,38 +630,21 @@ class AudioControlsService : MediaSessionService() {
+@@ -361,38 +632,21 @@ class AudioControlsService : MediaSessionService() {
      }
      player?.isActiveForLockScreen = true
  
@@ -460,7 +462,7 @@ index 196a5d5..82c3381 100644
      }
    }
  
-@@ -411,14 +663,33 @@ class AudioControlsService : MediaSessionService() {
+@@ -411,14 +665,33 @@ class AudioControlsService : MediaSessionService() {
    }
  
    private fun clearSessionInternal() {
@@ -499,7 +501,7 @@ index 196a5d5..82c3381 100644
      stopForeground(STOP_FOREGROUND_REMOVE)
    }
  
-@@ -444,25 +715,12 @@ class AudioControlsService : MediaSessionService() {
+@@ -444,25 +717,12 @@ class AudioControlsService : MediaSessionService() {
        currentMetadata = metadata
        currentOptions = options
  
@@ -529,7 +531,7 @@ index 196a5d5..82c3381 100644
          postOrStartForegroundNotification(startInForeground = false)
        }
  
-@@ -516,9 +774,7 @@ class AudioControlsService : MediaSessionService() {
+@@ -516,9 +776,7 @@ class AudioControlsService : MediaSessionService() {
      artworkLoadJob?.cancel()
      artworkLoadJob = null
      scope.cancel()
@@ -540,7 +542,7 @@ index 196a5d5..82c3381 100644
      currentPlayer = null
      currentMetadata = null
      currentOptions = null
-@@ -558,7 +814,10 @@ class AudioControlsService : MediaSessionService() {
+@@ -558,7 +816,10 @@ class AudioControlsService : MediaSessionService() {
  
      const val ACTION_SEEK_FORWARD = "expo.modules.audio.action.SEEK_FORWARD"
      const val ACTION_SEEK_BACKWARD = "expo.modules.audio.action.SEEK_BACKWARD"
