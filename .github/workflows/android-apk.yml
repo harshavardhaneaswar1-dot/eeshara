@@ -82,6 +82,20 @@ jobs:
           java-version: '17'
           cache: gradle
 
+      # The signing keystore must be byte-identical on every run, otherwise each
+      # new APK gets a different signature and Android refuses to install it over
+      # the last one - you would have to uninstall before every single test.
+      #
+      # Preferred source is the ANDROID_KEYSTORE_BASE64 repo secret. If that has
+      # not been granted (writing secrets needs the PAT's "Actions: read and
+      # write" permission), fall back to a CI-generated key cached under a fixed
+      # key, so the signature still survives across runs.
+      - name: Restore CI signing keystore
+        uses: actions/cache@v4
+        with:
+          path: android/app/upload-keystore.jks
+          key: eeshara-android-signing-key-v1
+
       - name: Configure release signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -91,24 +105,46 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Fail fast and clearly instead of letting Gradle report an opaque
-          # signing error once the secrets are already missing.
-          for v in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            if [ -z "${!v}" ]; then
-              echo "::error::secret $v is not set on this repository"
-              exit 1
-            fi
-          done
+          KEYSTORE_PATH="android/app/upload-keystore.jks"
+          ALIAS="upload"
+          CI_PASSWORD="eeshara-ci-2026"
 
-          # file() inside build.gradle resolves relative to the app module, so
-          # the keystore has to land in android/app/.
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "Using the repository-secret keystore."
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            STORE_PASS="${ANDROID_KEYSTORE_PASSWORD:-$CI_PASSWORD}"
+            KEY_ALIAS_NAME="${ANDROID_KEY_ALIAS:-$ALIAS}"
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$STORE_PASS}"
+          elif [ -f "$KEYSTORE_PATH" ]; then
+            echo "Restored the cached CI keystore - signature stays stable across runs."
+            STORE_PASS="$CI_PASSWORD"
+            KEY_ALIAS_NAME="$ALIAS"
+            KEY_PASS="$CI_PASSWORD"
+          else
+            echo "No secret keystore and no cache hit - generating a fresh CI key."
+            echo "NOTE: if this key is later lost, the next APK needs a manual uninstall."
+            keytool -genkeypair -v -storetype PKCS12 -keystore "$KEYSTORE_PATH" \
+              -alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$CI_PASSWORD" -keypass "$CI_PASSWORD" \
+              -dname "CN=Eeshara CI, OU=Mobile, O=Eeshara, L=Chennai, S=TN, C=IN"
+            STORE_PASS="$CI_PASSWORD"
+            KEY_ALIAS_NAME="$ALIAS"
+            KEY_PASS="$CI_PASSWORD"
+          fi
 
-          # Guard against a bad base64 payload silently producing a 0-byte file.
-          if [ ! -s android/app/upload-keystore.jks ]; then
-            echo "::error::decoded keystore is empty - ANDROID_KEYSTORE_BASE64 looks wrong"
+          # Guard against a bad base64 payload silently producing a 0-byte file,
+          # which Gradle would report as an opaque signing error much later.
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::keystore at $KEYSTORE_PATH is empty"
             exit 1
           fi
+
+          # Prove the key actually opens under the password we just chose. Without
+          # this, a wrong password surfaces as a confusing Gradle failure.
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASS" >/dev/null 2>&1 || {
+            echo "::error::keystore does not open with the configured store password"
+            exit 1
+          }
 
           # The generated gradle.properties has no trailing newline, so appending
           # straight onto it would concatenate the first key onto the last
@@ -119,9 +155,9 @@ jobs:
           # The generated project reads the signing values from gradle.properties.
           {
             echo "EESHARA_UPLOAD_STORE_FILE=upload-keystore.jks"
-            echo "EESHARA_UPLOAD_KEY_ALIAS=$ANDROID_KEY_ALIAS"
-            echo "EESHARA_UPLOAD_STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
-            echo "EESHARA_UPLOAD_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+            echo "EESHARA_UPLOAD_KEY_ALIAS=$KEY_ALIAS_NAME"
+            echo "EESHARA_UPLOAD_STORE_PASSWORD=$STORE_PASS"
+            echo "EESHARA_UPLOAD_KEY_PASSWORD=$KEY_PASS"
           } >> android/gradle.properties
 
           # The CNG template ships no release signing config at all: it builds
