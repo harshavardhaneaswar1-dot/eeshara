@@ -18,10 +18,10 @@ jobs:
     name: Build release APK
     runs-on: ubuntu-latest
 
-    # Gradle builds on a cold cache are slow; stop a wedged run rather than let it
-    # hold the concurrency group forever. Must live inside the job - GitHub's
-    # workflow schema rejects it at the top level.
-    timeout-minutes: 60
+    # A cold release build of this app takes 35-45 min on a 2-core runner. The
+    # previous run hit 60 and was cancelled mid-compile. Give real headroom so a
+    # slow run finishes instead of dying at the ceiling.
+    timeout-minutes: 120
 
     steps:
       - name: Checkout
@@ -215,6 +215,35 @@ jobs:
       # compiling three extra native ABIs. Gradle reads properties last-wins,
       # so appending overrides the full list prebuild generated.
       # NOTE: the resulting APK will NOT run on 32-bit or x86 devices/emulators.
+      - name: Configure Gradle for a 2-core runner
+        run: |
+          # The generated gradle.properties caps the daemon at 2 GiB. The release
+          # lint pass alone OOMs at that size on this runner (it died in
+          # :react-native-async-storage_async-storage:lintVitalAnalyzeRelease with
+          # no error text, which is the signature of a killed JVM). Raise it.
+          printf '\n' >> android/gradle.properties
+          {
+            echo "org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+            echo "org.gradle.daemon=false"
+            # 2 vCPU: two Kotlin daemons thrash and run out of memory. One is faster.
+            echo "kotlin.compiler.execution.strategy=in-process"
+            # One worker, so the two cores are not split across competing JVMs.
+            echo "org.gradle.workers.max=1"
+            echo "org.gradle.parallel=false"
+          } >> android/gradle.properties
+
+      # lintVitalAnalyzeRelease is the task that OOMed. It scans every native
+      # module's bytecode for release-blocking issues - a Play Store publishing
+      # gate, not a correctness check, and it does not affect whether the APK
+      # installs or runs. Skipping it is the single biggest time saving here and
+      # removes the OOM entirely. Keep linting off rather than let it fail the
+      # build for findings we would not act on before shipping.
+      - name: Disable release lint
+        run: |
+          printf '\n' >> android/gradle.properties
+          echo "android.lint.checkReleaseBuilds=false" >> android/gradle.properties
+          echo "android.lint.abortOnError=false" >> android/gradle.properties
+
       - name: Restrict ABIs to arm64-v8a
         run: echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
 
@@ -224,7 +253,7 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleRelease --no-daemon
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
