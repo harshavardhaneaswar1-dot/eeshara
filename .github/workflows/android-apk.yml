@@ -1,0 +1,188 @@
+name: Android APK
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+# A newer push always wins; never let two Gradle builds race for the same repo.
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# Gradle builds on a cold cache are slow; stop a wedged run rather than let it
+# hold the concurrency group forever.
+timeout-minutes: 60
+
+jobs:
+  build:
+    name: Build release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          # Pinned to Node 22 LTS: the local machine runs Node 26, which is newer
+          # than Expo SDK 57's supported range and diverges from CI.
+          node-version: '22'
+          cache: npm
+
+      - name: Enable Corepack and pin npm
+        run: |
+          corepack enable
+          corepack prepare npm@11.16.0 --activate
+
+      # Plain `npm ci` on purpose. It runs the `postinstall` script, which is
+      # what applies patches/expo-audio+57.0.5.patch. Never add --ignore-scripts
+      # here: the patch would be silently dropped and the CI build would differ
+      # from local.
+      - name: Install dependencies
+        run: npm ci
+
+      # The postinstall above already applied the patch; this re-run is a no-op
+      # that fails loudly if the patch stops applying cleanly.
+      - name: Verify expo-audio patch is applied
+        run: npx patch-package
+
+      # No `typecheck` script exists in package.json, so call tsc directly.
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      # android/ is gitignored (Continuous Native Generation), so the native
+      # project has to be generated on every run. Config plugins run here,
+      # including the patched expo-audio plugin that injects
+      # androidx.media3.session.MediaButtonReceiver.
+      - name: Generate native Android project
+        env:
+          CI: 'true'
+          EXPO_NO_TELEMETRY: '1'
+        run: npx expo prebuild --platform android --no-install --clean
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Configure release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          # Fail fast and clearly instead of letting Gradle report an opaque
+          # signing error once the secrets are already missing.
+          for v in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then
+              echo "::error::secret $v is not set on this repository"
+              exit 1
+            fi
+          done
+
+          # file() inside build.gradle resolves relative to the app module, so
+          # the keystore has to land in android/app/.
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+
+          # Guard against a bad base64 payload silently producing a 0-byte file.
+          if [ ! -s android/app/upload-keystore.jks ]; then
+            echo "::error::decoded keystore is empty - ANDROID_KEYSTORE_BASE64 looks wrong"
+            exit 1
+          fi
+
+          # The generated gradle.properties has no trailing newline, so appending
+          # straight onto it would concatenate the first key onto the last
+          # existing line - which would leave EESHARA_UPLOAD_STORE_FILE unset and
+          # silently fall back to the debug keystore. Terminate that line first.
+          printf '\n' >> android/gradle.properties
+
+          # The generated project reads the signing values from gradle.properties.
+          {
+            echo "EESHARA_UPLOAD_STORE_FILE=upload-keystore.jks"
+            echo "EESHARA_UPLOAD_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+            echo "EESHARA_UPLOAD_STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+            echo "EESHARA_UPLOAD_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+          } >> android/gradle.properties
+
+          # The CNG template ships no release signing config at all: it builds
+          # release with `signingConfig signingConfigs.debug`, which Gradle
+          # regenerates per machine. That would produce a throwaway key, so the
+          # release build would be signed differently on every run and each new
+          # APK would refuse to install over the last one.
+          #
+          # Inject a real `upload` signing config reading the properties above
+          # and point the release buildType at it. Only the generated
+          # android/app/build.gradle is touched; android/ is gitignored, so this
+          # never lands in a commit.
+          cat > /tmp/inject-signing.js <<'JSEOF'
+          const fs = require('fs');
+          const p = 'android/app/build.gradle';
+          let g = fs.readFileSync(p, 'utf8');
+
+          // 1) Add an `upload` signingConfig that reads the EESHARA_UPLOAD_* properties.
+          const ANCHOR = '    signingConfigs {\n';
+          if (!g.includes(ANCHOR)) {
+            console.error('FAIL: signingConfigs block not found in ' + p);
+            process.exit(1);
+          }
+          const UPLOAD = [
+            '',
+            '        // Injected by CI (.github/workflows/android-apk.yml). Do not edit by hand.',
+            '        upload {',
+            "            storeFile file(findProperty('EESHARA_UPLOAD_STORE_FILE') ?: 'debug.keystore')",
+            "            storePassword findProperty('EESHARA_UPLOAD_STORE_PASSWORD') ?: 'android'",
+            "            keyAlias findProperty('EESHARA_UPLOAD_KEY_ALIAS') ?: 'androiddebugkey'",
+            "            keyPassword findProperty('EESHARA_UPLOAD_KEY_PASSWORD') ?: 'android'",
+            '        }',
+            '',
+          ].join('\n');
+          g = g.replace(ANCHOR, ANCHOR + UPLOAD);
+
+          // 2) Point the release buildType at it. debug and release both read
+          //    `signingConfig signingConfigs.debug` with identical indentation,
+          //    so target the last occurrence - buildTypes lists debug first.
+          const REL = '            signingConfig signingConfigs.debug';
+          const idx = g.lastIndexOf(REL);
+          if (idx === -1) {
+            console.error('FAIL: release signingConfig not found in ' + p);
+            process.exit(1);
+          }
+          g = g.slice(0, idx) + '            signingConfig signingConfigs.upload' + g.slice(idx + REL.length);
+
+          fs.writeFileSync(p, g);
+          console.log('OK: release signing config injected into ' + p);
+          JSEOF
+
+          node /tmp/inject-signing.js
+
+      # Restrict to arm64 only: the target device is arm64, and this avoids
+      # compiling three extra native ABIs. Gradle reads properties last-wins,
+      # so appending overrides the full list prebuild generated.
+      # NOTE: the resulting APK will NOT run on 32-bit or x86 devices/emulators.
+      - name: Restrict ABIs to arm64-v8a
+        run: echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
+
+      # Release, not debug: expo-dev-client is a dependency, so a debug build
+      # would try to reach a Metro dev server instead of running standalone.
+      - name: Assemble release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: eeshara-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

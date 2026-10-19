@@ -60,3 +60,9 @@ node_modules/*/android/build/
 # Old pre-cleanup copies of the expo-audio patch and its .kt sources. These are
 # scratch/backup files, never committed.
 .patch-backup/
+
+# CI signing keystore - never commit. The release key is uploaded to GitHub as
+# the ANDROID_KEYSTORE_BASE64 secret, so the local copy is only needed to
+# re-create that secret. Deleting it is safe; losing it without the secret
+# would invalidate every published APK's signature.
+.secrets/
