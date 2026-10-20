@@ -492,6 +492,8 @@ export interface YouTubePlaylist {
   title: string;
   artwork: string;
   tracks: YoutubeTrack[];
+  /** Total songs YouTube reports — not capped by the caller's `limit`. */
+  total: number;
 }
 
 /**
@@ -555,6 +557,19 @@ function runsText(node: any): string {
 }
 
 /**
+ * YouTube's header prints the full song count before any continuation walk
+ * ("25 songs", "1,204 videos"), so a preview fetch still knows the real size
+ * of a playlist it only partially downloaded.
+ */
+function headerTotal(header: any): number | undefined {
+  const text = (runsText(header?.secondSubtitle) || runsText(header?.subtitle)).trim();
+  const match = /^([\d,]+)\s+(?:songs?|videos?|tracks?)/i.exec(text);
+  if (!match) return undefined;
+  const value = Number(match[1].replace(/,/g, ''));
+  return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+/**
  * Runaway backstop for the continuation walk. Not a content limit — the
  * caller's `limit` is what stops it. This only exists so a malformed token
  * chain can't loop forever.
@@ -609,6 +624,7 @@ export async function getYouTubePlaylist(
     ? micro.thumbnail.thumbnails
     : (header?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ?? []);
   const artwork = String(thumbs[thumbs.length - 1]?.url ?? '');
+  const total = headerTotal(header);
 
   collectPage(page);
 
@@ -624,7 +640,7 @@ export async function getYouTubePlaylist(
     token = next;
   }
 
-  return { id: playlistId, title, artwork, tracks };
+  return { id: playlistId, title, artwork, tracks, total: total ?? tracks.length };
 }
 
 const VIEWS_SEGMENT = /^\d[\d.,]*[KMB]?\s*views$/i;

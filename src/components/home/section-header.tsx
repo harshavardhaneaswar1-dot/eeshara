@@ -1,3 +1,5 @@
+import { LinearGradient } from 'expo-linear-gradient';
+import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -8,16 +10,22 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, motion, spacing, type } from '@/constants/tokens';
+import { colors, fonts, motion, radius, spacing, type } from '@/constants/tokens';
+
+type HeaderIcon = { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
 
 type SectionHeaderProps = {
   title: string;
   caption?: string;
+  /** Small gradient chip that gives each shelf its own identity. */
+  icon?: HeaderIcon;
   seeAllLabel?: string;
   onSeeAll?: () => void;
   onClear?: () => void;
   clearLabel?: string;
 };
+
+const CHIP_GRADIENT: [string, string] = [colors.ambientVioletSoft, colors.accentFaint];
 
 function HeaderLink({
   label,
@@ -65,6 +73,7 @@ function HeaderLink({
 export function SectionHeader({
   title,
   caption,
+  icon,
   seeAllLabel = 'See all',
   onSeeAll,
   onClear,
@@ -72,6 +81,15 @@ export function SectionHeader({
 }: SectionHeaderProps) {
   return (
     <View style={styles.row}>
+      {icon && (
+        <LinearGradient
+          colors={CHIP_GRADIENT}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.iconChip}>
+          <SymbolView name={icon} size={15} tintColor={colors.accent} />
+        </LinearGradient>
+      )}
       <View style={styles.titleWrap}>
         <Text style={styles.title}>{title}</Text>
         {caption ? <Text style={styles.caption}>{caption}</Text> : null}
@@ -97,10 +115,17 @@ export function SectionHeader({
 const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,
     marginBottom: spacing.md,
+  },
+  iconChip: {
+    width: 30,
+    height: 30,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   titleWrap: {
     flex: 1,
@@ -118,7 +143,6 @@ const styles = StyleSheet.create({
     ...type.bodySm,
     fontFamily: fonts.bodySemiBold,
     color: colors.accent,
-    paddingBottom: 3,
   },
   chevron: {
     fontSize: 16,

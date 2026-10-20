@@ -14,8 +14,14 @@ export type PlaylistTracksStatus = 'loading' | 'ready' | 'error';
  */
 const PREVIEW_LIMIT = 30;
 
+type PlaylistPreview = {
+  tracks: Track[];
+  /** Full playlist length — not capped by PREVIEW_LIMIT. */
+  total: number;
+};
+
 /** Shared across rows so re-renders and duplicate entries never refetch. */
-const requestCache = new Map<string, Promise<Track[]>>();
+const requestCache = new Map<string, Promise<PlaylistPreview>>();
 /** Serialized size of each resolved preview — a real byte count for the inspector. */
 const requestBytes = new Map<string, number>();
 
@@ -41,19 +47,27 @@ function pruneCache(keep: string): void {
   }
 }
 
-function loadTracks(playlist: SavedPlaylist): Promise<Track[]> {
+function loadTracks(playlist: SavedPlaylist): Promise<PlaylistPreview> {
   const key = cacheKey(playlist);
   let request = requestCache.get(key);
   if (!request) {
     request =
       playlist.source === 'youtube'
-        ? getYouTubePlaylist(playlist.refId, PREVIEW_LIMIT).then((list) => list.tracks)
-        : // JioSaavn hands back the whole playlist — the preview row is still
-          // PREVIEW_LIMIT songs, same ceiling the YouTube branch passes.
-          getPlaylistTracks(playlist.refId).then((list) => list.tracks.slice(0, PREVIEW_LIMIT));
+        ? getYouTubePlaylist(playlist.refId, PREVIEW_LIMIT).then((list) => ({
+            tracks: list.tracks,
+            // YouTube reports the full count in the header even when only a
+            // preview page was downloaded — the card's count stays live.
+            total: list.total,
+          }))
+        : // JioSaavn hands back the whole playlist — keep the true length for
+          // the count even though the preview row only renders PREVIEW_LIMIT.
+          getPlaylistTracks(playlist.refId).then((list) => ({
+            tracks: list.tracks.slice(0, PREVIEW_LIMIT),
+            total: list.tracks.length,
+          }));
     requestCache.set(key, request);
     request.then(
-      (tracks) => requestBytes.set(key, JSON.stringify(tracks).length),
+      (preview) => requestBytes.set(key, JSON.stringify(preview.tracks).length),
       // Failures aren't worth caching — a retry should hit the network again.
       () => {
         requestCache.delete(key);
@@ -87,8 +101,9 @@ export function usePlaylistTracks(playlist: SavedPlaylist) {
   const [state, setState] = useState<{
     key: string;
     tracks: Track[];
+    total: number;
     error: string | null;
-  }>({ key: '', tracks: [], error: null });
+  }>({ key: '', tracks: [], total: 0, error: null });
   const seqRef = useRef(0);
 
   const { source: playlistSource, refId: playlistRefId } = playlist;
@@ -99,14 +114,15 @@ export function usePlaylistTracks(playlist: SavedPlaylist) {
     async (loadKey: string) => {
       const seq = ++seqRef.current;
       const result = await loadTracks({ source: playlistSource, refId: playlistRefId } as SavedPlaylist).then(
-        (tracks) => ({ tracks, error: null as string | null }),
+        (preview) => ({ tracks: preview.tracks, total: preview.total, error: null as string | null }),
         (error: unknown) => ({
           tracks: [] as Track[],
+          total: 0,
           error: error instanceof Error ? error.message : 'Could not load songs.',
         }),
       );
       if (seq !== seqRef.current) return;
-      setState({ key: loadKey, tracks: result.tracks, error: result.error });
+      setState({ key: loadKey, tracks: result.tracks, total: result.total, error: result.error });
     },
     [playlistSource, playlistRefId],
   );
@@ -120,5 +136,5 @@ export function usePlaylistTracks(playlist: SavedPlaylist) {
   const resolved = state.key === key;
   const status: PlaylistTracksStatus = resolved ? (state.error ? 'error' : 'ready') : 'loading';
 
-  return { tracks: state.tracks, status, error: state.error, retry };
+  return { tracks: state.tracks, total: state.total, status, error: state.error, retry };
 }

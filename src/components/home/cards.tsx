@@ -6,7 +6,7 @@ import { StyleSheet, Text, View, type ImageStyle, type StyleProp, type ViewStyle
 import type { MediaCard } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { colors, fonts, radius, shadow, spacing, type } from '@/constants/tokens';
 import { rowArtwork, thumbArtwork } from '@/utils/thumb-artwork';
 
 export const SQUARE_CARD_WIDTH = 132;
@@ -154,9 +154,12 @@ const styles = StyleSheet.create({
   squareArt: {
     width: SQUARE_CARD_WIDTH,
     height: SQUARE_CARD_WIDTH,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
     marginBottom: spacing.sm,
+    ...shadow.bubble,
   },
   artFallback: {
     alignItems: 'center',

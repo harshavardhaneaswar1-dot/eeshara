@@ -95,7 +95,7 @@ export async function resolvePlaylistLink(input: string): Promise<ResolvedPlayli
       refId: playlistId,
       title: playlist.title,
       artwork: playlist.artwork,
-      count: playlist.tracks.length,
+      count: playlist.total || playlist.tracks.length,
     };
   }
 

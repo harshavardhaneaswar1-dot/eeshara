@@ -1,10 +1,11 @@
 import { router } from 'expo-router';
-import { memo, useEffect } from 'react';
+import { memo } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { TrackCard, SQUARE_CARD_WIDTH } from '@/components/home/cards';
 import { ArtistsShelf } from '@/components/home/artists-shelf';
+import { HeroCard } from '@/components/home/hero-card';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { HistoryShelf } from '@/components/home/history-shelf';
 import { MoodPlaylists } from '@/components/home/mood-playlists';
@@ -158,24 +159,37 @@ function HomeTabImpl({ language }: HomeTabProps) {
             </Text>
           </Animated.View>
         )}
-      <Animated.View style={styles.block} entering={sectionEntrance(0)}>
+      <Animated.View entering={sectionEntrance(0)}>
+        <HeroCard fallbackTrack={trending.songs[0] ?? allTrending.songs[0]} />
+      </Animated.View>
+
+      <Animated.View style={styles.block} entering={sectionEntrance(1)}>
         <SectionHeader
           title="History"
+          caption="Pick up where you left off"
+          icon={{ ios: 'clock.arrow.circlepath', android: 'history', web: 'history' }}
           onSeeAll={() => router.push({ pathname: '/playlist', params: { kind: 'history', title: 'History' } })}
         />
         {history.length > 0 ? (
           <HistoryShelf
             tracks={history.slice(0, 12)}
             onPlay={(track) => player.playTrack(track, { seedYouTube: true })}
-            onSeeAll={() => router.push({ pathname: '/playlist', params: { kind: 'history', title: 'History' } })}
           />
         ) : (
-          <Text style={styles.emptyText}>Songs you play will show up here.</Text>
+          <EmptyBlock
+            icon={{ ios: 'clock.arrow.circlepath', android: 'history', web: 'history' }}
+            title="No history yet"
+            body="Songs you play will show up here."
+          />
         )}
       </Animated.View>
 
-      <Animated.View style={styles.block} entering={sectionEntrance(1)}>
-        <SectionHeader title="Your Top 50" />
+      <Animated.View style={styles.block} entering={sectionEntrance(2)}>
+        <SectionHeader
+          title="Your Top 50"
+          caption="Your all-time rotation"
+          icon={{ ios: 'trophy.fill', android: 'emoji_events', web: 'emoji_events' }}
+        />
         {distinctTracks >= MIN_TRACKS_FOR_TOP && topTracks.length > 0 ? (
           <ShelfList
             data={topTracks}
@@ -187,20 +201,27 @@ function HomeTabImpl({ language }: HomeTabProps) {
             itemSize={SQUARE_CARD_WIDTH}
           />
         ) : (
-          <Text style={styles.emptyText}>Play songs to build this.</Text>
+          <EmptyBlock
+            icon={{ ios: 'trophy.fill', android: 'emoji_events', web: 'emoji_events' }}
+            title="Your Top 50 is warming up"
+            body="Keep listening — your most-played songs will collect here."
+          />
         )}
       </Animated.View>
 
       {trending.status === 'loading' && (
-        <Animated.View style={styles.block} entering={sectionEntrance(2)}>
-          <SectionHeader title={trendingTitle} />
+        <Animated.View style={styles.block} entering={sectionEntrance(3)}>
+          <SectionHeader
+            title={trendingTitle}
+            icon={{ ios: 'flame.fill', android: 'local_fire_department', web: 'local_fire_department' }}
+          />
           <SkeletonShelf />
         </Animated.View>
       )}
 
       {trending.status === 'error' && (
         <ConnectionError
-          entering={sectionEntrance(2)}
+          entering={sectionEntrance(3)}
           error={trending.error}
           onRetry={trending.retry}
         />
@@ -208,7 +229,10 @@ function HomeTabImpl({ language }: HomeTabProps) {
 
       {trending.status === 'ready' && trending.songs.length > 0 && (
         <Animated.View style={styles.block} entering={sectionEntrance(3)}>
-          <SectionHeader title={trendingTitle} />
+          <SectionHeader
+            title={trendingTitle}
+            icon={{ ios: 'flame.fill', android: 'local_fire_department', web: 'local_fire_department' }}
+          />
           <ShelfList
             data={trending.songs}
             keyExtractor={(track) => track.id}
@@ -222,7 +246,11 @@ function HomeTabImpl({ language }: HomeTabProps) {
       )}
 
       <Animated.View style={styles.block} entering={sectionEntrance(4)}>
-        <SectionHeader title="Artists" />
+        <SectionHeader
+          title="Artists"
+          caption="Voices you keep coming back to"
+          icon={{ ios: 'music.mic', android: 'mic', web: 'mic' }}
+        />
         <ArtistsShelf
           language={languageCode}
           onPressArtist={(name) => router.push({ pathname: '/artist', params: { name } })}
@@ -230,7 +258,11 @@ function HomeTabImpl({ language }: HomeTabProps) {
       </Animated.View>
 
       <Animated.View style={styles.block} entering={sectionEntrance(5)}>
-        <SectionHeader title="Your Favourites" />
+        <SectionHeader
+          title="Your Favourites"
+          caption="Songs you loved"
+          icon={{ ios: 'heart.fill', android: 'favorite', web: 'favorite' }}
+        />
         {favorites.length > 0 ? (
           <ShelfList
             data={favorites}
@@ -242,7 +274,11 @@ function HomeTabImpl({ language }: HomeTabProps) {
             itemSize={SQUARE_CARD_WIDTH}
           />
         ) : (
-          <Text style={styles.emptyText}>Songs you like will show up here.</Text>
+          <EmptyBlock
+            icon={{ ios: 'heart.fill', android: 'favorite', web: 'favorite' }}
+            title="No favourites yet"
+            body="Tap the heart on any song and it will show up here."
+          />
         )}
       </Animated.View>
 
@@ -250,7 +286,11 @@ function HomeTabImpl({ language }: HomeTabProps) {
           language has none, so a non-Telugu profile never sees a hollow shelf. */}
       {moods.hasMoods && (
         <Animated.View style={styles.block} entering={sectionEntrance(6)}>
-          <SectionHeader title="Mood-Based Playlists" />
+          <SectionHeader
+            title="Mood-Based Playlists"
+            caption="Curated playlists for your vibe"
+            icon={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
+          />
           {moods.status === 'loading' && <SkeletonShelf />}
 
           {moods.status === 'error' && (
@@ -270,7 +310,10 @@ function HomeTabImpl({ language }: HomeTabProps) {
       {/* Deliberately mixed-language — no filtering, so a regional hit from
           any chart can surface here regardless of the chosen base language. */}
       <Animated.View style={styles.block} entering={sectionEntrance(7)}>
-        <SectionHeader title="Trending Songs — All Languages" />
+        <SectionHeader
+          title="Trending Songs — All Languages"
+          icon={{ ios: 'globe', android: 'public', web: 'public' }}
+        />
         {allTrending.status === 'loading' && <SkeletonShelf />}
 
         {allTrending.status === 'error' && (
@@ -294,7 +337,10 @@ function HomeTabImpl({ language }: HomeTabProps) {
           user has saved something, so a fresh install shows no hollow row. */}
       {savedPlaylists.length > 0 && (
         <Animated.View style={styles.block} entering={sectionEntrance(8)}>
-          <SectionHeader title="All Saved Playlists" />
+          <SectionHeader
+            title="All Saved Playlists"
+            icon={{ ios: 'bookmark.fill', android: 'bookmark', web: 'bookmark' }}
+          />
           <SavedPlaylistsShelf
             playlists={savedPlaylists}
             onPressPlaylist={openSavedPlaylist}
@@ -316,7 +362,8 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingTop: spacing.xs,
-    paddingBottom: spacing.xxl,
+    // Clears the floating mini-player (56 px + 8 px inset) with a little air.
+    paddingBottom: 96,
     gap: spacing.xl,
   },
   block: {
@@ -334,10 +381,5 @@ const styles = StyleSheet.create({
     ...type.bodySm,
     color: colors.danger,
     textAlign: 'center',
-  },
-  emptyText: {
-    ...type.bodySm,
-    color: colors.textSecondary,
-    paddingHorizontal: spacing.sm,
   },
 });

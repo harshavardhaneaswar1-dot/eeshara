@@ -1,3 +1,4 @@
+import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
@@ -40,6 +41,14 @@ import { resetAppData } from '@/state/reset';
 import { useArtworkReporter } from '@/utils/visible-artwork';
 
 type TabKey = 'home' | 'search' | 'library';
+
+/**
+ * Home's ambient light, layered behind every zone: a violet wash that fades
+ * into the flat background by mid-screen, plus a faint cyan glow behind the
+ * greeting. Same recipe as the player's backdrop, dialed down.
+ */
+const AMBIENT_TOP: [string, string] = [colors.ambientVioletSoft, 'rgba(67, 56, 202, 0)'];
+const AMBIENT_GLOW: [string, string] = [colors.accentFaint, 'rgba(51, 217, 232, 0)'];
 
 type TabDef = {
   key: TabKey;
@@ -629,6 +638,20 @@ export default function HomeScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <StatusBar style="light" />
+      <LinearGradient
+        pointerEvents="none"
+        colors={AMBIENT_TOP}
+        start={{ x: 0.5, y: 0 }}
+        end={{ x: 0.5, y: 1 }}
+        style={styles.ambientTop}
+      />
+      <LinearGradient
+        pointerEvents="none"
+        colors={AMBIENT_GLOW}
+        start={{ x: 0.5, y: 0 }}
+        end={{ x: 0.5, y: 1 }}
+        style={styles.ambientGlow}
+      />
       <View style={[styles.zoneA, tab === 'search' && styles.zoneASearch]}>{renderZoneA()}</View>
       <Animated.View style={[styles.zoneB, zoneBStyle]}>{renderZoneB()}</Animated.View>
       <View style={styles.zoneCDock}>
@@ -667,6 +690,20 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.bg,
+  },
+  ambientTop: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    height: 420,
+  },
+  ambientGlow: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    height: 220,
   },
   zoneA: {
     minHeight: 76,

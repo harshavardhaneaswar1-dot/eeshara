@@ -10,7 +10,6 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { NowPlayingBubble } from '@/components/now-playing-bubble';
-import { RamTag } from '@/components/ram-tag';
 import { ToastProvider } from '@/components/toast';
 import { colors } from '@/constants/tokens';
 import { FavoritesProvider } from '@/state/favorites';
@@ -115,10 +114,6 @@ export default function RootLayout() {
                     <NowPlayingBubble />
                   </View>
                 )}
-                {/* Floating live RAM tag — display only, never blocks touches. */}
-                <View style={styles.ramFloat} pointerEvents="none">
-                  <RamTag />
-                </View>
                 </ToastProvider>
               </SavedPlaylistsProvider>
             </DownloadsProvider>
@@ -136,12 +131,5 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-  },
-  // Bottom-right, above the tab bar and mini-player — display only.
-  ramFloat: {
-    position: 'absolute',
-    right: 12,
-    bottom: 168,
-    opacity: 0.92,
   },
 });

@@ -1,10 +1,11 @@
+import { useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import type { Track } from '@/api/types';
 import { PressableScale } from '@/components/pressable-scale';
 import { colors, fonts, spacing, type } from '@/constants/tokens';
 import { usePlaylistTracks } from '@/hooks/use-playlist-tracks';
-import type { SavedPlaylist } from '@/state/playlists';
+import { useSavedPlaylists, type SavedPlaylist } from '@/state/playlists';
 
 import { TrackCard, SQUARE_CARD_WIDTH } from './cards';
 import { EmptyBlock } from './empty-block';
@@ -54,7 +55,19 @@ function SavedPlaylistRow({
   onPressPlaylist: (playlist: SavedPlaylist) => void;
   onPlayTrack: (track: Track) => void;
 }) {
-  const { tracks, status, error, retry } = usePlaylistTracks(playlist);
+  const { tracks, total, status, error, retry } = usePlaylistTracks(playlist);
+  const { updatePlaylistCount } = useSavedPlaylists();
+
+  // The remote list can grow after it was saved (YouTube playlists do). The
+  // preview response carries the live total, so push it back into the store
+  // and every surface — Home here, Library, the "See all" header — agrees.
+  useEffect(() => {
+    if (status === 'ready' && total > 0 && total !== playlist.count) {
+      updatePlaylistCount(playlist.id, total);
+    }
+  }, [status, total, playlist.id, playlist.count, updatePlaylistCount]);
+
+  const songCount = total > 0 ? total : playlist.count;
 
   return (
     <View style={styles.row}>
@@ -66,9 +79,9 @@ function SavedPlaylistRow({
           <Text numberOfLines={1} style={styles.title}>
             {playlist.title}
           </Text>
-          {playlist.count > 0 && (
+          {songCount > 0 && (
             <Text numberOfLines={1} style={styles.caption}>
-              {playlist.count} songs
+              {songCount} {songCount === 1 ? 'song' : 'songs'}
             </Text>
           )}
         </View>

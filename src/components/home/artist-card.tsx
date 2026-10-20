@@ -1,9 +1,10 @@
+import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
 import { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, spacing, type } from '@/constants/tokens';
+import { colors, gradients, radius, spacing, type } from '@/constants/tokens';
 import { thumbArtwork } from '@/utils/thumb-artwork';
 
 export const ARTIST_CARD_WIDTH = 112;
@@ -23,19 +24,25 @@ function ArtistCardImpl({ name, image, onPress }: ArtistCardProps) {
       style={styles.card}
       accessibilityRole="button"
       accessibilityLabel={name}>
-      {image ? (
-        <Image
-          source={{ uri: thumbArtwork(image) }}
-          style={styles.photo}
-          contentFit="cover"
-          transition={200}
-          cachePolicy="disk"
-        />
-      ) : (
-        <View style={[styles.photo, styles.photoFallback]}>
-          <Text style={styles.initial}>{name.charAt(0).toUpperCase()}</Text>
-        </View>
-      )}
+      <LinearGradient
+        colors={gradients.aurora}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.ring}>
+        {image ? (
+          <Image
+            source={{ uri: thumbArtwork(image) }}
+            style={styles.photo}
+            contentFit="cover"
+            transition={200}
+            cachePolicy="disk"
+          />
+        ) : (
+          <View style={[styles.photo, styles.photoFallback]}>
+            <Text style={styles.initial}>{name.charAt(0).toUpperCase()}</Text>
+          </View>
+        )}
+      </LinearGradient>
       <Text numberOfLines={2} style={styles.name}>
         {name}
       </Text>
@@ -50,6 +57,10 @@ const styles = StyleSheet.create({
     width: ARTIST_CARD_WIDTH,
     alignItems: 'center',
     gap: spacing.sm,
+  },
+  ring: {
+    padding: 2,
+    borderRadius: radius.pill,
   },
   photo: {
     width: ARTIST_PHOTO_SIZE,

@@ -37,6 +37,8 @@ type SavedPlaylistsContextValue = {
   addTrackToPlaylist: (id: string, track: Track) => boolean;
   removeTrackFromPlaylist: (id: string, trackId: string) => void;
   isTrackInPlaylist: (id: string, trackId: string) => boolean;
+  /** Refresh a link playlist's song count after the remote list changed. */
+  updatePlaylistCount: (id: string, count: number) => void;
 };
 
 const SavedPlaylistsContext = createContext<SavedPlaylistsContextValue | null>(null);
@@ -112,6 +114,20 @@ export function SavedPlaylistsProvider({ children }: { children: ReactNode }) {
 
   const removePlaylist = useCallback((id: string) => {
     setPlaylists((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  /**
+   * Keeps a link playlist's count honest after it was saved — a YouTube
+   * playlist can gain songs later and the stored count would otherwise stay
+   * at the size it had on the day it was added. No-op when it already matches.
+   */
+  const updatePlaylistCount = useCallback((id: string, count: number) => {
+    if (!Number.isFinite(count) || count < 0) return;
+    setPlaylists((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (!target || target.count === count) return prev;
+      return prev.map((item) => (item.id === id ? { ...item, count } : item));
+    });
   }, []);
 
   const createPlaylist = useCallback((title: string): SavedPlaylist => {
@@ -194,6 +210,7 @@ export function SavedPlaylistsProvider({ children }: { children: ReactNode }) {
     addTrackToPlaylist,
     removeTrackFromPlaylist,
     isTrackInPlaylist,
+    updatePlaylistCount,
   };
   return <SavedPlaylistsContext.Provider value={value}>{children}</SavedPlaylistsContext.Provider>;
 }
