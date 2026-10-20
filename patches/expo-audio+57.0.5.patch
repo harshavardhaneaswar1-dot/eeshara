@@ -86,7 +86,7 @@ index 86880d9..694478e 100644
  
  enum class InterruptionMode(val value: String) : Enumerable {
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-index 196a5d5..dfac380 100644
+index 196a5d5..17a918e 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 @@ -16,7 +16,9 @@ import android.os.IBinder
@@ -151,7 +151,7 @@ index 196a5d5..dfac380 100644
    }
  
    private fun postOrStartForegroundNotification(startInForeground: Boolean) {
-@@ -320,10 +350,150 @@ class AudioControlsService : MediaSessionService() {
+@@ -320,10 +350,189 @@ class AudioControlsService : MediaSessionService() {
      postOrStartForegroundNotification(startInForegroundRequired)
    }
  
@@ -230,10 +230,33 @@ index 196a5d5..dfac380 100644
 +        override fun hasNextMediaItem(): Boolean = true
 +        override fun hasPreviousMediaItem(): Boolean = true
 +
++        // ForwardingPlayer forwards isCommandAvailable() straight to the player it wraps, so
++        // adding COMMAND_SEEK_TO_NEXT in getAvailableCommands() below is not enough: the real
++        // ExoPlayer still holds a single item and answers "no". MediaSessionLegacyStub asks
++        // exactly this question in onSkipToNext() and, on "no", switches to the per-item
++        // command - which is why the lock-screen button rendered but did nothing. Reporting
++        // the two commands as available here keeps that branch on seekToNext()/seekToPrevious(),
++        // the methods this wrapper actually intercepts.
++        override fun isCommandAvailable(command: Int): Boolean {
++          return when (command) {
++            Player.COMMAND_SEEK_TO_NEXT,
++            Player.COMMAND_SEEK_TO_PREVIOUS,
++            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
++            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
++            else -> super.isCommandAvailable(command)
++          }
++        }
++
 +        override fun getAvailableCommands(): Player.Commands {
 +          return super.getAvailableCommands().buildUpon()
 +            .add(Player.COMMAND_SEEK_TO_NEXT)
 +            .add(Player.COMMAND_SEEK_TO_PREVIOUS)
++            // The framework media notification (and anything else going through the legacy
++            // MediaSession stub) addresses the per-item variants of these commands, not the
++            // plain ones. Advertising both keeps the buttons enabled no matter which of the
++            // two command families the caller happens to use.
++            .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
++            .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
 +            .add(Player.COMMAND_SET_SHUFFLE_MODE)
 +            .add(Player.COMMAND_SET_REPEAT_MODE)
 +            .build()
@@ -282,6 +305,22 @@ index 196a5d5..dfac380 100644
 +          player.emit("onRemotePreviousTrack", emptyMap<String, Any?>())
 +        }
 +
++        // Some callers address the per-item command family instead of the plain one
++        // (MediaController.TransportControls.skipToNext() in media3 does exactly that).
++        // Both families now report as available above, but a caller that asks the
++        // per-item question directly still lands here, so both methods forward to JS.
++        // Without this the request fell through to the real ExoPlayer, which holds a
++        // single item and therefore did nothing at all.
++        override fun seekToNextMediaItem() {
++          android.util.Log.e("EesharaSkip", "seekToNextMediaItem invoked")
++          player.emit("onRemoteNextTrack", emptyMap<String, Any?>())
++        }
++
++        override fun seekToPreviousMediaItem() {
++          android.util.Log.e("EesharaSkip", "seekToPreviousMediaItem invoked")
++          player.emit("onRemotePreviousTrack", emptyMap<String, Any?>())
++        }
++
 +        // Shuffle state lives in JS, so the real ExoPlayer is never told about
 +        // it. Forward the request instead of mutating the underlying player.
 +        override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
@@ -303,7 +342,7 @@ index 196a5d5..dfac380 100644
      }
  
      return object : ForwardingPlayer(player.ref) {
-@@ -335,6 +505,107 @@ class AudioControlsService : MediaSessionService() {
+@@ -335,6 +544,107 @@ class AudioControlsService : MediaSessionService() {
      }
    }
  
@@ -411,7 +450,7 @@ index 196a5d5..dfac380 100644
    private fun setActivePlayerInternal(
      player: AudioPlayer?,
      metadata: Metadata? = null,
-@@ -361,38 +632,21 @@ class AudioControlsService : MediaSessionService() {
+@@ -361,38 +671,21 @@ class AudioControlsService : MediaSessionService() {
      }
      player?.isActiveForLockScreen = true
  
@@ -462,7 +501,7 @@ index 196a5d5..dfac380 100644
      }
    }
  
-@@ -411,14 +665,33 @@ class AudioControlsService : MediaSessionService() {
+@@ -411,14 +704,33 @@ class AudioControlsService : MediaSessionService() {
    }
  
    private fun clearSessionInternal() {
@@ -501,7 +540,7 @@ index 196a5d5..dfac380 100644
      stopForeground(STOP_FOREGROUND_REMOVE)
    }
  
-@@ -444,25 +717,12 @@ class AudioControlsService : MediaSessionService() {
+@@ -444,25 +756,12 @@ class AudioControlsService : MediaSessionService() {
        currentMetadata = metadata
        currentOptions = options
  
@@ -531,7 +570,7 @@ index 196a5d5..dfac380 100644
          postOrStartForegroundNotification(startInForeground = false)
        }
  
-@@ -516,9 +776,7 @@ class AudioControlsService : MediaSessionService() {
+@@ -516,9 +815,7 @@ class AudioControlsService : MediaSessionService() {
      artworkLoadJob?.cancel()
      artworkLoadJob = null
      scope.cancel()
@@ -542,7 +581,7 @@ index 196a5d5..dfac380 100644
      currentPlayer = null
      currentMetadata = null
      currentOptions = null
-@@ -558,7 +816,10 @@ class AudioControlsService : MediaSessionService() {
+@@ -558,7 +855,10 @@ class AudioControlsService : MediaSessionService() {
  
      const val ACTION_SEEK_FORWARD = "expo.modules.audio.action.SEEK_FORWARD"
      const val ACTION_SEEK_BACKWARD = "expo.modules.audio.action.SEEK_BACKWARD"
