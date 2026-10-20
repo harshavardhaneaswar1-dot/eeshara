@@ -557,13 +557,14 @@ function runsText(node: any): string {
 }
 
 /**
- * YouTube's header prints the full song count before any continuation walk
- * ("25 songs", "1,204 videos"), so a preview fetch still knows the real size
- * of a playlist it only partially downloaded.
+ * YouTube's header prints the full song count before any continuation walk,
+ * so a preview fetch still knows the real size of a playlist it only
+ * partially downloaded. The count isn't always first — public playlists lead
+ * with views ("1B views • 182 tracks • 13+ hours") — so match it anywhere.
  */
 function headerTotal(header: any): number | undefined {
   const text = (runsText(header?.secondSubtitle) || runsText(header?.subtitle)).trim();
-  const match = /^([\d,]+)\s+(?:songs?|videos?|tracks?)/i.exec(text);
+  const match = /([\d,]+)\s+(?:songs?|videos?|tracks?)(?![a-z])/i.exec(text);
   if (!match) return undefined;
   const value = Number(match[1].replace(/,/g, ''));
   return Number.isFinite(value) && value > 0 ? value : undefined;
