@@ -1,4 +1,5 @@
 import { getCountry } from '@/state/preferences';
+import { normalizeText } from '@/utils/track-text';
 
 import type { Track, YoutubeTrack } from './types';
 import { IS_WEB, youtubeProxyUrl } from './web-proxy';
@@ -736,6 +737,472 @@ export async function getYouTubeRelated(videoId: string, limit = 25): Promise<Tr
   }
 
   return tracks;
+}
+
+/**
+ * Cross-source matching for Up Next. A JioSaavn row has no YouTube id, so the
+ * related mix needs the closest YouTube video for the same recording first.
+ * Search rows are compared locally; a weak match returns null and the caller
+ * keeps the local recommendations instead of queueing a different song.
+ */
+const MATCH_SCORE_THRESHOLD = 90;
+const MATCH_MIN_TITLE_SCORE = 0.9;
+const MATCH_CACHE_TTL_MS = 30 * 60 * 1000;
+const MATCH_MAX_ENTRIES = 200;
+
+type MatchSource = 'music' | 'video';
+
+const matchCache = new Map<string, { videoId: string | null; expiresAt: number }>();
+
+function pruneMatchCache(): void {
+  const now = Date.now();
+  for (const [key, entry] of matchCache) {
+    if (entry.expiresAt <= now) matchCache.delete(key);
+  }
+  while (matchCache.size >= MATCH_MAX_ENTRIES) {
+    const oldest = matchCache.keys().next().value;
+    if (oldest === undefined) break;
+    matchCache.delete(oldest);
+  }
+}
+
+/** Common precomposed Latin accents, including the macrons transliterations use. */
+const LATIN_FOLD: Record<string, string> = {
+  á: 'a', à: 'a', â: 'a', ä: 'a', ã: 'a', å: 'a', ā: 'a', ă: 'a', ą: 'a',
+  é: 'e', è: 'e', ê: 'e', ë: 'e', ē: 'e', ė: 'e', ę: 'e', ě: 'e',
+  í: 'i', ì: 'i', î: 'i', ï: 'i', ī: 'i', į: 'i',
+  ó: 'o', ò: 'o', ô: 'o', ö: 'o', õ: 'o', ō: 'o', ø: 'o',
+  ú: 'u', ù: 'u', û: 'u', ü: 'u', ū: 'u', ų: 'u',
+  ç: 'c', ñ: 'n', ý: 'y', ÿ: 'y',
+  ś: 's', š: 's', ş: 's', ṣ: 's',
+  ł: 'l', đ: 'd', ṭ: 't', ḍ: 'd', ṇ: 'n', ḥ: 'h', ṛ: 'r', ṃ: 'm', ṅ: 'n',
+  æ: 'ae', œ: 'oe', ß: 'ss',
+};
+
+/** Lowercase, punctuation-free text with Latin diacritics folded away. */
+function foldText(value: string): string {
+  return normalizeText(value)
+    .replace(/[^\x00-\x7F]/g, (char) => LATIN_FOLD[char] ?? char)
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Marketing words that do not identify a different recording. */
+const MATCH_TITLE_NOISE =
+  /\b(video|song|songs|lyrics?|lyrical|audio|official|full|hd|4k|8k|music|from|feat|ft|with|movie|film|telugu|tamil|hindi|malayalam|kannada|english|version)\b/g;
+
+/**
+ * YouTube titles append the movie, channel and quality after `|` or ` - `;
+ * compare only the leading song name. Bracketed qualifiers and marketing words
+ * are removed too, so `Buttabomma` and `Butta Bomma Video Song (4K)` meet at
+ * `buttabomma`.
+ */
+function coreTitle(value: string): string {
+  const firstSegment = value.split(/\s*\|\s*/)[0] ?? '';
+  const beforeDash = firstSegment.split(/\s+-\s+/)[0] ?? firstSegment;
+  const withoutBrackets = beforeDash.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ');
+  return foldText(withoutBrackets)
+    .replace(MATCH_TITLE_NOISE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function editDistance(left: string, right: string): number {
+  if (left === right) return 0;
+  if (!left) return right.length;
+  if (!right) return left.length;
+  let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= left.length; i += 1) {
+    const current = [i];
+    for (let j = 1; j <= right.length; j += 1) {
+      const substitution = previous[j - 1] + (left[i - 1] === right[j - 1] ? 0 : 1);
+      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, substitution);
+    }
+    previous = current;
+  }
+  return previous[right.length];
+}
+
+/**
+ * Fuzzy title similarity in the 0–1 range. Short titles use character distance
+ * (`Putta Bomma` vs `Butta Bomma` = 0.90); longer titles also accept a full
+ * token overlap so `Aashiqui 2: Tum Hi Ho` still matches `Tum Hi Ho`.
+ */
+function titleScore(seedTitle: string, candidateTitle: string): number {
+  // The seed is already a song name, so keep every word it carries. Only the
+  // YouTube row needs marketing words stripped from its display title.
+  const seed = foldText(seedTitle);
+  const candidate = coreTitle(candidateTitle);
+  if (!seed || !candidate) return 0;
+
+  const seedCompact = seed.replace(/ /g, '');
+  const candidateCompact = candidate.replace(/ /g, '');
+  const compactScore =
+    1 - editDistance(seedCompact, candidateCompact) / Math.max(seedCompact.length, candidateCompact.length);
+
+  const seedTokens = seed.split(' ').filter(Boolean);
+  if (seedTokens.length < 3) return compactScore;
+
+  const candidateTokens = new Set(candidate.split(' ').filter(Boolean));
+  const matched = seedTokens.filter((token) => candidateTokens.has(token)).length;
+  return Math.max(compactScore, matched / seedTokens.length);
+}
+
+function artistNames(value: string): string[] {
+  return value
+    .split(/\s*(?:[,;/|&]|\band\b|\bfeat\.?\b|\bft\.?\b)\s*/i)
+    .map((name) => foldText(name))
+    .filter(Boolean);
+}
+
+function artistMatch(seedArtist: string, candidateArtist: string): boolean {
+  const seedNames = artistNames(seedArtist);
+  const candidateNames = artistNames(candidateArtist);
+  const ignored = (name: string) => name === 'unknown artist' || name === 'various artists';
+  return seedNames.some(
+    (seedName) =>
+      !ignored(seedName) &&
+      candidateNames.some(
+        (candidateName) =>
+          !ignored(candidateName) &&
+          (seedName === candidateName ||
+            (seedName.length >= 4 &&
+              candidateName.length >= 4 &&
+              (seedName.includes(candidateName) || candidateName.includes(seedName)))),
+      ),
+  );
+}
+
+function albumMatchScore(seedAlbum: string, haystack: string): number {
+  const album = foldText(seedAlbum);
+  const compactAlbum = album.replace(/ /g, '');
+  if (!album || compactAlbum.length < 3 || album === 'unknown') return 0;
+
+  const hay = foldText(haystack);
+  if (!hay) return 0;
+  if (hay.replace(/ /g, '').includes(compactAlbum)) return 10;
+
+  const albumTokens = album.split(' ').filter(Boolean);
+  const hayTokens = new Set(hay.split(' ').filter(Boolean));
+  let matched = 0;
+  for (const token of albumTokens) {
+    if (token.length >= 2 && hayTokens.has(token)) matched += 1;
+  }
+  return albumTokens.length > 0 && matched / albumTokens.length >= 0.75 ? 8 : 0;
+}
+
+const TRUSTED_CHANNEL =
+  /(official|music|records|vevo|topic|label|audio|saregama|t-series|tseries|aditya|sony|zee|tips|yrf|yash raj|dharma|eros|universal|warner|capitol|interscope|republic|playback|lahari|mango|think|divo|shemaroo|rajshri|ultra|speed|junglee|sangeet)/i;
+
+function trustedChannel(value: string): boolean {
+  return TRUSTED_CHANNEL.test(value);
+}
+
+/** Clearly non-song rows that can still carry the seed's title. */
+const MATCH_NON_SONG =
+  /\b(full movies?|full[- ]length|movie scenes?|clips?|scenes?|trailers?|teasers?|rhymes?|kids?|child(?:ren)?|episodes?|podcasts?|reactions?|status(?:es)?|whatsapp|interviews?|speeches?|press meets?|audio launches?|success meets?|behind the scenes|making)\b/i;
+
+function hasUnallowedNonSong(seedTitle: string, candidateTitle: string): boolean {
+  return MATCH_NON_SONG.test(candidateTitle) && !MATCH_NON_SONG.test(seedTitle);
+}
+
+const MATCH_DERIVATIVE_WORDS = [
+  'remix',
+  'dance mix',
+  'afro house',
+  'chillout mix',
+  'chill mix',
+  'lofi',
+  'lo fi',
+  'slowed',
+  'reverb',
+  '8d',
+  'bass boost',
+  'mashup',
+  'medley',
+  'cover',
+  'karaoke',
+  'instrumental',
+  'live',
+  'concert',
+  'performance',
+  'making',
+  'behind the scenes',
+  'teaser',
+  'trailer',
+  'reaction',
+  'status',
+  'episode',
+  'dub',
+  'rendition',
+  'reprise',
+  'female version',
+  'male version',
+  'unplugged',
+  'acoustic',
+  'piano',
+  'violin',
+  'flute',
+  'jukebox',
+];
+
+function hasUnallowedDerivative(seedTitle: string, candidateTitle: string): boolean {
+  const seed = foldText(seedTitle);
+  const candidate = foldText(candidateTitle);
+  return MATCH_DERIVATIVE_WORDS.some((word) => {
+    // Suffixes matter: `Remixed`, `Covered`, `Bass Boosted` are still covers.
+    const pattern = new RegExp(`\\b${word}\\w*\\b`, 'i');
+    return pattern.test(candidate) && !pattern.test(seed);
+  });
+}
+
+const LANGUAGE_HINTS: { label: string; pattern: RegExp }[] = [
+  { label: 'Telugu', pattern: /\btelugu\b/i },
+  { label: 'Tamil', pattern: /\btamil\b/i },
+  { label: 'Hindi', pattern: /\bhindi\b/i },
+  { label: 'Malayalam', pattern: /\bmalayalam\b/i },
+  { label: 'Kannada', pattern: /\bkannada\b/i },
+  { label: 'Punjabi', pattern: /\bpunjabi\b/i },
+  { label: 'English', pattern: /\benglish\b/i },
+];
+
+function languageHint(text: string): string | null {
+  // Keep language words inside `(From "… - Tamil")`; normalizeText would strip
+  // the whole soundtrack tag before the hint could see them.
+  const folded = text
+    .toLowerCase()
+    .replace(/[^a-z]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  for (const { label, pattern } of LANGUAGE_HINTS) {
+    if (pattern.test(folded)) return label;
+  }
+  if (/[\u0C00-\u0C7F]/.test(text)) return 'Telugu';
+  if (/[\u0C80-\u0CFF]/.test(text)) return 'Kannada';
+  if (/[\u0B80-\u0BFF]/.test(text)) return 'Tamil';
+  if (/[\u0D00-\u0D7F]/.test(text)) return 'Malayalam';
+  if (/[\u0A00-\u0A7F]/.test(text)) return 'Punjabi';
+  if (/[\u0900-\u097F]/.test(text)) return 'Hindi';
+  return null;
+}
+
+function seedLanguage(track: Track): string | null {
+  const tag = foldText(track.language ?? '');
+  if (tag) {
+    for (const { label } of LANGUAGE_HINTS) {
+      if (tag.includes(label.toLowerCase())) return label;
+    }
+  }
+  return languageHint(track.title);
+}
+
+function languageCompatible(seed: Track, candidate: YoutubeTrack): boolean {
+  const seedLang = seedLanguage(seed);
+  const candidateLang = languageHint(`${candidate.title} ${candidate.artist}`);
+  return !seedLang || !candidateLang || seedLang === candidateLang;
+}
+
+const VIEWS_RE = /([\d.,]+)\s*([KMB])?\s*views?/i;
+
+function parseViewText(value: string): number | undefined {
+  const match = VIEWS_RE.exec(value);
+  if (!match) return undefined;
+  const amount = Number(match[1].replace(/,/g, ''));
+  if (!Number.isFinite(amount)) return undefined;
+  const suffix = match[2]?.toUpperCase();
+  const scale = suffix === 'K' ? 1e3 : suffix === 'M' ? 1e6 : suffix === 'B' ? 1e9 : 1;
+  const views = amount * scale;
+  return Number.isFinite(views) && views > 0 ? views : undefined;
+}
+
+/** One regular-YouTube `videoRenderer`; search rows use a different shape. */
+function mapVideoItem(item: Record<string, any>): YoutubeTrack | null {
+  const videoId = String(item?.videoId ?? '');
+  const title = runsText(item?.title);
+  if (!videoId || !title) return null;
+  if (item?.upcomingEventData) return null;
+
+  const badges: any[] = Array.isArray(item?.badges) ? item.badges : [];
+  if (badges.some((badge: any) => /live/i.test(String(badge?.metadataBadgeRenderer?.label ?? '')))) {
+    return null;
+  }
+
+  const thumbnails: any[] = item?.thumbnail?.thumbnails ?? [];
+  const lastThumb = thumbnails[thumbnails.length - 1];
+  return {
+    id: `yt:${videoId}`,
+    source: 'youtube',
+    videoId,
+    title,
+    artist: runsText(item?.ownerText) || runsText(item?.longBylineText) || 'Unknown artist',
+    album: '',
+    artwork: typeof lastThumb?.url === 'string' ? panelArtwork(lastThumb.url) : '',
+    duration: toSeconds(item?.lengthText?.simpleText ?? runsText(item?.lengthText)),
+    playCount: parseViewText(item?.viewCountText?.simpleText ?? runsText(item?.viewCountText)),
+  };
+}
+
+/**
+ * Regular YouTube search on the same InnerTube host the rest of this module
+ * uses. The WEB client returns `videoRenderer` rows (official videos, lyric
+ * uploads, movies and clips); the Songs filter is a YouTube Music concept and
+ * does not apply here.
+ */
+async function searchYouTubeVideos(query: string, limit = 15): Promise<YoutubeTrack[]> {
+  const context = { client: { ...WEB_CLIENT, hl: 'en', gl: getCountry() } };
+  const headers = { 'User-Agent': WEB_USER_AGENT };
+  const page = await postJson(`${SEARCH_API}?key=${SEARCH_KEY}`, { context, query }, headers);
+
+  const visitor = page?.responseContext?.visitorData;
+  if (typeof visitor === 'string' && visitor) visitorData = visitor;
+
+  const seen = new Set<string>();
+  const tracks: YoutubeTrack[] = [];
+  for (const item of collectKey(page, 'videoRenderer')) {
+    const track = mapVideoItem(item);
+    if (!track || seen.has(track.videoId)) continue;
+    seen.add(track.videoId);
+    tracks.push(track);
+    if (tracks.length >= limit) break;
+  }
+  return tracks;
+}
+
+function durationScore(seedDuration: number, candidateDuration: number): number {
+  if (!seedDuration || !candidateDuration) return 0;
+  const diff = Math.abs(seedDuration - candidateDuration);
+  if (diff <= 3) return 8;
+  if (diff <= 8) return 6;
+  if (diff <= 15) return 3;
+  if (diff <= 30) return 1;
+  if (diff <= 45) return 0;
+  if (diff <= 60) return -15;
+  return -30;
+}
+
+function viewScore(playCount?: number): number {
+  if (!playCount || playCount <= 0) return 0;
+  return Math.log10(playCount + 1) * 2.5;
+}
+
+function scoreCandidate(seed: Track, candidate: YoutubeTrack, source: MatchSource): number | null {
+  if (!languageCompatible(seed, candidate)) return null;
+  if (hasUnallowedNonSong(seed.title, candidate.title)) return null;
+  if (hasUnallowedDerivative(seed.title, candidate.title)) return null;
+  if (seed.duration > 0 && candidate.duration > 0 && candidate.duration < seed.duration * 0.5) {
+    return null;
+  }
+  if (candidate.duration > 20 * 60) return null;
+
+  const title = titleScore(seed.title, candidate.title);
+  if (title < MATCH_MIN_TITLE_SCORE) return null;
+
+  const artist = artistMatch(seed.artist, candidate.artist);
+  const album = albumMatchScore(seed.album, `${candidate.title} ${candidate.album} ${candidate.artist}`);
+  const trusted = trustedChannel(candidate.artist) || trustedChannel(candidate.title);
+
+  // A 0.90 score is exactly what Putta Bomma and Butta Bomma produce. Without
+  // an independent artist/album signal that is a different song, not a typo.
+  if (title < 0.95 && !artist && album === 0) return null;
+
+  if (source === 'music') {
+    if (!artist && album === 0) return null;
+  } else if (!artist && album === 0 && !(title >= 0.95 && trusted)) {
+    return null;
+  }
+
+  let score = title * 100 + durationScore(seed.duration, candidate.duration) + viewScore(candidate.playCount);
+  if (artist) score += 12;
+  score += album;
+  if (trusted) score += 8;
+  if (source === 'music') score += 4;
+  return score;
+}
+
+function pickBestMatch(
+  seed: Track,
+  candidates: Track[],
+  source: MatchSource,
+): YoutubeTrack | null {
+  let best: { track: YoutubeTrack; score: number } | null = null;
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    if (candidate.source !== 'youtube') continue;
+    if (seen.has(candidate.videoId)) continue;
+    seen.add(candidate.videoId);
+    const score = scoreCandidate(seed, candidate, source);
+    if (score === null || score < MATCH_SCORE_THRESHOLD) continue;
+    if (
+      !best ||
+      score > best.score ||
+      (score === best.score && (candidate.playCount ?? 0) > (best.track.playCount ?? 0))
+    ) {
+      best = { track: candidate, score };
+    }
+  }
+  return best?.track ?? null;
+}
+
+function matchCacheKey(track: Track): string {
+  return [
+    foldText(track.title),
+    foldText(track.artist),
+    foldText(track.album),
+    foldText(track.language ?? ''),
+    String(track.duration),
+  ].join('|');
+}
+
+/**
+ * YouTube Music Songs first, then regular YouTube with title + artist and
+ * title + language. The top five are not trusted by position: every row is
+ * scored, and only a confident same-recording match supplies a video id.
+ */
+async function searchForYouTubeMatch(seed: Track): Promise<string | null> {
+  const title = foldText(seed.title) || seed.title;
+  const artist = seed.artist && !/unknown/i.test(seed.artist) ? seed.artist : '';
+  const musicQuery = [title, artist].filter(Boolean).join(' ').trim();
+  if (!musicQuery) return null;
+
+  const music = await searchYouTube(musicQuery, 12).catch((): Track[] => []);
+  const musicBest = pickBestMatch(seed, music, 'music');
+  if (musicBest) return musicBest.videoId;
+
+  const language = seedLanguage(seed);
+  const languageQuery = language ? `${title} ${language}` : title;
+  const queries = musicQuery === languageQuery ? [musicQuery] : [musicQuery, languageQuery];
+  const pages = await Promise.allSettled(queries.map((query) => searchYouTubeVideos(query, 15)));
+  const candidates: Track[] = [];
+  for (const page of pages) {
+    if (page.status === 'fulfilled') candidates.push(...page.value);
+  }
+
+  return pickBestMatch(seed, candidates, 'video')?.videoId ?? null;
+}
+
+async function findYouTubeMatch(track: Track): Promise<string | null> {
+  if (track.source === 'youtube') return track.videoId;
+
+  const key = matchCacheKey(track);
+  const cached = matchCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.videoId;
+
+  const videoId = await searchForYouTubeMatch(track);
+  pruneMatchCache();
+  matchCache.set(key, { videoId, expiresAt: Date.now() + MATCH_CACHE_TTL_MS });
+  return videoId;
+}
+
+/**
+ * Related mix for any source. YouTube rows already carry the id; JioSaavn
+ * rows are matched to the same recording first. Returns [] when no confident
+ * match exists, so the player keeps its local recommendations.
+ */
+export async function getYouTubeRelatedForTrack(track: Track, limit = 25): Promise<Track[]> {
+  const videoId = await findYouTubeMatch(track);
+  if (!videoId) return [];
+  return getYouTubeRelated(videoId, limit);
 }
 
 export async function resolveYouTubeStream(

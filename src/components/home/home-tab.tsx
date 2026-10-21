@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
@@ -24,6 +24,7 @@ import { MIN_TRACKS_FOR_TOP, usePlayStats } from '@/state/play-stats';
 import { usePlayerActions, usePlayerQueue } from '@/state/player';
 import { useSavedPlaylists, type SavedPlaylist } from '@/state/playlists';
 import { haptics } from '@/utils/haptics';
+import { dedupeTracks } from '@/utils/track-text';
 
 /** Sections fade up one after another, 60 ms apart — runs once per mount. */
 function sectionEntrance(index: number) {
@@ -109,6 +110,13 @@ function HomeTabImpl({ language }: HomeTabProps) {
   const allTrending = useAllTrendingSongs();
   const moods = useMoodPlaylists(languageCode);
 
+  // The hero deck spans both feeds so a slow language shelf still gets a full
+  // set of picks, and so the same song never appears twice in the rotation.
+  const heroTracks = useMemo(
+    () => dedupeTracks([...trending.songs, ...allTrending.songs]).slice(0, 5),
+    [trending.songs, allTrending.songs],
+  );
+
   // On-screen only: no eager prefetch. Each ShelfList mounts its visible
   // window and expo-image loads from disk/network on demand.
 
@@ -160,7 +168,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
           </Animated.View>
         )}
       <Animated.View entering={sectionEntrance(0)}>
-        <HeroCard fallbackTrack={trending.songs[0] ?? allTrending.songs[0]} />
+        <HeroCard fallbackTracks={heroTracks} />
       </Animated.View>
 
       <Animated.View style={styles.block} entering={sectionEntrance(1)}>

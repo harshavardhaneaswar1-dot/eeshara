@@ -16,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { Track } from '@/api/types';
 import { getAllTrendingSongs } from '@/api/jiosaavn';
+import { ArtworkVisibilityProvider } from '@/components/artwork-visibility';
 import { HomeTab } from '@/components/home/home-tab';
 import { SleepTimerSheet } from '@/components/home/sleep-timer-sheet';
 import { SkeletonRows } from '@/components/home/skeleton-shelf';
@@ -579,7 +580,7 @@ export default function HomeScreen() {
           style={styles.resultsScroll}
           contentContainerStyle={styles.resultsList}
           initialNumToRender={10}
-          windowSize={7}
+          windowSize={5}
           viewabilityConfig={searchArt.viewabilityConfig}
           onViewableItemsChanged={searchArt.onViewableItemsChanged}
         />
@@ -636,53 +637,55 @@ export default function HomeScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-      <StatusBar style="light" />
-      <LinearGradient
-        pointerEvents="none"
-        colors={AMBIENT_TOP}
-        start={{ x: 0.5, y: 0 }}
-        end={{ x: 0.5, y: 1 }}
-        style={styles.ambientTop}
-      />
-      <LinearGradient
-        pointerEvents="none"
-        colors={AMBIENT_GLOW}
-        start={{ x: 0.5, y: 0 }}
-        end={{ x: 0.5, y: 1 }}
-        style={styles.ambientGlow}
-      />
-      <View style={[styles.zoneA, tab === 'search' && styles.zoneASearch]}>{renderZoneA()}</View>
-      <Animated.View style={[styles.zoneB, zoneBStyle]}>{renderZoneB()}</Animated.View>
-      <View style={styles.zoneCDock}>
-        <NowPlayingBubble />
-        <View style={styles.zoneC}>
-          {TABS.map((item) => {
-            const isActive = tab === item.key;
-            const tint = isActive ? colors.accent : colors.textSecondary;
-            return (
-              <PressableScale
-                key={item.key}
-                onPress={() => setTab(item.key)}
-                hitSlop={10}
-                style={[styles.tabItem, isActive && styles.tabItemActive]}
-                accessibilityRole="tab"
-                accessibilityLabel={item.label}
-                accessibilityState={{ selected: isActive }}>
-                <SymbolView name={item.icon} size={20} tintColor={tint} />
-                <Text style={[styles.tabLabel, { color: tint }]}>{item.label}</Text>
-              </PressableScale>
-            );
-          })}
+    <ArtworkVisibilityProvider>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+        <StatusBar style="light" />
+        <LinearGradient
+          pointerEvents="none"
+          colors={AMBIENT_TOP}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          style={styles.ambientTop}
+        />
+        <LinearGradient
+          pointerEvents="none"
+          colors={AMBIENT_GLOW}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          style={styles.ambientGlow}
+        />
+        <View style={[styles.zoneA, tab === 'search' && styles.zoneASearch]}>{renderZoneA()}</View>
+        <Animated.View style={[styles.zoneB, zoneBStyle]}>{renderZoneB()}</Animated.View>
+        <View style={styles.zoneCDock}>
+          <NowPlayingBubble />
+          <View style={styles.zoneC}>
+            {TABS.map((item) => {
+              const isActive = tab === item.key;
+              const tint = isActive ? colors.accent : colors.textSecondary;
+              return (
+                <PressableScale
+                  key={item.key}
+                  onPress={() => setTab(item.key)}
+                  hitSlop={10}
+                  style={[styles.tabItem, isActive && styles.tabItemActive]}
+                  accessibilityRole="tab"
+                  accessibilityLabel={item.label}
+                  accessibilityState={{ selected: isActive }}>
+                  <SymbolView name={item.icon} size={20} tintColor={tint} />
+                  <Text style={[styles.tabLabel, { color: tint }]}>{item.label}</Text>
+                </PressableScale>
+              );
+            })}
+          </View>
         </View>
-      </View>
-      <SleepTimerSheet visible={timerVisible} onClose={() => setTimerVisible(false)} />
-      <PlaylistPickerSheet
-        track={pickerTrack}
-        visible={pickerTrack !== null}
-        onClose={() => setPickerTrack(null)}
-      />
-    </SafeAreaView>
+        <SleepTimerSheet visible={timerVisible} onClose={() => setTimerVisible(false)} />
+        <PlaylistPickerSheet
+          track={pickerTrack}
+          visible={pickerTrack !== null}
+          onClose={() => setPickerTrack(null)}
+        />
+      </SafeAreaView>
+    </ArtworkVisibilityProvider>
   );
 }
 

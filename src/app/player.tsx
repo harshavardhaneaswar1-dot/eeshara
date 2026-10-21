@@ -1,4 +1,3 @@
-import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -20,6 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { formatTime } from '@/api/jiosaavn';
 import { getYouTubeStats, type YouTubeStats } from '@/api/youtube';
+import { ArtworkVisibilityProvider, VisibleArtworkImage } from '@/components/artwork-visibility';
 import { DownloadButton } from '@/components/download-button';
 import { SleepTimerSheet } from '@/components/home/sleep-timer-sheet';
 import { PlaylistPickerSheet } from '@/components/playlist-picker-sheet';
@@ -624,23 +624,24 @@ export default function PlayerScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-      {/* Full-bleed artwork, blurred and overscaled past the blur's soft
-          edges, then washed with brand-only scrims. The image renders at a
-          third of screen size (expo-image decodes at view size) and the
-          transform scales it back up — ~9× less bitmap to decode, blur and
-          keep in memory on every track change. */}
-      {track.artwork ? (
-        <View style={styles.bgArtHost} pointerEvents="none">
-          <Image
-            source={{ uri: track.artwork }}
-            style={[styles.bgArt, { width: width / 3, height: height / 3 }]}
-            contentFit="cover"
-            blurRadius={10}
-            cachePolicy="disk"
-          />
-        </View>
-      ) : null}
+    <ArtworkVisibilityProvider>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+        {/* Full-bleed artwork, blurred and overscaled past the blur's soft
+            edges, then washed with brand-only scrims. The image renders at a
+            third of screen size (expo-image decodes at view size) and the
+            transform scales it back up — ~9× less bitmap to decode, blur and
+            keep in memory on every track change. */}
+        {track.artwork ? (
+          <View style={styles.bgArtHost} pointerEvents="none">
+            <VisibleArtworkImage
+              uri={track.artwork}
+              style={[styles.bgArt, { width: width / 3, height: height / 3 }]}
+              contentFit="cover"
+              blurRadius={10}
+              cachePolicy="disk"
+            />
+          </View>
+        ) : null}
       <LinearGradient colors={DEFAULT_GRADIENT} style={StyleSheet.absoluteFill} />
       <LinearGradient colors={BOTTOM_SCRIM} style={StyleSheet.absoluteFill} />
 
@@ -729,12 +730,12 @@ export default function PlayerScreen() {
                   style={[styles.artWrap, { width: artworkSize, height: artworkSize }, artStyle]}>
                   <Animated.View style={styles.artFill}>
                     {track.artwork ? (
-                      <Image
-                        source={{ uri: track.artwork }}
+                      <VisibleArtworkImage
+                        uri={track.artwork}
                         style={styles.art}
                         contentFit="cover"
                         transition={200}
-                        cachePolicy="memory-disk"
+                        cachePolicy="disk"
                       />
                     ) : (
                       <View style={[styles.art, styles.artFallback]}>
@@ -1077,7 +1078,8 @@ export default function PlayerScreen() {
         visible={pickerVisible}
         onClose={() => setPickerVisible(false)}
       />
-    </SafeAreaView>
+      </SafeAreaView>
+    </ArtworkVisibilityProvider>
   );
 }
 

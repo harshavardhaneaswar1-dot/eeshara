@@ -7,6 +7,7 @@ import Sortable from 'react-native-sortables';
 
 import { formatTime } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
+import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
 import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
 import { haptics } from '@/utils/haptics';
@@ -62,6 +63,7 @@ function QueueRowImpl({
     () => (track.artwork ? rowArtwork(track.artwork) : null),
     [track.artwork],
   );
+  const visibleArtwork = useVisibleArtwork(artworkUri);
 
   const content = (
     <View
@@ -77,13 +79,14 @@ function QueueRowImpl({
         accessibilityLabel={
           isCurrent ? `Playing now: ${track.title} by ${track.artist}` : `Play ${track.title} by ${track.artist}`
         }>
-        {artworkUri && artEnabled ? (
+        {visibleArtwork && artEnabled ? (
           <Image
-            source={{ uri: artworkUri }}
+            source={{ uri: visibleArtwork }}
             style={styles.art}
             contentFit="cover"
             transition={150}
             cachePolicy="disk"
+            recyclingKey={track.id}
           />
         ) : (
           <View style={[styles.art, styles.artFallback]}>

@@ -1,20 +1,11 @@
 import * as Clipboard from 'expo-clipboard';
 import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { AnimatedSheet } from '@/components/animated-sheet';
 import { PressableScale } from '@/components/pressable-scale';
+import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
 import { useSavedPlaylists } from '@/state/playlists';
 import { haptics } from '@/utils/haptics';
 
@@ -74,91 +65,70 @@ export function AddPlaylistSheet({ visible, onClose }: Props) {
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Dismiss" />
-        <View style={styles.sheet} accessibilityRole="menu">
-          <View style={styles.head}>
-            <SymbolView
-              name={{ ios: 'plus.circle.fill', android: 'add_circle', web: 'add_circle' }}
-              size={20}
-              tintColor={colors.accent}
-            />
-            <Text style={styles.title}>Add playlist</Text>
-          </View>
-          <Text style={styles.body}>
-            Paste a JioSaavn or YouTube playlist link. It is saved to your library and the songs
-            load when you open it.
-          </Text>
+    <AnimatedSheet visible={visible} onClose={close} dismissible={!busy}>
+      <View style={styles.head}>
+        <SymbolView
+          name={{ ios: 'plus.circle.fill', android: 'add_circle', web: 'add_circle' }}
+          size={20}
+          tintColor={colors.accent}
+        />
+        <Text style={styles.title}>Add playlist</Text>
+      </View>
+      <Text style={styles.body}>
+        Paste a JioSaavn or YouTube playlist link. It is saved to your library and the songs load
+        when you open it.
+      </Text>
 
-          <View style={styles.inputRow}>
-            <TextInput
-              value={link}
-              onChangeText={(text) => {
-                setLink(text);
-                setError(null);
-              }}
-              placeholder="https://…"
-              placeholderTextColor={colors.textSecondary}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              returnKeyType="done"
-              onSubmitEditing={submit}
-              style={styles.input}
-              accessibilityLabel="Playlist link"
-            />
-            <PressableScale
-              onPress={paste}
-              hitSlop={8}
-              style={styles.pasteButton}
-              accessibilityRole="button"
-              accessibilityLabel="Paste from clipboard">
-              <Text style={styles.pasteLabel}>Paste</Text>
-            </PressableScale>
-          </View>
+      <View style={styles.inputRow}>
+        <TextInput
+          value={link}
+          onChangeText={(text) => {
+            setLink(text);
+            setError(null);
+          }}
+          placeholder="https://…"
+          placeholderTextColor={colors.textSecondary}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          returnKeyType="done"
+          onSubmitEditing={submit}
+          style={styles.input}
+          accessibilityLabel="Playlist link"
+        />
+        <PressableScale
+          onPress={paste}
+          hitSlop={8}
+          style={styles.pasteButton}
+          accessibilityRole="button"
+          accessibilityLabel="Paste from clipboard">
+          <Text style={styles.pasteLabel}>Paste</Text>
+        </PressableScale>
+      </View>
 
-          {error && <Text style={styles.error}>{error}</Text>}
+      {error && <Text style={styles.error}>{error}</Text>}
 
-          <PressableScale
-            onPress={() => {
-              haptics.medium();
-              submit();
-            }}
-            haptic={false}
-            disabled={busy || link.trim().length === 0}
-            style={[styles.submit, (busy || link.trim().length === 0) && styles.submitDisabled]}
-            accessibilityRole="button"
-            accessibilityLabel="Save playlist to library">
-            {busy ? (
-              <ActivityIndicator size="small" color={colors.accentInk} />
-            ) : (
-              <Text style={styles.submitLabel}>Add to library</Text>
-            )}
-          </PressableScale>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      <PressableScale
+        onPress={() => {
+          haptics.medium();
+          submit();
+        }}
+        haptic={false}
+        disabled={busy || link.trim().length === 0}
+        style={[styles.submit, (busy || link.trim().length === 0) && styles.submitDisabled]}
+        accessibilityRole="button"
+        accessibilityLabel="Save playlist to library">
+        {busy ? (
+          <ActivityIndicator size="small" color={colors.accentInk} />
+        ) : (
+          <Text style={styles.submitLabel}>Add to library</Text>
+        )}
+      </PressableScale>
+    </AnimatedSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.scrim,
-    justifyContent: 'center',
-    padding: spacing.lg,
-  },
-  sheet: {
-    borderRadius: radius.md,
-    backgroundColor: colors.glassStrong,
-    borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
   head: {
     flexDirection: 'row',
     alignItems: 'center',

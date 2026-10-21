@@ -4,6 +4,7 @@ import { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { PressableScale } from '@/components/pressable-scale';
+import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { colors, gradients, radius, spacing, type } from '@/constants/tokens';
 import { thumbArtwork } from '@/utils/thumb-artwork';
 
@@ -18,6 +19,7 @@ type ArtistCardProps = {
 
 /** Circular artist photo (initial-letter circle until it loads) with name. */
 function ArtistCardImpl({ name, image, onPress }: ArtistCardProps) {
+  const artwork = useVisibleArtwork(image ? thumbArtwork(image) : undefined);
   return (
     <PressableScale
       onPress={onPress}
@@ -29,13 +31,14 @@ function ArtistCardImpl({ name, image, onPress }: ArtistCardProps) {
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={styles.ring}>
-        {image ? (
+        {artwork ? (
           <Image
-            source={{ uri: thumbArtwork(image) }}
+            source={{ uri: artwork }}
             style={styles.photo}
             contentFit="cover"
             transition={200}
             cachePolicy="disk"
+            recyclingKey={name}
           />
         ) : (
           <View style={[styles.photo, styles.photoFallback]}>

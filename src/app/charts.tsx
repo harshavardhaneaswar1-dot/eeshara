@@ -1,14 +1,16 @@
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, RefreshControl, StyleSheet, View, type ListRenderItemInfo } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { chartToCard, getCharts, type ChartRef, type MediaCard } from '@/api/jiosaavn';
+import { ArtworkVisibilityProvider } from '@/components/artwork-visibility';
 import { MediaSquareCard } from '@/components/home/cards';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { SkeletonGrid } from '@/components/home/skeleton-shelf';
 import { ScreenHeader } from '@/components/screen-header';
-import { colors, spacing, type } from '@/constants/tokens';
+import { colors, motion, spacing, type } from '@/constants/tokens';
 import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
 import { haptics } from '@/utils/haptics';
 import { useArtworkReporter } from '@/utils/visible-artwork';
@@ -63,65 +65,73 @@ export default function ChartsScreen() {
   }, []);
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-      <ScreenHeader title="Top charts" backLabel="Back to home" onBack={close} />
+    <ArtworkVisibilityProvider>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+        <ScreenHeader title="Top charts" backLabel="Back to home" onBack={close} />
 
       {status === 'loading' && (
-        <View style={styles.scrollContent}>
-          <SkeletonGrid count={6} />
-        </View>
+        <Animated.View key="loading" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
+          <View style={styles.scrollContent}>
+            <SkeletonGrid count={6} />
+          </View>
+        </Animated.View>
       )}
 
       {status === 'error' && (
-        <View style={styles.centered}>
-          <EmptyBlock
-            tone="danger"
-            icon={{ ios: 'chart.bar', android: 'insert_chart', web: 'insert_chart' }}
-            title="Charts unavailable"
-            body={state.error ?? 'Something went wrong.'}
-            actionLabel="Try again"
-            onAction={() => setRetryToken((token) => token + 1)}
-          />
-        </View>
-      )}
-
-      {status === 'ready' && (
-        <FlatList
-          data={charts}
-          keyExtractor={(item) => item.id}
-          numColumns={2}
-          columnWrapperStyle={styles.column}
-          contentContainerStyle={styles.gridContent}
-          showsVerticalScrollIndicator={false}
-          viewabilityConfig={chartArt.viewabilityConfig}
-          onViewableItemsChanged={chartArt.onViewableItemsChanged}
-          refreshControl={
-            <RefreshControl
-              refreshing={false}
-              onRefresh={() => {
-                haptics.light();
-                setRetryToken((t) => t + 1);
-              }}
-              tintColor={colors.accent}
-              colors={[colors.accent]}
-            />
-          }
-          renderItem={({ item }: ListRenderItemInfo<ChartRef>) => {
-            const card: MediaCard = chartToCard(item);
-            return <MediaSquareCard item={card} onPress={() => openChart(card)} />;
-          }}
-          ListEmptyComponent={
+        <Animated.View key="error" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
+          <View style={styles.centered}>
             <EmptyBlock
+              tone="danger"
               icon={{ ios: 'chart.bar', android: 'insert_chart', web: 'insert_chart' }}
-              title="No charts yet"
-              body="Charts haven't loaded for your region."
+              title="Charts unavailable"
+              body={state.error ?? 'Something went wrong.'}
               actionLabel="Try again"
               onAction={() => setRetryToken((token) => token + 1)}
             />
-          }
-        />
+          </View>
+        </Animated.View>
       )}
-    </SafeAreaView>
+
+      {status === 'ready' && (
+        <Animated.View key="ready" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
+          <FlatList
+            data={charts}
+            keyExtractor={(item) => item.id}
+            numColumns={2}
+            columnWrapperStyle={styles.column}
+            contentContainerStyle={styles.gridContent}
+            showsVerticalScrollIndicator={false}
+            viewabilityConfig={chartArt.viewabilityConfig}
+            onViewableItemsChanged={chartArt.onViewableItemsChanged}
+            refreshControl={
+              <RefreshControl
+                refreshing={false}
+                onRefresh={() => {
+                  haptics.light();
+                  setRetryToken((t) => t + 1);
+                }}
+                tintColor={colors.accent}
+                colors={[colors.accent]}
+              />
+            }
+            renderItem={({ item }: ListRenderItemInfo<ChartRef>) => {
+              const card: MediaCard = chartToCard(item);
+              return <MediaSquareCard item={card} onPress={() => openChart(card)} />;
+            }}
+            ListEmptyComponent={
+              <EmptyBlock
+                icon={{ ios: 'chart.bar', android: 'insert_chart', web: 'insert_chart' }}
+                title="No charts yet"
+                body="Charts haven't loaded for your region."
+                actionLabel="Try again"
+                onAction={() => setRetryToken((token) => token + 1)}
+              />
+            }
+          />
+        </Animated.View>
+      )}
+      </SafeAreaView>
+    </ArtworkVisibilityProvider>
   );
 }
 
@@ -129,6 +139,9 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.bg,
+  },
+  fill: {
+    flex: 1,
   },
   centered: {
     flex: 1,

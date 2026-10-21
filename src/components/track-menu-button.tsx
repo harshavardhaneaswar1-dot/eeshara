@@ -1,8 +1,9 @@
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { useRef, useState } from 'react';
 import { Dimensions, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
 
-import { colors, fonts, radius, shadow, spacing, type } from '@/constants/tokens';
+import { colors, fonts, motion, radius, shadow, spacing, type } from '@/constants/tokens';
 import { PressableScale } from '@/components/pressable-scale';
 import { haptics } from '@/utils/haptics';
 
@@ -80,7 +81,8 @@ export function TrackMenuButton({
       <Modal visible={position !== null} transparent animationType="fade" onRequestClose={close}>
         <Pressable style={styles.backdrop} onPress={close} accessibilityLabel="Dismiss menu">
           {position && (
-            <View
+            <Animated.View
+              entering={(position.openedBelow ? FadeInDown : FadeInUp).duration(motion.micro)}
               style={[styles.menu, { left: position.left, top: position.top }]}
               accessibilityRole="menu">
               {options.map((option, index) => (
@@ -102,7 +104,7 @@ export function TrackMenuButton({
                   <Text style={styles.itemLabel}>{option.label}</Text>
                 </PressableScale>
               ))}
-            </View>
+            </Animated.View>
           )}
         </Pressable>
       </Modal>

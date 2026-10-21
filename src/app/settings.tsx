@@ -25,7 +25,7 @@ import {
   type CountryCode,
   type LanguageCode,
 } from '@/state/preferences';
-import { usePlayerActions, usePlayerPrefs, usePlayerQueue } from '@/state/player';
+import { usePlayerActions, usePlayerPrefs } from '@/state/player';
 import { resetAppData } from '@/state/reset';
 import { haptics } from '@/utils/haptics';
 

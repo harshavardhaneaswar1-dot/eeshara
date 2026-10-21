@@ -50,7 +50,7 @@ export function prefetchArtwork(urls: (string | undefined)[]): void {
     if (oldest === undefined) break;
     visible.delete(oldest);
   }
-  Image.prefetch(batch, 'memory-disk').catch(() => {
+  Image.prefetch(batch, 'disk').catch(() => {
     // Artwork is decorative — a failed prefetch just loads on mount.
   });
 }

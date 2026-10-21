@@ -5,6 +5,7 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { formatTime } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
+import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
 import { TrackMenuButton, type MenuOption } from '@/components/track-menu-button';
 import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
@@ -28,6 +29,7 @@ type TrackRowProps = {
 function TrackRowImpl({ track, onPress, onPlayNext, onAddToQueue }: TrackRowProps) {
   const isYoutube = track.source === 'youtube';
   const showMenu = Boolean(onPlayNext && onAddToQueue);
+  const artwork = useVisibleArtwork(track.artwork ? rowArtwork(track.artwork) : undefined);
 
   const menuOptions = useMemo<MenuOption[]>(() => {
     if (!showMenu) return [];
@@ -54,13 +56,14 @@ function TrackRowImpl({ track, onPress, onPlayNext, onAddToQueue }: TrackRowProp
         style={styles.row}
         accessibilityRole="button"
         accessibilityLabel={`${track.title} by ${track.artist}`}>
-        {track.artwork ? (
+        {artwork ? (
           <Image
-            source={{ uri: rowArtwork(track.artwork) }}
+            source={{ uri: artwork }}
             style={styles.art}
             contentFit="cover"
             transition={150}
             cachePolicy="disk"
+            recyclingKey={track.id}
           />
         ) : (
           <View style={[styles.art, styles.artFallback]}>

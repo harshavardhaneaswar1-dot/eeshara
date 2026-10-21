@@ -13,10 +13,13 @@ import {
 
 import { resolveStreamUrl } from '@/api/stream';
 import type { Track } from '@/api/types';
+import { getYouTubeRelatedForTrack } from '@/api/youtube';
 import { useFavorites } from '@/state/favorites';
 import { addPlayHistory, clearPlayHistory, loadPlayHistory } from '@/state/play-history';
 import { usePlayStats } from '@/state/play-stats';
+import { getLanguage, languageLabel } from '@/state/preferences';
 import { registerReset } from '@/state/reset';
+import { dedupeTracks, normalizeText } from '@/utils/track-text';
 import {
   activateForLockScreen,
   addRemoteControlListeners,
@@ -29,11 +32,176 @@ export type RepeatMode = 'off' | 'all' | 'one';
 /** Cap on the auto-built recommendations list behind the current song. */
 const MAX_RECS = 25;
 
+/** Ask for a few extra YouTube rows so filtering still leaves a full queue. */
+const RELATED_FETCH_LIMIT = 30;
+
+/** Clearly non-song rows that occasionally appear in a YouTube Music mix. */
+const RELATED_NON_SONG =
+  /\b(full movie|movie scene|trailer|teaser|rhymes|kids|children|episode|podcast|reaction|status|whatsapp)\b/i;
+
+/** Written script is the fallback language signal for YouTube rows. */
+function trackScript(track: Track): string | null {
+  const text = `${track.title} ${track.artist}`;
+  if (/[\u0C00-\u0C7F]/.test(text)) return 'Telugu';
+  if (/[\u0C80-\u0CFF]/.test(text)) return 'Kannada';
+  if (/[\u0B80-\u0BFF]/.test(text)) return 'Tamil';
+  if (/[\u0D00-\u0D7F]/.test(text)) return 'Malayalam';
+  if (/[\u0A00-\u0A7F]/.test(text)) return 'Punjabi';
+  if (/[\u0900-\u097F]/.test(text)) return 'Hindi';
+  return null;
+}
+
+const LANGUAGE_WORDS: { label: string; pattern: RegExp }[] = [
+  { label: 'Telugu', pattern: /\btelugu\b/i },
+  { label: 'Tamil', pattern: /\btamil\b/i },
+  { label: 'Hindi', pattern: /\bhindi\b/i },
+  { label: 'Malayalam', pattern: /\bmalayalam\b/i },
+  { label: 'Kannada', pattern: /\bkannada\b/i },
+  { label: 'Punjabi', pattern: /\bpunjabi\b/i },
+  { label: 'English', pattern: /\benglish\b/i },
+];
+
+/** JioSaavn carries an authoritative language tag; YouTube only has script. */
+function trackLanguage(track: Track): string | null {
+  const tag = normalizeText(track.language ?? '');
+  if (tag) {
+    for (const { label, pattern } of LANGUAGE_WORDS) {
+      if (pattern.test(tag)) return label;
+    }
+  }
+  return trackScript(track);
+}
+
+/** Explicit language words in a YouTube title, then the written script. */
+function trackLanguageHint(track: Track): string | null {
+  const text = `${track.title} ${track.artist}`;
+  // Keep words inside `(From "… - Tamil")`; normalizeText would strip the whole
+  // soundtrack tag before the hint could see them.
+  const folded = text
+    .toLowerCase()
+    .replace(/[^a-z]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  for (const { label, pattern } of LANGUAGE_WORDS) {
+    if (pattern.test(folded)) return label;
+  }
+  return trackScript(track);
+}
+
+/** True when two credits describe the same artist or one extends the other. */
+function sameArtistName(left: string, right: string): boolean {
+  const a = normalizeText(left);
+  const b = normalizeText(right);
+  if (!a || !b || a === 'unknown artist' || b === 'unknown artist') return false;
+  return a === b || a.includes(b) || b.includes(a);
+}
+
+/** True when two album names are the same after soundtrack tags are removed. */
+function sameAlbumName(left: string, right: string): boolean {
+  const a = normalizeText(left);
+  const b = normalizeText(right);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.length >= 4 && long.includes(short);
+}
+
+/** Fisher–Yates copy used for the initial queue and a late-arriving mix. */
+function shuffleTracks(input: Track[]): Track[] {
+  const tracks = [...input];
+  for (let i = tracks.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const swap = tracks[i];
+    tracks[i] = tracks[j];
+    tracks[j] = swap;
+  }
+  return tracks;
+}
+
+/**
+ * Drops clips and explicit wrong-language rows from a YouTube related mix.
+ * Latin-script rows stay because they may be transliterations of the right
+ * language; the mix's own explicit-language majority fills that gap.
+ */
+function filterRelatedTracks(seed: Track, related: Track[]): Track[] {
+  const candidates = related.filter((track) => {
+    if (!track.title) return false;
+    if (track.duration > 0 && track.duration < 45) return false;
+    if (track.duration > 20 * 60) return false;
+    if (RELATED_NON_SONG.test(track.title)) return false;
+    return true;
+  });
+
+  const preferred = languageLabel(getLanguage());
+  const counts = new Map<string, number>();
+  for (const track of candidates) {
+    const language = trackLanguageHint(track);
+    if (language) counts.set(language, (counts.get(language) ?? 0) + 1);
+  }
+  const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
+  if (total === 0) return candidates;
+
+  let target = trackLanguage(seed);
+  if (!target) {
+    const preferredCount = counts.get(preferred) ?? 0;
+    if (preferredCount / total >= 0.5) {
+      target = preferred;
+    } else {
+      const dominant = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+      if (dominant && dominant[1] / total >= 0.6) target = dominant[0];
+    }
+  }
+  if (!target) return candidates;
+
+  return candidates.filter((track) => {
+    const language = trackLanguageHint(track);
+    return !language || language === target;
+  });
+}
+
+/**
+ * Merges local recommendations with the YouTube mix. Local same-artist tracks
+ * stay first, then the mix's same-artist and same-album rows, then the rest.
+ */
+function mergeRelatedRecommendations(seed: Track, local: Track[], related: Track[]): Track[] {
+  const buckets: Track[][] = [[], [], [], [], [], []];
+  const seen = new Set<string>([seed.id]);
+  const seedTitle = normalizeText(seed.title);
+  const add = (track: Track, bucket: number) => {
+    if (seen.has(track.id)) return;
+    // A re-upload of the seed can carry a different video id but the same
+    // recording; never queue the current song again.
+    if (
+      seedTitle &&
+      normalizeText(track.title) === seedTitle &&
+      sameArtistName(track.artist, seed.artist)
+    ) {
+      return;
+    }
+    seen.add(track.id);
+    buckets[bucket].push(track);
+  };
+
+  for (const track of local) {
+    if (sameArtistName(track.artist, seed.artist)) add(track, 0);
+    else if (sameAlbumName(track.album, seed.album)) add(track, 1);
+    else add(track, 4);
+  }
+  for (const track of related) {
+    if (sameArtistName(track.artist, seed.artist)) add(track, 2);
+    else if (sameAlbumName(track.album, seed.album)) add(track, 3);
+    else add(track, 5);
+  }
+
+  const ordered = buckets.reduce<Track[]>((all, bucket) => all.concat(bucket), []);
+  return dedupeTracks(ordered).slice(0, MAX_RECS);
+}
+
 /**
  * Offline recommendations for a seed track, ranked from local signals only:
- * same-artist tracks first (favorites, then most-played, then recent),
- * then everything else in that same source order. Deduped by id, seed
- * excluded, capped. Deterministic — no network, no shuffle.
+ * same-artist tracks first (favorites, then most-played, then recent), then
+ * same-album tracks, then everything else. Deduped by id, seed excluded,
+ * capped. Deterministic — no network, no shuffle.
  */
 function buildRecommendations(
   seed: Track,
@@ -43,14 +211,16 @@ function buildRecommendations(
 ): Track[] {
   const seen = new Set<string>([seed.id]);
   const sameArtist: Track[] = [];
+  const sameAlbum: Track[] = [];
   const rest: Track[] = [];
   for (const track of [...favorites, ...topTracks, ...history]) {
     if (seen.has(track.id)) continue;
     seen.add(track.id);
-    if (track.artist === seed.artist) sameArtist.push(track);
+    if (sameArtistName(track.artist, seed.artist)) sameArtist.push(track);
+    else if (sameAlbumName(track.album, seed.album)) sameAlbum.push(track);
     else rest.push(track);
   }
-  return [...sameArtist, ...rest].slice(0, MAX_RECS);
+  return [...sameArtist, ...sameAlbum, ...rest].slice(0, MAX_RECS);
 }
 
 /**
@@ -63,6 +233,12 @@ function buildRecommendations(
 const STALL_RETRY_MS = 7000;
 const STALL_FAIL_MS = 15000;
 const MAX_STALL_RETRIES = 2;
+
+/**
+ * Preferred decoded-ahead audio. iOS honors this (AVPlayerItem); ExoPlayer
+ * clamps its max buffer to a 50 s floor, so Android keeps its default.
+ */
+const FORWARD_BUFFER_SECONDS = 20;
 
 /**
  * Quality-upgrade gate. expo-audio exposes no byte counter, so "how fast is
@@ -113,6 +289,8 @@ const LOCK_SCREEN_OPTIONS = {
 
 /** Every callback the player exposes. Identity is stable across renders. */
 type PlayerActions = {
+  /** Fresh selection: starts the track and builds its queue. Every source
+   *  also loads the related mix unless `seedYouTube` is false. */
   playTrack: (track: Track, opts?: { seedYouTube?: boolean }) => void;
   playFromList: (list: Track[], index: number) => void;
   /** Reorder two slots by ABSOLUTE order positions. The current song follows
@@ -145,7 +323,7 @@ type PlayerActions = {
 /** Queue and library state — changes only when the order or history changes. */
 type PlayerQueueState = {
   history: Track[];
-  /** Local recommendations behind the current song (excludes it). */
+  /** Recommendations behind the current song — local plus YouTube related. */
   upNext: Track[];
   /** Full play order — played songs, current track, and the tail.
    *  The queue screen renders this; `upNextIndex` marks the current row. */
@@ -187,7 +365,10 @@ const PlayerPrefsContext = createContext<PlayerPrefsState | null>(null);
 export function PlayerProvider({ children }: { children: ReactNode }) {
   // 1s status ticks: progress interpolates between ticks on the UI thread,
   // so 2x/sec updates only add JS churn (seen as slow heap growth in dev).
-  const player = useAudioPlayer(null, { updateInterval: 1000 });
+  const player = useAudioPlayer(null, {
+    updateInterval: 1000,
+    preferredForwardBufferDuration: FORWARD_BUFFER_SECONDS,
+  });
   const status = useAudioPlayerStatus(player);
   const [track, setTrack] = useState<Track | null>(null);
   const [phase, setPhase] = useState<PlayerPhase>('idle');
@@ -244,6 +425,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Stall watchdog timer, cleared on every track change/stop so fast skips
   // never pile up fire-and-forget timeouts from superseded songs.
   const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // YouTube-related request epoch. Bumped on every new selection, navigation,
+  // or manual queue edit so a late response can never overwrite the live queue.
+  const relatedTokenRef = useRef(0);
+  // True once the user has touched the queue; a late related response then
+  // leaves their order alone instead of replacing the tail.
+  const queueTouchedRef = useRef(false);
 
   const stopFlowWatch = useCallback(() => {
     if (flowTimerRef.current !== null) {
@@ -482,28 +669,49 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   // Fresh selection: the order becomes [track, ...recommendations].
   // A lit shuffle shuffles the fresh recs too — the icon promises an order
-  // the list actually plays. `opts.seedYouTube` is accepted but inert — home
-  // screens still pass it; recs come from the offline build below.
+  // the list actually plays. Every source starts with local recs immediately,
+  // then swaps in the YouTube related mix when it arrives; JioSaavn rows are
+  // matched to the same YouTube recording first. A late response is ignored
+  // once the user has edited the queue, skipped, or picked another song.
+  // `seedYouTube: false` opts a caller out of the network mix.
   const playTrack = useCallback(
     (next: Track, opts?: { seedYouTube?: boolean }) => {
       const base = buildRecommendations(next, favorites, topTracks, history);
+      const request = ++relatedTokenRef.current;
+      queueTouchedRef.current = false;
       unshuffledRef.current = null;
-      let recs = base;
-      if (shuffleRef.current && base.length > 1) {
-        recs = [...base];
-        for (let i = recs.length - 1; i > 0; i -= 1) {
-          const j = Math.floor(Math.random() * (i + 1));
-          const swap = recs[i];
-          recs[i] = recs[j];
-          recs[j] = swap;
-        }
-      }
+      const recs = shuffleRef.current && base.length > 1 ? shuffleTracks(base) : base;
       listRef.current = [next, ...recs];
       setOrder([next, ...recs]);
       indexRef.current = 0;
       setUpNext(recs);
       setUpNextIndex(0);
       startTrack(next);
+
+      if (opts?.seedYouTube === false) return;
+      getYouTubeRelatedForTrack(next, RELATED_FETCH_LIMIT)
+        .then((related) => {
+          if (request !== relatedTokenRef.current) return;
+          if (queueTouchedRef.current) return;
+          if (trackRef.current?.id !== next.id) return;
+          if (indexRef.current !== 0 || listRef.current[0]?.id !== next.id) return;
+
+          const filtered = filterRelatedTracks(next, related);
+          if (filtered.length === 0) return;
+          const merged = mergeRelatedRecommendations(next, base, filtered);
+          if (merged.length === 0) return;
+
+          const nextRecs =
+            shuffleRef.current && merged.length > 1 ? shuffleTracks(merged) : merged;
+          if (shuffleRef.current && merged.length > 1) unshuffledRef.current = merged;
+          listRef.current = [next, ...nextRecs];
+          setOrder([next, ...nextRecs]);
+          setUpNext(nextRecs);
+          setUpNextIndex(0);
+        })
+        .catch(() => {
+          // Keep the local recommendations when the mix is unavailable.
+        });
     },
     [favorites, topTracks, history, startTrack],
   );
@@ -514,6 +722,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const playFromList = useCallback(
     (list: Track[], index: number) => {
       if (list.length === 0) return;
+      relatedTokenRef.current += 1;
+      queueTouchedRef.current = true;
       const from = index >= 0 && index < list.length ? index : 0;
       const rest = list.slice(from);
       unshuffledRef.current = null;
@@ -552,6 +762,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       player.pause();
       return;
     }
+    relatedTokenRef.current += 1;
+    queueTouchedRef.current = true;
     indexRef.current = at;
     setUpNextIndex(at);
     startTrack(target);
@@ -563,6 +775,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const at = indexRef.current - 1;
       const target = listRef.current[at];
       if (target) {
+        relatedTokenRef.current += 1;
+        queueTouchedRef.current = true;
         indexRef.current = at;
         setUpNextIndex(at);
         startTrack(target);
@@ -582,6 +796,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const list = listRef.current;
       const at = list.findIndex((t) => t.id === target.id);
       if (at < 0) return;
+      relatedTokenRef.current += 1;
+      queueTouchedRef.current = true;
       indexRef.current = at;
       setUpNextIndex(at);
       // Play the canonical list entry, not the caller's object: moveOrder
@@ -601,6 +817,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (from < 0 || from >= list.length || to < 0 || to >= list.length || from === to) {
       return;
     }
+    relatedTokenRef.current += 1;
+    queueTouchedRef.current = true;
     const nextList = [...list];
     const [moved] = nextList.splice(from, 1);
     nextList.splice(to, 0, moved);
@@ -620,6 +838,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const a = from + 1;
     const b = to + 1;
     if (a < 1 || a >= list.length || b < 1 || b >= list.length || a === b) return;
+    relatedTokenRef.current += 1;
+    queueTouchedRef.current = true;
     const nextList = [...list];
     const [moved] = nextList.splice(a, 1);
     nextList.splice(b, 0, moved);
@@ -640,6 +860,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const addToQueue = useCallback((track: Track): boolean => {
     const list = listRef.current;
     if (list.some((t) => t.id === track.id)) return false;
+    relatedTokenRef.current += 1;
+    queueTouchedRef.current = true;
     if (list.length === 0) {
       listRef.current = [track];
       setOrder([track]);
@@ -660,6 +882,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const playNext = useCallback((track: Track): boolean => {
     const list = listRef.current;
     if (list.some((t) => t.id === track.id)) return false;
+    relatedTokenRef.current += 1;
+    queueTouchedRef.current = true;
     if (list.length === 0) {
       listRef.current = [track];
       setOrder([track]);
@@ -682,6 +906,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const list = listRef.current;
     const at = list.findIndex((t) => t.id === target.id);
     if (at <= indexRef.current) return;
+    relatedTokenRef.current += 1;
+    queueTouchedRef.current = true;
     const nextList = list.filter((t) => t.id !== target.id);
     listRef.current = nextList;
     setOrder(nextList);
@@ -690,6 +916,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   // Keep the current track, drop everything after it.
   const clearQueue = useCallback(() => {
+    relatedTokenRef.current += 1;
+    queueTouchedRef.current = true;
     const current = trackRef.current;
     if (!current) {
       listRef.current = [];
@@ -830,12 +1058,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const at = indexRef.current + 1;
     const target = listRef.current[at];
     if (target) {
+      relatedTokenRef.current += 1;
+      queueTouchedRef.current = true;
       indexRef.current = at;
       setUpNextIndex(at);
       startTrack(target);
       return;
     }
     if (mode === 'all' && listRef.current.length > 0) {
+      relatedTokenRef.current += 1;
+      queueTouchedRef.current = true;
       indexRef.current = 0;
       setUpNextIndex(0);
       startTrack(listRef.current[0]);
@@ -956,6 +1188,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Stop clears the now-playing track (the mini-player hides).
   const stop = useCallback(() => {
     seqRef.current += 1;
+    relatedTokenRef.current += 1;
+    queueTouchedRef.current = true;
     stopFlowWatch();
     if (stallTimerRef.current !== null) {
       clearTimeout(stallTimerRef.current);

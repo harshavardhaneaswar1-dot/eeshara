@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 
+import { AnimatedSheet } from '@/components/animated-sheet';
 import { PressableScale } from '@/components/pressable-scale';
 import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
 import { useNow } from '@/hooks/use-now';
@@ -44,106 +45,87 @@ export function SleepTimerSheet({ visible, onClose }: { visible: boolean; onClos
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Dismiss sleep timer">
-        <Pressable style={styles.sheet} accessibilityRole="menu">
-          <View style={styles.head}>
-            <SymbolView
-              name={{ ios: 'moon.zzz.fill', android: 'bedtime', web: 'bedtime' }}
-              size={20}
-              tintColor={colors.accent}
-            />
-            <Text style={styles.title}>Sleep timer</Text>
-          </View>
-          <Text style={styles.body}>Playback stops automatically when the timer ends.</Text>
+    <AnimatedSheet visible={visible} onClose={onClose}>
+      <View style={styles.head}>
+        <SymbolView
+          name={{ ios: 'moon.zzz.fill', android: 'bedtime', web: 'bedtime' }}
+          size={20}
+          tintColor={colors.accent}
+        />
+        <Text style={styles.title}>Sleep timer</Text>
+      </View>
+      <Text style={styles.body}>Playback stops automatically when the timer ends.</Text>
 
-          {(remainingMs !== null || sleepEndOfTrack) && (
-            <View style={styles.activeRow}>
-              <Text style={styles.activeText}>
-                {sleepEndOfTrack
-                  ? 'Active — stops at end of track'
-                  : `Active — ${Math.ceil((remainingMs ?? 0) / 60000)} min left`}
-              </Text>
-              <PressableScale
-                onPress={() => {
-                  clearSleepTimer();
-                  onClose();
-                }}
-                hitSlop={10}
-                accessibilityRole="button"
-                accessibilityLabel="Turn off sleep timer">
-                <Text style={styles.link}>Turn off</Text>
-              </PressableScale>
-            </View>
-          )}
+      {(remainingMs !== null || sleepEndOfTrack) && (
+        <View style={styles.activeRow}>
+          <Text style={styles.activeText}>
+            {sleepEndOfTrack
+              ? 'Active — stops at end of track'
+              : `Active — ${Math.ceil((remainingMs ?? 0) / 60000)} min left`}
+          </Text>
+          <PressableScale
+            onPress={() => {
+              clearSleepTimer();
+              onClose();
+            }}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Turn off sleep timer">
+            <Text style={styles.link}>Turn off</Text>
+          </PressableScale>
+        </View>
+      )}
 
-          <View style={styles.options}>
-            {OPTIONS.map((minutes) => (
-              <PressableScale
-                key={minutes}
-                onPress={() => choose(minutes)}
-                hitSlop={10}
-                style={styles.option}
-                accessibilityRole="button"
-                accessibilityLabel={`Stop playback in ${minutes} minutes`}>
-                <Text style={styles.optionText}>{minutes} min</Text>
-              </PressableScale>
-            ))}
-            <PressableScale
-              onPress={chooseEndOfTrack}
-              hitSlop={10}
-              style={[styles.option, styles.optionWide]}
-              accessibilityRole="button"
-              accessibilityLabel="Stop playback at end of current track">
-              <Text style={styles.optionText}>End of track</Text>
-            </PressableScale>
-          </View>
+      <View style={styles.options}>
+        {OPTIONS.map((minutes) => (
+          <PressableScale
+            key={minutes}
+            onPress={() => choose(minutes)}
+            hitSlop={10}
+            style={styles.option}
+            accessibilityRole="button"
+            accessibilityLabel={`Stop playback in ${minutes} minutes`}>
+            <Text style={styles.optionText}>{minutes} min</Text>
+          </PressableScale>
+        ))}
+        <PressableScale
+          onPress={chooseEndOfTrack}
+          hitSlop={10}
+          style={[styles.option, styles.optionWide]}
+          accessibilityRole="button"
+          accessibilityLabel="Stop playback at end of current track">
+          <Text style={styles.optionText}>End of track</Text>
+        </PressableScale>
+      </View>
 
-          <View style={styles.customRow}>
-            <TextInput
-              value={custom}
-              onChangeText={setCustom}
-              placeholder="Custom minutes"
-              placeholderTextColor={colors.textSecondary}
-              keyboardType="number-pad"
-              maxLength={3}
-              returnKeyType="done"
-              onSubmitEditing={chooseCustom}
-              style={styles.input}
-              accessibilityLabel="Custom sleep timer minutes"
-            />
-            <PressableScale
-              onPress={chooseCustom}
-              hitSlop={10}
-              style={[styles.setButton, !customValid && styles.setButtonDisabled]}
-              disabled={!customValid}
-              accessibilityRole="button"
-              accessibilityLabel="Set custom sleep timer">
-              <Text style={styles.setLabel}>Set</Text>
-            </PressableScale>
-          </View>
-        </Pressable>
-      </Pressable>
-    </Modal>
+      <View style={styles.customRow}>
+        <TextInput
+          value={custom}
+          onChangeText={setCustom}
+          placeholder="Custom minutes"
+          placeholderTextColor={colors.textSecondary}
+          keyboardType="number-pad"
+          maxLength={3}
+          returnKeyType="done"
+          onSubmitEditing={chooseCustom}
+          style={styles.input}
+          accessibilityLabel="Custom sleep timer minutes"
+        />
+        <PressableScale
+          onPress={chooseCustom}
+          hitSlop={10}
+          style={[styles.setButton, !customValid && styles.setButtonDisabled]}
+          disabled={!customValid}
+          accessibilityRole="button"
+          accessibilityLabel="Set custom sleep timer">
+          <Text style={styles.setLabel}>Set</Text>
+        </PressableScale>
+      </View>
+    </AnimatedSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.scrim,
-    justifyContent: 'flex-end',
-    padding: spacing.lg,
-    paddingBottom: spacing.xl,
-  },
-  sheet: {
-    borderRadius: radius.md,
-    backgroundColor: colors.glassStrong,
-    borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
   head: {
     flexDirection: 'row',
     alignItems: 'center',

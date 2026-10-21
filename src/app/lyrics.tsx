@@ -1,13 +1,20 @@
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useReducedMotion } from 'react-native-reanimated';
+import Animated, {
+  FadeInDown,
+  FadeOut,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EMPTY_LYRICS, getLyrics, type LyricsPayload } from '@/api/lyrics';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { colors, fonts, motion, radius, spacing, type } from '@/constants/tokens';
 import { usePlayer } from '@/state/player';
 import { activeLyricIndex, parseLrc, type LyricLine } from '@/utils/lrc';
 
@@ -136,28 +143,16 @@ export default function LyricsScreen() {
   );
 
   const renderLine = useCallback(
-    ({ item, index }: { item: LyricLine; index: number }) => {
-      const isActive = index === activeIndex;
-      const isPast = activeIndex >= 0 && index < activeIndex;
-      return (
-        <PressableScale
-          onPress={() => seek(item.time)}
-          hitSlop={8}
-          style={styles.line}
-          accessibilityRole="button"
-          accessibilityLabel={`Seek to: ${item.text}`}>
-          <Text
-            style={[
-              styles.lineText,
-              isPast && styles.lineTextPast,
-              isActive && styles.lineTextActive,
-            ]}>
-            {item.text}
-          </Text>
-        </PressableScale>
-      );
-    },
-    [activeIndex, seek],
+    ({ item, index }: { item: LyricLine; index: number }) => (
+      <LyricLineRow
+        item={item}
+        isActive={index === activeIndex}
+        isPast={activeIndex >= 0 && index < activeIndex}
+        reduceMotion={reduceMotion}
+        onSeek={seek}
+      />
+    ),
+    [activeIndex, reduceMotion, seek],
   );
 
   if (!track) {
@@ -210,7 +205,11 @@ export default function LyricsScreen() {
             }
           />
           {!follow && (
-            <View style={styles.followDock} pointerEvents="box-none">
+            <Animated.View
+              style={styles.followDock}
+              entering={FadeInDown.duration(motion.entrance)}
+              exiting={FadeOut.duration(motion.move)}
+              pointerEvents="box-none">
               <PressableScale
                 onPress={resumeFollow}
                 hitSlop={10}
@@ -224,7 +223,7 @@ export default function LyricsScreen() {
                 />
                 <Text style={styles.followLabel}>Follow</Text>
               </PressableScale>
-            </View>
+            </Animated.View>
           )}
         </>
       ) : payload.text ? (
@@ -242,6 +241,56 @@ export default function LyricsScreen() {
     </SafeAreaView>
   );
 }
+
+const LyricLineRow = memo(function LyricLineRow({
+  item,
+  isActive,
+  isPast,
+  reduceMotion,
+  onSeek,
+}: {
+  item: LyricLine;
+  isActive: boolean;
+  isPast: boolean;
+  reduceMotion: boolean;
+  onSeek: (seconds: number) => void;
+}) {
+  const active = useSharedValue(isActive ? 1 : 0);
+
+  useEffect(() => {
+    active.value = reduceMotion
+      ? isActive
+        ? 1
+        : 0
+      : withTiming(isActive ? 1 : 0, { duration: motion.move });
+    // active is a stable shared value — intentionally not a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isActive, reduceMotion]);
+
+  const textStyle = useAnimatedStyle(() => ({
+    opacity: 0.88 + active.value * 0.12,
+    transform: [{ scale: 1 + active.value * 0.025 }],
+  }));
+
+  return (
+    <PressableScale
+      onPress={() => onSeek(item.time)}
+      hitSlop={8}
+      style={styles.line}
+      accessibilityRole="button"
+      accessibilityLabel={`Seek to: ${item.text}`}>
+      <Animated.Text
+        style={[
+          styles.lineText,
+          isPast && styles.lineTextPast,
+          isActive && styles.lineTextActive,
+          textStyle,
+        ]}>
+        {item.text}
+      </Animated.Text>
+    </PressableScale>
+  );
+});
 
 const styles = StyleSheet.create({
   safeArea: {

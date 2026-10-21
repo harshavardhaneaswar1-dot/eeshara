@@ -15,11 +15,12 @@ import Animated, {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Sortable from 'react-native-sortables';
 
+import { ArtworkVisibilityProvider } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
 import { QueueEmpty } from '@/components/queue/queue-empty';
 import { QUEUE_ROW_HEIGHT, QueueRow } from '@/components/queue/queue-row';
 import { colors, radius, shadow, spacing, type } from '@/constants/tokens';
-import { usePlayerActions, usePlayerPrefs, usePlayerQueue } from '@/state/player';
+import { usePlayerActions, usePlayerQueue } from '@/state/player';
 import { haptics } from '@/utils/haptics';
 import { rowArtwork } from '@/utils/thumb-artwork';
 import { prefetchArtwork } from '@/utils/visible-artwork';
@@ -203,8 +204,9 @@ export default function QueueScreen() {
   }));
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-      <Animated.View style={[styles.flex, containerStyle]}>
+    <ArtworkVisibilityProvider>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+        <Animated.View style={[styles.flex, containerStyle]}>
         <GestureDetector gesture={dismissGesture}>
           <View style={styles.handleZone} accessibilityLabel="Drag down to close queue">
             <View style={styles.grabber} />
@@ -340,7 +342,8 @@ export default function QueueScreen() {
           </Animated.ScrollView>
         )}
       </Animated.View>
-    </SafeAreaView>
+      </SafeAreaView>
+    </ArtworkVisibilityProvider>
   );
 }
 

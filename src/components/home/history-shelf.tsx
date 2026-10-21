@@ -3,6 +3,7 @@ import { SymbolView } from 'expo-symbols';
 import { StyleSheet, Text, View } from 'react-native';
 
 import type { Track } from '@/api/types';
+import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { ShelfList } from '@/components/home/shelf';
 import { PressableScale } from '@/components/pressable-scale';
 import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
@@ -17,19 +18,21 @@ type HistoryShelfProps = {
 };
 
 function RecentCard({ track, onPress }: { track: Track; onPress: () => void }) {
+  const artwork = useVisibleArtwork(track.artwork ? rowArtwork(track.artwork) : undefined);
   return (
     <PressableScale
       onPress={onPress}
       style={styles.card}
       accessibilityRole="button"
       accessibilityLabel={`${track.title} by ${track.artist}`}>
-      {track.artwork ? (
+      {artwork ? (
         <Image
-          source={{ uri: rowArtwork(track.artwork) }}
+          source={{ uri: artwork }}
           style={styles.art}
           contentFit="cover"
           transition={150}
           cachePolicy="disk"
+          recyclingKey={track.id}
         />
       ) : (
         <View style={[styles.art, styles.artFallback]}>

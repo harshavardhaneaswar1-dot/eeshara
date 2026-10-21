@@ -2,15 +2,34 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
 
 import type { Track } from '@/api/types';
+import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
 import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
-import { usePlayerActions, usePlayerTransport } from '@/state/player';
+import { usePlayerActions, usePlayerTransport, type PlayerPhase } from '@/state/player';
 import { haptics } from '@/utils/haptics';
 
 const HERO_HEIGHT = 164;
+const MAX_PICKS = 5;
 
 /** Bottom-weighted scrim: art stays visible up top, text gets a dark bed. */
 const HERO_SCRIM: [string, string] = ['rgba(6, 10, 24, 0)', colors.scrim];
@@ -21,56 +40,206 @@ const NOTE_ICON = { ios: 'music.note', android: 'music_note', web: 'music_note' 
 
 type HeroCardProps = {
   /** Shown before anything has played — the card becomes "Today's pick". */
-  fallbackTrack?: Track;
+  fallbackTracks?: Track[];
 };
 
 /**
  * The home feed's focal point: continue-listening artwork with a play/pause
  * control and a live progress strip. Subscribes to the 1 Hz transport slice on
  * its own, so the shelves around it never re-render on a tick.
+ *
+ * When nothing is playing, the card becomes a small paged deck of today's
+ * picks. A horizontal swipe browses the picks; tapping one starts it.
  */
-export function HeroCard({ fallbackTrack }: HeroCardProps) {
+export function HeroCard({ fallbackTracks = [] }: HeroCardProps) {
   const { track, playing, phase, currentTime, duration } = usePlayerTransport();
   const { togglePlay, playTrack } = usePlayerActions();
 
-  const live = track !== null;
-  const shown = track ?? fallbackTrack;
-  if (!shown) return null;
+  const picks = useMemo(() => fallbackTracks.slice(0, MAX_PICKS), [fallbackTracks]);
 
-  const loading = live && phase === 'loading';
-  const fraction = live && duration > 0 ? Math.min(currentTime / duration, 1) : 0;
+  if (track) {
+    return (
+      <LiveHero
+        track={track}
+        playing={playing}
+        phase={phase}
+        currentTime={currentTime}
+        duration={duration}
+        onOpen={() => router.push('/player')}
+        onToggle={() => {
+          haptics.medium();
+          togglePlay();
+        }}
+      />
+    );
+  }
 
-  const start = () => {
-    haptics.medium();
-    playTrack(shown, { seedYouTube: true });
+  if (picks.length === 0) return null;
+
+  return (
+    <PickCarousel
+      tracks={picks}
+      onPlay={(picked) => {
+        haptics.medium();
+        playTrack(picked, { seedYouTube: true });
+      }}
+    />
+  );
+}
+
+function LiveHero({
+  track,
+  playing,
+  phase,
+  currentTime,
+  duration,
+  onOpen,
+  onToggle,
+}: {
+  track: Track;
+  playing: boolean;
+  phase: PlayerPhase;
+  currentTime: number;
+  duration: number;
+  onOpen: () => void;
+  onToggle: () => void;
+}) {
+  const progress = useSharedValue(0);
+
+  useEffect(() => {
+    const fraction = duration > 0 ? Math.min(currentTime / duration, 1) : 0;
+    progress.value = withTiming(fraction, { duration: 320, easing: Easing.linear });
+    // progress is a stable shared value — intentionally not a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentTime, duration]);
+
+  return (
+    <HeroCardView
+      track={track}
+      live
+      playing={playing}
+      loading={phase === 'loading'}
+      onPress={onOpen}
+      onToggle={onToggle}
+      progress={duration > 0 ? progress : undefined}
+    />
+  );
+}
+
+function PickCarousel({
+  tracks,
+  onPlay,
+}: {
+  tracks: Track[];
+  onPlay: (track: Track) => void;
+}) {
+  const { width: windowWidth } = useWindowDimensions();
+  const [width, setWidth] = useState(0);
+  const [index, setIndex] = useState(0);
+  const listRef = useRef<FlatList<Track>>(null);
+
+  // Fall back to the screen width until onLayout reports the exact card width.
+  const pageWidth = width || Math.max(windowWidth - spacing.lg * 2, 1);
+
+  const onLayout = (nextWidth: number) => {
+    if (nextWidth > 0 && Math.abs(nextWidth - width) > 1) setWidth(nextWidth);
   };
 
-  const toggle = () => {
-    haptics.medium();
-    if (live) togglePlay();
-    else start();
+  const onMomentumEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const next = Math.round(event.nativeEvent.contentOffset.x / pageWidth);
+    if (next === index || next < 0 || next >= tracks.length) return;
+    setIndex(next);
+    haptics.light();
   };
 
   return (
+    <View onLayout={(event) => onLayout(event.nativeEvent.layout.width)}>
+      <FlatList
+        ref={listRef}
+        data={tracks}
+        horizontal
+        pagingEnabled
+        nestedScrollEnabled
+        showsHorizontalScrollIndicator={false}
+        keyExtractor={(track) => `${track.source}:${track.id}`}
+        extraData={pageWidth}
+        initialNumToRender={1}
+        maxToRenderPerBatch={2}
+        windowSize={2}
+        decelerationRate="fast"
+        getItemLayout={(_, itemIndex) => ({
+          length: pageWidth,
+          offset: pageWidth * itemIndex,
+          index: itemIndex,
+        })}
+        onMomentumScrollEnd={onMomentumEnd}
+        renderItem={({ item }) => (
+          <View style={{ width: pageWidth }}>
+            <HeroCardView
+              track={item}
+              live={false}
+              playing={false}
+              loading={false}
+              onPress={() => onPlay(item)}
+              onToggle={() => onPlay(item)}
+            />
+          </View>
+        )}
+      />
+
+      {tracks.length > 1 && (
+        <View
+          style={styles.dots}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants">
+          {tracks.map((track, dotIndex) => (
+            <View
+              key={`${track.source}:${track.id}`}
+              style={[styles.dot, dotIndex === index && styles.dotActive]}
+            />
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
+function HeroCardView({
+  track,
+  live,
+  playing,
+  loading,
+  onPress,
+  onToggle,
+  progress,
+}: {
+  track: Track;
+  live: boolean;
+  playing: boolean;
+  loading: boolean;
+  onPress: () => void;
+  onToggle: () => void;
+  progress?: SharedValue<number>;
+}) {
+  const artwork = useVisibleArtwork(track.artwork);
+  return (
     <PressableScale
-      onPress={() => {
-        if (live) router.push('/player');
-        else start();
-      }}
+      onPress={onPress}
       style={styles.card}
       accessibilityRole="button"
       accessibilityLabel={
         live
-          ? `Open player — ${shown.title} by ${shown.artist}`
-          : `Play today's pick — ${shown.title} by ${shown.artist}`
+          ? `Open player — ${track.title} by ${track.artist}`
+          : `Play today's pick — ${track.title} by ${track.artist}`
       }>
-      {shown.artwork ? (
+      {artwork ? (
         <Image
-          source={{ uri: shown.artwork }}
+          source={{ uri: artwork }}
           style={StyleSheet.absoluteFill}
           contentFit="cover"
           transition={200}
           cachePolicy="disk"
+          recyclingKey={`${track.source}:${track.id}`}
         />
       ) : (
         <View style={[StyleSheet.absoluteFill, styles.artFallback]}>
@@ -94,21 +263,19 @@ export function HeroCard({ fallbackTrack }: HeroCardProps) {
       <View style={styles.body}>
         <View style={styles.meta}>
           <Text numberOfLines={2} style={styles.title}>
-            {shown.title}
+            {track.title}
           </Text>
           <Text numberOfLines={1} style={styles.artist}>
-            {shown.artist}
+            {track.artist}
           </Text>
         </View>
         <PressableScale
-          onPress={toggle}
+          onPress={onToggle}
           haptic={false}
           hitSlop={8}
           style={styles.play}
           accessibilityRole="button"
-          accessibilityLabel={
-            live ? (playing ? 'Pause' : 'Play') : `Play ${shown.title}`
-          }>
+          accessibilityLabel={live ? (playing ? 'Pause' : 'Play') : `Play ${track.title}`}>
           {loading ? (
             <ActivityIndicator size="small" color={colors.accentInk} />
           ) : (
@@ -125,12 +292,20 @@ export function HeroCard({ fallbackTrack }: HeroCardProps) {
         </PressableScale>
       </View>
 
-      {live && duration > 0 && (
-        <View style={styles.progressTrack} pointerEvents="none">
-          <View style={[styles.progressFill, { width: `${fraction * 100}%` }]} />
-        </View>
-      )}
+      {progress && <ProgressFill progress={progress} />}
     </PressableScale>
+  );
+}
+
+function ProgressFill({ progress }: { progress: SharedValue<number> }) {
+  const fillStyle = useAnimatedStyle(() => ({
+    width: `${progress.value * 100}%`,
+  }));
+
+  return (
+    <View style={styles.progressTrack} pointerEvents="none">
+      <Animated.View style={[styles.progressFill, fillStyle]} />
+    </View>
   );
 }
 
@@ -212,6 +387,23 @@ const styles = StyleSheet.create({
   progressFill: {
     height: '100%',
     borderRadius: 2,
+    backgroundColor: colors.accent,
+  },
+  dots: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: spacing.sm,
+  },
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.hairlineSoft,
+  },
+  dotActive: {
+    width: 18,
     backgroundColor: colors.accent,
   },
 });

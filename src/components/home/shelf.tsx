@@ -72,9 +72,9 @@ export function ShelfList<Item>({
       disableIntervalMomentum={itemSize ? true : undefined}
       keyboardShouldPersistTaps="handled"
       removeClippedSubviews
-      initialNumToRender={6}
-      maxToRenderPerBatch={4}
-      windowSize={5}
+      initialNumToRender={4}
+      maxToRenderPerBatch={3}
+      windowSize={3}
       updateCellsBatchingPeriod={50}
       viewabilityConfig={reporter.viewabilityConfig}
       onViewableItemsChanged={reporter.onViewableItemsChanged}

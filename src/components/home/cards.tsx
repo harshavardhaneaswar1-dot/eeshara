@@ -5,6 +5,7 @@ import { StyleSheet, Text, View, type ImageStyle, type StyleProp, type ViewStyle
 
 import type { MediaCard } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
+import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
 import { colors, fonts, radius, shadow, spacing, type } from '@/constants/tokens';
 import { rowArtwork, thumbArtwork } from '@/utils/thumb-artwork';
@@ -72,19 +73,23 @@ export function MediaBannerCard({
   width,
   onPress,
 }: { item: MediaCard; width: number } & CardProps) {
+  const artwork = useVisibleArtwork(item.artwork);
   return (
     <PressableScale
       onPress={onPress}
       style={[styles.banner, { width }]}
       accessibilityRole="button"
       accessibilityLabel={`${item.title}, ${item.subtitle}`}>
-      <Image
-        source={{ uri: item.artwork }}
-        style={StyleSheet.absoluteFill}
-        contentFit="cover"
-        transition={200}
-        cachePolicy="disk"
-      />
+      {artwork ? (
+        <Image
+          source={{ uri: artwork }}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          transition={200}
+          cachePolicy="disk"
+          recyclingKey={item.id}
+        />
+      ) : null}
       <View style={styles.bannerScrim} />
       <View style={styles.bannerBody}>
         <View style={styles.bannerBadge}>
@@ -120,7 +125,8 @@ function Art({
   /** 'thumb' = card-size (150/100), 'row' = 50px. See thumb-artwork.ts. */
   size?: 'thumb' | 'row';
 }) {
-  if (!uri) {
+  const visibleUri = useVisibleArtwork(uri);
+  if (!visibleUri) {
     return (
       <View style={[style, styles.artFallback]}>
         <SymbolView
@@ -133,11 +139,12 @@ function Art({
   }
   return (
     <Image
-      source={{ uri: size === 'row' ? rowArtwork(uri) : thumbArtwork(uri) }}
+      source={{ uri: size === 'row' ? rowArtwork(visibleUri) : thumbArtwork(visibleUri) }}
       style={style as StyleProp<ImageStyle>}
       contentFit="cover"
       transition={150}
       cachePolicy="disk"
+      recyclingKey={visibleUri}
     />
   );
 }

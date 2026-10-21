@@ -113,7 +113,7 @@ function SavedPlaylistRow({
 
       {status === 'ready' && tracks.length > 0 && (
         <ShelfList
-          data={tracks}
+          data={tracks.slice(0, 4)}
           keyExtractor={(track, index) => `${track.id}-${index}`}
           artworkOf={(track) => track.artwork}
           renderItem={({ item }) => (

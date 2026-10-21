@@ -1,5 +1,4 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -13,12 +12,14 @@ import {
   View,
   type ListRenderItemInfo,
 } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { getAlbumTracks, getFeaturedPlaylists, getLanguagePlaylists, getPlaylistTracks, getTrending, type MediaCard } from '@/api/jiosaavn';
 import { getYouTubePlaylist } from '@/api/youtube';
 import type { Track } from '@/api/types';
 import { MediaSquareCard } from '@/components/home/cards';
+import { ArtworkVisibilityProvider, VisibleArtworkImage } from '@/components/artwork-visibility';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { SkeletonGrid, SkeletonRows } from '@/components/home/skeleton-shelf';
 import { PlaylistPickerSheet } from '@/components/playlist-picker-sheet';
@@ -26,12 +27,12 @@ import { useToast } from '@/components/toast';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { TrackRow } from '@/components/track-row';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { colors, fonts, motion, radius, spacing, type } from '@/constants/tokens';
 import { usePicks } from '@/hooks/use-picks';
 import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
 import { useFavorites } from '@/state/favorites';
 import { languageLabel, loadPreferences } from '@/state/preferences';
-import { usePlayerActions, usePlayerPrefs, usePlayerQueue } from '@/state/player';
+import { usePlayerActions, usePlayerQueue } from '@/state/player';
 import { useDownloads } from '@/state/downloads';
 import { usePlayStats } from '@/state/play-stats';
 import { useSavedPlaylists } from '@/state/playlists';
@@ -419,32 +420,40 @@ function TrackListScreen({
   const renderBody = () => {
     if (isLoading) {
       return (
-        <View style={styles.listContent}>
-          <SkeletonRows count={8} />
-        </View>
+        <Animated.View
+          key="loading"
+          style={styles.body}
+          entering={FadeIn.duration(motion.standard)}>
+          <View style={styles.listContent}>
+            <SkeletonRows count={8} />
+          </View>
+        </Animated.View>
       );
     }
 
     if (status === 'error' || isPickError) {
       return (
-        <View style={styles.centered}>
-          <EmptyBlock
-            tone="danger"
-            icon={{ ios: 'exclamationmark.triangle', android: 'error_outline', web: 'error_outline' }}
-            title="Couldn't load tracks"
-            body={state.error ?? picks.error ?? 'Something went wrong.'}
-            actionLabel="Try again"
-            onAction={() => {
-              if (isPickError) picks.retry();
-              else setRetryToken((token) => token + 1);
-            }}
-          />
-        </View>
+        <Animated.View key="error" style={styles.body} entering={FadeIn.duration(motion.standard)}>
+          <View style={styles.centered}>
+            <EmptyBlock
+              tone="danger"
+              icon={{ ios: 'exclamationmark.triangle', android: 'error_outline', web: 'error_outline' }}
+              title="Couldn't load tracks"
+              body={state.error ?? picks.error ?? 'Something went wrong.'}
+              actionLabel="Try again"
+              onAction={() => {
+                if (isPickError) picks.retry();
+                else setRetryToken((token) => token + 1);
+              }}
+            />
+          </View>
+        </Animated.View>
       );
     }
 
     return (
-      <FlatList
+      <Animated.View key="ready" style={styles.body} entering={FadeIn.duration(motion.standard)}>
+        <FlatList
         data={tracks ?? []}
         keyExtractor={(item, index) => `${item.id}-${index}`}
         renderItem={({ item }: ListRenderItemInfo<Track>) => (
@@ -458,7 +467,7 @@ function TrackListScreen({
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
         initialNumToRender={12}
-        windowSize={9}
+        windowSize={5}
         viewabilityConfig={trackArt.viewabilityConfig}
         onViewableItemsChanged={trackArt.onViewableItemsChanged}
         refreshControl={
@@ -477,8 +486,8 @@ function TrackListScreen({
         ListHeaderComponent={
           <View style={styles.hero}>
             {artwork ? (
-              <Image
-                source={{ uri: rowArtwork(artwork) }}
+              <VisibleArtworkImage
+                uri={rowArtwork(artwork)}
                 style={styles.heroArt}
                 contentFit="cover"
                 transition={200}
@@ -640,19 +649,22 @@ function TrackListScreen({
           />
         }
       />
+      </Animated.View>
     );
   };
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-      <ScreenHeader title={title} subtitle={count > 0 ? `${count} songs` : undefined} />
-      {renderBody()}
-      <PlaylistPickerSheet
-        track={pickerTrack}
-        visible={pickerTrack !== null}
-        onClose={() => setPickerTrack(null)}
-      />
-    </SafeAreaView>
+    <ArtworkVisibilityProvider>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+        <ScreenHeader title={title} subtitle={count > 0 ? `${count} songs` : undefined} />
+        {renderBody()}
+        <PlaylistPickerSheet
+          track={pickerTrack}
+          visible={pickerTrack !== null}
+          onClose={() => setPickerTrack(null)}
+        />
+      </SafeAreaView>
+    </ArtworkVisibilityProvider>
   );
 }
 
@@ -660,6 +672,9 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.bg,
+  },
+  body: {
+    flex: 1,
   },
   header: {
     flexDirection: 'row',

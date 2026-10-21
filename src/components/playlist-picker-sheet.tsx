@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 
 import type { Track } from '@/api/types';
+import { AnimatedSheet } from '@/components/animated-sheet';
 import { PressableScale } from '@/components/pressable-scale';
 import { useToast } from '@/components/toast';
 import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
@@ -44,97 +45,77 @@ export function PlaylistPickerSheet({ track, visible, onClose }: Props) {
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Dismiss playlist picker">
-        <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()} accessibilityRole="menu">
-          <View style={styles.head}>
-            <SymbolView
-              name={{ ios: 'plus.circle.fill', android: 'add_circle', web: 'add_circle' }}
-              size={20}
-              tintColor={colors.accent}
-            />
-            <Text numberOfLines={1} style={styles.title}>
-              Add to playlist
-            </Text>
-          </View>
-          {track && (
-            <Text numberOfLines={1} style={styles.subtitle}>
-              {track.title} — {track.artist}
-            </Text>
-          )}
-          <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
-            {custom.length === 0 && (
-              <Text style={styles.body}>No custom playlists yet — create one below.</Text>
-            )}
-            {custom.map((p) => {
-              const saved = track ? isTrackInPlaylist(p.id, track.id) : false;
-              return (
-                <PressableScale
-                  key={p.id}
-                  onPress={() => pick(p.id, p.title)}
-                  hitSlop={10}
-                  style={styles.row}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Add to ${p.title}${saved ? ', already added' : ''}`}>
-                  <SymbolView
-                    name={{ ios: 'music.note.list', android: 'queue_music', web: 'queue_music' }}
-                    size={18}
-                    tintColor={saved ? colors.accent : colors.textSecondary}
-                  />
-                  <View style={styles.rowText}>
-                    <Text numberOfLines={1} style={styles.rowTitle}>
-                      {p.title}
-                    </Text>
-                    <Text style={styles.rowSub}>
-                      {p.count} songs{saved ? ' · added' : ''}
-                    </Text>
-                  </View>
-                </PressableScale>
-              );
-            })}
-          </ScrollView>
-          <View style={styles.createRow}>
-            <TextInput
-              value={name}
-              onChangeText={setName}
-              placeholder="New playlist name"
-              placeholderTextColor={colors.textSecondary}
-              maxLength={60}
-              style={styles.input}
-              accessibilityLabel="New playlist name"
-            />
+    <AnimatedSheet visible={visible} onClose={onClose} maxHeight="70%">
+      <View style={styles.head}>
+        <SymbolView
+          name={{ ios: 'plus.circle.fill', android: 'add_circle', web: 'add_circle' }}
+          size={20}
+          tintColor={colors.accent}
+        />
+        <Text numberOfLines={1} style={styles.title}>
+          Add to playlist
+        </Text>
+      </View>
+      {track && (
+        <Text numberOfLines={1} style={styles.subtitle}>
+          {track.title} — {track.artist}
+        </Text>
+      )}
+      <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
+        {custom.length === 0 && (
+          <Text style={styles.body}>No custom playlists yet — create one below.</Text>
+        )}
+        {custom.map((p) => {
+          const saved = track ? isTrackInPlaylist(p.id, track.id) : false;
+          return (
             <PressableScale
-              onPress={create}
+              key={p.id}
+              onPress={() => pick(p.id, p.title)}
               hitSlop={10}
-              style={styles.createButton}
+              style={styles.row}
               accessibilityRole="button"
-              accessibilityLabel="Create playlist and add track">
-              <Text style={styles.createLabel}>Create</Text>
+              accessibilityLabel={`Add to ${p.title}${saved ? ', already added' : ''}`}>
+              <SymbolView
+                name={{ ios: 'music.note.list', android: 'queue_music', web: 'queue_music' }}
+                size={18}
+                tintColor={saved ? colors.accent : colors.textSecondary}
+              />
+              <View style={styles.rowText}>
+                <Text numberOfLines={1} style={styles.rowTitle}>
+                  {p.title}
+                </Text>
+                <Text style={styles.rowSub}>
+                  {p.count} songs{saved ? ' · added' : ''}
+                </Text>
+              </View>
             </PressableScale>
-          </View>
-        </Pressable>
-      </Pressable>
-    </Modal>
+          );
+        })}
+      </ScrollView>
+      <View style={styles.createRow}>
+        <TextInput
+          value={name}
+          onChangeText={setName}
+          placeholder="New playlist name"
+          placeholderTextColor={colors.textSecondary}
+          maxLength={60}
+          style={styles.input}
+          accessibilityLabel="New playlist name"
+        />
+        <PressableScale
+          onPress={create}
+          hitSlop={10}
+          style={styles.createButton}
+          accessibilityRole="button"
+          accessibilityLabel="Create playlist and add track">
+          <Text style={styles.createLabel}>Create</Text>
+        </PressableScale>
+      </View>
+    </AnimatedSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.scrim,
-    justifyContent: 'flex-end',
-    padding: spacing.lg,
-    paddingBottom: spacing.xl,
-  },
-  sheet: {
-    maxHeight: '70%',
-    borderRadius: radius.md,
-    backgroundColor: colors.glassStrong,
-    borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
   head: {
     flexDirection: 'row',
     alignItems: 'center',

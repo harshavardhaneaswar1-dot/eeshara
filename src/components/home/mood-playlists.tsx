@@ -1,7 +1,7 @@
-import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { VisibleArtworkImage } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
 import type { MoodCard } from '@/hooks/use-mood-playlists';
 import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
@@ -36,12 +36,13 @@ export function MoodPlaylists({ cards, onPressMood }: MoodPlaylistsProps) {
           accessibilityRole="button"
           accessibilityLabel={`${item.label} playlist — ${item.title}`}>
           {item.artwork ? (
-            <Image
-              source={{ uri: thumbArtwork(item.artwork) }}
+            <VisibleArtworkImage
+              uri={thumbArtwork(item.artwork)}
               style={styles.art}
               contentFit="cover"
               transition={150}
               cachePolicy="disk"
+              recyclingKey={item.key}
             />
           ) : (
             <View style={[styles.art, styles.artFallback]}>

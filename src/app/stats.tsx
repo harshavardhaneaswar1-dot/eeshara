@@ -1,11 +1,29 @@
 import { router } from 'expo-router';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import {
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type TextStyle,
+} from 'react-native';
+import Animated, {
+  Easing,
+  FadeInDown,
+  runOnJS,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EmptyBlock } from '@/components/home/empty-block';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { colors, fonts, motion, radius, spacing, type } from '@/constants/tokens';
 import { usePlayStats } from '@/state/play-stats';
 
 function formatMinutes(totalSeconds: number): string {
@@ -31,6 +49,7 @@ export default function StatsScreen() {
   const topArtists = [...byArtist.entries()]
     .sort((a, b) => b[1].plays - a[1].plays)
     .slice(0, 10);
+  const maxArtistPlays = topArtists[0]?.[1].plays ?? 1;
 
   const listenedSeconds = topTracks.reduce(
     (sum, track) => sum + (track.duration || 0) * (counts[track.id] ?? 0),
@@ -42,18 +61,30 @@ export default function StatsScreen() {
       <ScreenHeader title="Listening stats" backLabel="Back" />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.grid}>
-          <View style={styles.stat}>
-            <Text style={styles.statValue}>{totalPlays}</Text>
+          <Animated.View entering={FadeInDown.duration(motion.entrance)} style={styles.stat}>
+            <CountUp value={totalPlays} format={(value) => String(value)} style={styles.statValue} />
             <Text style={styles.statLabel}>Plays</Text>
-          </View>
-          <View style={styles.stat}>
-            <Text style={styles.statValue}>{distinctTracks}</Text>
+          </Animated.View>
+          <Animated.View
+            entering={FadeInDown.duration(motion.entrance).delay(motion.stagger)}
+            style={styles.stat}>
+            <CountUp
+              value={distinctTracks}
+              format={(value) => String(value)}
+              style={styles.statValue}
+            />
             <Text style={styles.statLabel}>Songs</Text>
-          </View>
-          <View style={styles.stat}>
-            <Text style={styles.statValue}>{formatMinutes(listenedSeconds)}</Text>
+          </Animated.View>
+          <Animated.View
+            entering={FadeInDown.duration(motion.entrance).delay(motion.stagger * 2)}
+            style={styles.stat}>
+            <CountUp
+              value={listenedSeconds}
+              format={formatMinutes}
+              style={styles.statValue}
+            />
             <Text style={styles.statLabel}>Top-50 time</Text>
-          </View>
+          </Animated.View>
         </View>
 
         <Text style={styles.heading}>Top artists</Text>
@@ -65,23 +96,27 @@ export default function StatsScreen() {
           />
         ) : (
           topArtists.map(([artist, info], index) => (
-            <PressableScale
+            <Animated.View
               key={artist}
-              onPress={() => router.push({ pathname: '/artist', params: { name: artist } })}
-              hitSlop={10}
-              style={styles.row}
-              accessibilityRole="button"
-              accessibilityLabel={`Open ${artist}`}>
-              <Text style={styles.rank}>{index + 1}</Text>
-              <View style={styles.rowText}>
-                <Text numberOfLines={1} style={styles.rowTitle}>
-                  {artist}
-                </Text>
-                <Text style={styles.rowSub}>
-                  {info.plays} plays · {info.tracks} tracks
-                </Text>
-              </View>
-            </PressableScale>
+              entering={FadeInDown.duration(motion.entrance).delay(index * motion.stagger)}>
+              <PressableScale
+                onPress={() => router.push({ pathname: '/artist', params: { name: artist } })}
+                hitSlop={10}
+                style={styles.row}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${artist}`}>
+                <Text style={styles.rank}>{index + 1}</Text>
+                <View style={styles.rowText}>
+                  <Text numberOfLines={1} style={styles.rowTitle}>
+                    {artist}
+                  </Text>
+                  <Text style={styles.rowSub}>
+                    {info.plays} plays · {info.tracks} tracks
+                  </Text>
+                  <ArtistBar ratio={info.plays / maxArtistPlays} />
+                </View>
+              </PressableScale>
+            </Animated.View>
           ))
         )}
 
@@ -97,6 +132,62 @@ export default function StatsScreen() {
         )}
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+function CountUp({
+  value,
+  format,
+  style,
+}: {
+  value: number;
+  format: (value: number) => string;
+  style?: StyleProp<TextStyle>;
+}) {
+  const [display, setDisplay] = useState(0);
+  const progress = useSharedValue(0);
+  const reduceMotion = useReducedMotion();
+
+  useEffect(() => {
+    progress.value = reduceMotion
+      ? value
+      : withTiming(value, { duration: motion.wow, easing: Easing.out(Easing.cubic) });
+    // progress is a stable shared value — intentionally not a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, reduceMotion]);
+
+  useAnimatedReaction(
+    () => progress.value,
+    (current, previous) => {
+      if (current === previous) return;
+      runOnJS(setDisplay)(Math.round(current));
+    },
+  );
+
+  return <Text style={style}>{format(display)}</Text>;
+}
+
+function ArtistBar({ ratio }: { ratio: number }) {
+  const fill = useSharedValue(0);
+  const reduceMotion = useReducedMotion();
+  const target = Math.min(Math.max(ratio, 0), 1);
+
+  useEffect(() => {
+    fill.value = reduceMotion
+      ? target
+      : withTiming(target, { duration: motion.wow, easing: Easing.out(Easing.cubic) });
+    // fill is a stable shared value — intentionally not a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target, reduceMotion]);
+
+  const fillStyle = useAnimatedStyle(() => ({
+    width: `${fill.value * 100}%`,
+  }));
+
+  return (
+    <View style={styles.barTrack}>
+      <Animated.View style={[styles.barFill, fillStyle]} />
+    </View>
   );
 }
 
@@ -166,6 +257,18 @@ const styles = StyleSheet.create({
   rowSub: {
     ...type.bodySm,
     color: colors.textSecondary,
+  },
+  barTrack: {
+    height: 3,
+    marginTop: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.glass,
+    overflow: 'hidden',
+  },
+  barFill: {
+    height: '100%',
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
   },
   cta: {
     height: 48,

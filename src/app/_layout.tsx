@@ -17,7 +17,7 @@ import { DownloadsProvider } from '@/state/downloads';
 import { PlayerProvider } from '@/state/player';
 import { PlayStatsProvider } from '@/state/play-stats';
 import { loadPreferences } from '@/state/preferences';
-import { SavedPlaylistsProvider } from '@/state/playlists';
+import { maybeClearArtworkDiskCache } from '@/utils/artwork-cache';import { SavedPlaylistsProvider } from '@/state/playlists';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -45,15 +45,24 @@ function usePreferencesHydrated(): boolean {
 }
 
 export default function RootLayout() {
-  // Closing/backgrounding wipes image RAM + disk so next open refetches.
-  // Disk delete saves storage but costs network on return.
+  // Backgrounding frees decoded bitmaps (the screens' artwork switches also
+  // blank them). Temp files stay so returning can reload with no network;
+  // artwork-cache.ts wipes them only once the cleanup window has expired.
   useEffect(() => {
+    // Delay the launch-time check so it cannot race the first Home images
+    // loading from disk.
+    const startupCleanup = setTimeout(() => {
+      void maybeClearArtworkDiskCache();
+    }, 5000);
     const subscription = AppState.addEventListener('change', (state) => {
       if (state !== 'background') return;
       Image.clearMemoryCache().catch(() => {});
-      Image.clearDiskCache().catch(() => {});
+      void maybeClearArtworkDiskCache();
     });
-    return () => subscription.remove();
+    return () => {
+      clearTimeout(startupCleanup);
+      subscription.remove();
+    };
   }, []);
   const [fontsLoaded] = useFonts({
     Righteous_400Regular,

@@ -4,6 +4,7 @@ import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { colors, fonts, gradients, radius, spacing, type } from '@/constants/tokens';
+import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
@@ -25,6 +26,7 @@ const THUMB = 60;
 
 function LibraryBlock({ block }: { block: LibraryBlockData }) {
   const { label, subtitle, artwork, icon, tint, onPress, onLongPress } = block;
+  const visibleArtwork = useVisibleArtwork(artwork ? rowArtwork(artwork) : undefined);
 
   return (
     <PressableScale
@@ -33,13 +35,14 @@ function LibraryBlock({ block }: { block: LibraryBlockData }) {
       style={styles.block}
       accessibilityRole="button"
       accessibilityLabel={subtitle ? `${label}, ${subtitle}` : label}>
-      {artwork ? (
+      {visibleArtwork ? (
         <Image
-          source={{ uri: rowArtwork(artwork) }}
+          source={{ uri: visibleArtwork }}
           style={styles.thumb}
           contentFit="cover"
           transition={150}
           cachePolicy="disk"
+          recyclingKey={visibleArtwork}
         />
       ) : (
         <LinearGradient
