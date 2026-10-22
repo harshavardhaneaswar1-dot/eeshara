@@ -1,11 +1,12 @@
 /**
- * Downscales an artwork URL for list contexts. Full 500px art in a 44px row
- * wastes GPU texture memory (~1 MB per image); 150px is plenty for 132px
- * cards and shelves. Player heroes keep the full URL.
+ * Downscales an artwork URL for list contexts. Everything requests 150×150:
+ * 150×150×4 ≈ 90 KB decoded, still far below full 500/544px art while
+ * keeping cards and rows crisp on 1.6–3× screens. Player heroes keep the
+ * full URL.
  *
- * YouTube serves every size it is asked for (verified 50/100/150/250/544),
- * so its art drops to 100px in card contexts — 40KB decoded instead of 88KB.
- * JioSaavn only serves 500/250/150/50 and 404s on 100, so its art stays 150.
+ * YouTube serves every size it is asked for (verified 50/100/150/250/544).
+ * JioSaavn only serves 500/250/150/50 and 404s on 100, so 150 is the common
+ * size both CDNs can serve.
  */
 const YOUTUBE_HOSTS = /googleusercontent\.com|ytimg\.com/;
 
@@ -32,15 +33,16 @@ function resize(url: string, size: string): string {
 
 export function thumbArtwork(url: string | undefined): string | undefined {
   if (!url) return url;
-  return resize(url, YOUTUBE_HOSTS.test(url) ? '100' : '150');
+  return resize(url, '150');
 }
 
 /**
- * Row-size variant for ≤60px views (track rows, queue rows, bubble,
- * library thumbs). 50×50×4 ≈ 10KB decoded vs 40KB at 100px — identical on
- * screen, 4x cheaper. Both CDNs serve 50px (verified 200s).
+ * Row-size variant for small views (track rows, queue rows, bubble, library
+ * thumbs). Kept as an explicit export so row call sites read clearly, but it
+ * uses the same 150px source as cards — at 1.6×+ density a 50px bitmap was
+ * being upscaled and looked soft.
  */
 export function rowArtwork(url: string | undefined): string | undefined {
   if (!url) return url;
-  return resize(url, '50');
+  return resize(url, '150');
 }

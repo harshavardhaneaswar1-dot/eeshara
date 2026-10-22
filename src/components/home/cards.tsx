@@ -122,7 +122,7 @@ function Art({
 }: {
   uri?: string;
   style: StyleProp<ViewStyle>;
-  /** 'thumb' = card-size (150/100), 'row' = 50px. See thumb-artwork.ts. */
+  /** 'thumb' = card-size, 'row' = small row (both request 150px now). */
   size?: 'thumb' | 'row';
 }) {
   const visibleUri = useVisibleArtwork(uri);

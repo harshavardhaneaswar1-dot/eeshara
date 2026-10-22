@@ -23,11 +23,11 @@ import { AppState } from 'react-native';
  *   - a screen covered by another route may not;
  *   - the whole app may not while it is backgrounded.
  *
- * The 350 ms delay is for the push/pop slide: blanking immediately would
+ * The 450 ms delay is for the push/pop slide: blanking immediately would
  * visibly erase the outgoing screen mid-animation. Returning shows instantly,
  * and every image reloads from the disk cache, so no network is involved.
  */
-const HIDE_DELAY_MS = 350;
+const HIDE_DELAY_MS = 450;
 
 const ArtworkVisibleContext = createContext(true);
 
