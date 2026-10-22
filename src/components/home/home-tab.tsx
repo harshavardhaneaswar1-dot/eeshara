@@ -1,6 +1,13 @@
 import { router } from 'expo-router';
-import { memo, useMemo } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text } from 'react-native';
+import { memo, useMemo, type ReactNode } from 'react';
+import {
+  FlatList,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  View,
+  type ListRenderItemInfo,
+} from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { TrackCard, SQUARE_CARD_WIDTH } from '@/components/home/cards';
@@ -87,6 +94,17 @@ function openSavedPlaylist(playlist: SavedPlaylist) {
   });
 }
 
+type HomeSection = {
+  key: string;
+  /** Stagger slot: keeps the original section order even when one is hidden. */
+  index: number;
+  content: ReactNode;
+};
+
+function SectionSeparator() {
+  return <View style={styles.separator} />;
+}
+
 type HomeTabProps = {
   language: string;
 };
@@ -139,121 +157,107 @@ function HomeTabImpl({ language }: HomeTabProps) {
     });
   };
 
-  return (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
-      refreshControl={
-        <RefreshControl
-          refreshing={trending.refreshing || allTrending.refreshing || moods.status === 'loading'}
-          onRefresh={() => {
-            haptics.light();
-            trending.refresh();
-            allTrending.refresh();
-            moods.refresh();
-          }}
-          tintColor={colors.accent}
-          colors={[colors.accent]}
-        />
-      }>
-      {trending.status === 'error' &&
-        allTrending.status === 'error' &&
-        moods.status === 'error' && (
-          <Animated.View style={styles.offline} entering={sectionEntrance(0)}>
-            <Text style={styles.offlineText}>
-              You appear to be offline — showing your saved library below.
-            </Text>
-          </Animated.View>
-        )}
-      <Animated.View entering={sectionEntrance(0)}>
-        <HeroCard fallbackTracks={heroTracks} />
-      </Animated.View>
-
-      <Animated.View style={styles.block} entering={sectionEntrance(1)}>
-        <SectionHeader
-          title="History"
-          caption="Pick up where you left off"
-          icon={{ ios: 'clock.arrow.circlepath', android: 'history', web: 'history' }}
-          onSeeAll={() => router.push({ pathname: '/playlist', params: { kind: 'history', title: 'History' } })}
-        />
-        {history.length > 0 ? (
-          <HistoryShelf
-            tracks={history.slice(0, 12)}
-            onPlay={(track) => player.playTrack(track, { seedYouTube: true })}
-          />
-        ) : (
-          <EmptyBlock
+  // Sections are FlatList items, not ScrollView children: shelves outside the
+  // window now unmount instead of every card on Home staying decoded for the
+  // whole session. The hero stays in the header (it is always the top item).
+  const sections: HomeSection[] = [
+    {
+      key: 'history',
+      index: 1,
+      content: (
+        <>
+          <SectionHeader
+            title="History"
+            caption="Pick up where you left off"
             icon={{ ios: 'clock.arrow.circlepath', android: 'history', web: 'history' }}
-            title="No history yet"
-            body="Songs you play will show up here."
+            onSeeAll={() =>
+              router.push({ pathname: '/playlist', params: { kind: 'history', title: 'History' } })
+            }
           />
-        )}
-      </Animated.View>
-
-      <Animated.View style={styles.block} entering={sectionEntrance(2)}>
-        <SectionHeader
-          title="Your Top 50"
-          caption="Your all-time rotation"
-          icon={{ ios: 'trophy.fill', android: 'emoji_events', web: 'emoji_events' }}
-        />
-        {distinctTracks >= MIN_TRACKS_FOR_TOP && topTracks.length > 0 ? (
-          <ShelfList
-            data={topTracks}
-            keyExtractor={(track) => track.id}
-            artworkOf={(track) => track.artwork}
-            renderItem={({ item }) => (
-              <TrackCard track={item} onPress={() => player.playTrack(item, { seedYouTube: true })} />
-            )}
-            itemSize={SQUARE_CARD_WIDTH}
-          />
-        ) : (
-          <EmptyBlock
+          {history.length > 0 ? (
+            <HistoryShelf
+              tracks={history.slice(0, 12)}
+              onPlay={(track) => player.playTrack(track, { seedYouTube: true })}
+            />
+          ) : (
+            <EmptyBlock
+              icon={{ ios: 'clock.arrow.circlepath', android: 'history', web: 'history' }}
+              title="No history yet"
+              body="Songs you play will show up here."
+            />
+          )}
+        </>
+      ),
+    },
+    {
+      key: 'top50',
+      index: 2,
+      content: (
+        <>
+          <SectionHeader
+            title="Your Top 50"
+            caption="Your all-time rotation"
             icon={{ ios: 'trophy.fill', android: 'emoji_events', web: 'emoji_events' }}
-            title="Your Top 50 is warming up"
-            body="Keep listening — your most-played songs will collect here."
           />
-        )}
-      </Animated.View>
+          {distinctTracks >= MIN_TRACKS_FOR_TOP && topTracks.length > 0 ? (
+            <ShelfList
+              data={topTracks}
+              keyExtractor={(track) => track.id}
+              artworkOf={(track) => track.artwork}
+              renderItem={({ item }) => (
+                <TrackCard track={item} onPress={() => player.playTrack(item, { seedYouTube: true })} />
+              )}
+              itemSize={SQUARE_CARD_WIDTH}
+            />
+          ) : (
+            <EmptyBlock
+              icon={{ ios: 'trophy.fill', android: 'emoji_events', web: 'emoji_events' }}
+              title="Your Top 50 is warming up"
+              body="Keep listening — your most-played songs will collect here."
+            />
+          )}
+        </>
+      ),
+    },
+  ];
 
-      {trending.status === 'loading' && (
-        <Animated.View style={styles.block} entering={sectionEntrance(3)}>
-          <SectionHeader
-            title={trendingTitle}
-            icon={{ ios: 'flame.fill', android: 'local_fire_department', web: 'local_fire_department' }}
-          />
-          <SkeletonShelf />
-        </Animated.View>
-      )}
+  if (trending.status !== 'ready' || trending.songs.length > 0) {
+    sections.push({
+      key: 'trending',
+      index: 3,
+      content: (
+        <>
+          {trending.status !== 'error' && (
+            <SectionHeader
+              title={trendingTitle}
+              icon={{ ios: 'flame.fill', android: 'local_fire_department', web: 'local_fire_department' }}
+            />
+          )}
+          {trending.status === 'loading' && <SkeletonShelf />}
+          {trending.status === 'error' && (
+            <ConnectionError error={trending.error} onRetry={trending.retry} />
+          )}
+          {trending.status === 'ready' && trending.songs.length > 0 && (
+            <ShelfList
+              data={trending.songs}
+              keyExtractor={(track) => track.id}
+              artworkOf={(track) => track.artwork}
+              renderItem={({ item }) => (
+                <TrackCard track={item} onPress={() => player.playTrack(item, { seedYouTube: true })} />
+              )}
+              itemSize={SQUARE_CARD_WIDTH}
+            />
+          )}
+        </>
+      ),
+    });
+  }
 
-      {trending.status === 'error' && (
-        <ConnectionError
-          entering={sectionEntrance(3)}
-          error={trending.error}
-          onRetry={trending.retry}
-        />
-      )}
-
-      {trending.status === 'ready' && trending.songs.length > 0 && (
-        <Animated.View style={styles.block} entering={sectionEntrance(3)}>
-          <SectionHeader
-            title={trendingTitle}
-            icon={{ ios: 'flame.fill', android: 'local_fire_department', web: 'local_fire_department' }}
-          />
-          <ShelfList
-            data={trending.songs}
-            keyExtractor={(track) => track.id}
-            artworkOf={(track) => track.artwork}
-            renderItem={({ item }) => (
-              <TrackCard track={item} onPress={() => player.playTrack(item, { seedYouTube: true })} />
-            )}
-            itemSize={SQUARE_CARD_WIDTH}
-          />
-        </Animated.View>
-      )}
-
-      <Animated.View style={styles.block} entering={sectionEntrance(4)}>
+  sections.push({
+    key: 'artists',
+    index: 4,
+    content: (
+      <>
         <SectionHeader
           title="Artists"
           caption="Voices you keep coming back to"
@@ -263,9 +267,15 @@ function HomeTabImpl({ language }: HomeTabProps) {
           language={languageCode}
           onPressArtist={(name) => router.push({ pathname: '/artist', params: { name } })}
         />
-      </Animated.View>
+      </>
+    ),
+  });
 
-      <Animated.View style={styles.block} entering={sectionEntrance(5)}>
+  sections.push({
+    key: 'favorites',
+    index: 5,
+    content: (
+      <>
         <SectionHeader
           title="Your Favourites"
           caption="Songs you loved"
@@ -288,12 +298,18 @@ function HomeTabImpl({ language }: HomeTabProps) {
             body="Tap the heart on any song and it will show up here."
           />
         )}
-      </Animated.View>
+      </>
+    ),
+  });
 
-      {/* Curated per-language playlists. Hidden entirely when the active
-          language has none, so a non-Telugu profile never sees a hollow shelf. */}
-      {moods.hasMoods && (
-        <Animated.View style={styles.block} entering={sectionEntrance(6)}>
+  // Curated per-language playlists. Hidden entirely when the active language
+  // has none, so a non-Telugu profile never sees a hollow shelf.
+  if (moods.hasMoods) {
+    sections.push({
+      key: 'moods',
+      index: 6,
+      content: (
+        <>
           <SectionHeader
             title="Mood-Based Playlists"
             caption="Curated playlists for your vibe"
@@ -312,12 +328,18 @@ function HomeTabImpl({ language }: HomeTabProps) {
           {moods.status === 'ready' && (
             <MoodPlaylists cards={moods.cards} onPressMood={openMood} />
           )}
-        </Animated.View>
-      )}
+        </>
+      ),
+    });
+  }
 
-      {/* Deliberately mixed-language — no filtering, so a regional hit from
-          any chart can surface here regardless of the chosen base language. */}
-      <Animated.View style={styles.block} entering={sectionEntrance(7)}>
+  // Deliberately mixed-language — no filtering, so a regional hit from any
+  // chart can surface here regardless of the chosen base language.
+  sections.push({
+    key: 'allTrending',
+    index: 7,
+    content: (
+      <>
         <SectionHeader
           title="Trending Songs — All Languages"
           icon={{ ios: 'globe', android: 'public', web: 'public' }}
@@ -339,12 +361,18 @@ function HomeTabImpl({ language }: HomeTabProps) {
             itemSize={SQUARE_CARD_WIDTH}
           />
         )}
-      </Animated.View>
+      </>
+    ),
+  });
 
-      {/* Bottom-most section per the layout spec — hidden entirely until the
-          user has saved something, so a fresh install shows no hollow row. */}
-      {savedPlaylists.length > 0 && (
-        <Animated.View style={styles.block} entering={sectionEntrance(8)}>
+  // Bottom-most section per the layout spec — hidden entirely until the user
+  // has saved something, so a fresh install shows no hollow row.
+  if (savedPlaylists.length > 0) {
+    sections.push({
+      key: 'saved',
+      index: 8,
+      content: (
+        <>
           <SectionHeader
             title="All Saved Playlists"
             icon={{ ios: 'bookmark.fill', android: 'bookmark', web: 'bookmark' }}
@@ -354,9 +382,64 @@ function HomeTabImpl({ language }: HomeTabProps) {
             onPressPlaylist={openSavedPlaylist}
             onPlayTrack={(track) => player.playTrack(track, { seedYouTube: true })}
           />
-        </Animated.View>
-      )}
-    </ScrollView>
+        </>
+      ),
+    });
+  }
+
+  const offline =
+    trending.status === 'error' &&
+    allTrending.status === 'error' &&
+    moods.status === 'error';
+
+  const renderSection = ({ item }: ListRenderItemInfo<HomeSection>) => (
+    <Animated.View style={styles.block} entering={sectionEntrance(item.index)}>
+      {item.content}
+    </Animated.View>
+  );
+
+  return (
+    <FlatList
+      data={sections}
+      keyExtractor={(item) => item.key}
+      renderItem={renderSection}
+      style={styles.scroll}
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      initialNumToRender={3}
+      maxToRenderPerBatch={3}
+      windowSize={3}
+      removeClippedSubviews
+      ItemSeparatorComponent={SectionSeparator}
+      ListHeaderComponent={
+        <View style={styles.header}>
+          {offline && (
+            <Animated.View style={styles.offline} entering={sectionEntrance(0)}>
+              <Text style={styles.offlineText}>
+                You appear to be offline — showing your saved library below.
+              </Text>
+            </Animated.View>
+          )}
+          <Animated.View entering={sectionEntrance(0)}>
+            <HeroCard fallbackTracks={heroTracks} />
+          </Animated.View>
+        </View>
+      }
+      refreshControl={
+        <RefreshControl
+          refreshing={trending.refreshing || allTrending.refreshing || moods.status === 'loading'}
+          onRefresh={() => {
+            haptics.light();
+            trending.refresh();
+            allTrending.refresh();
+            moods.refresh();
+          }}
+          tintColor={colors.accent}
+          colors={[colors.accent]}
+        />
+      }
+    />
   );
 }
 
@@ -372,7 +455,13 @@ const styles = StyleSheet.create({
     paddingTop: spacing.xs,
     // Clears the floating mini-player (56 px + 8 px inset) with a little air.
     paddingBottom: 96,
+  },
+  header: {
     gap: spacing.xl,
+    marginBottom: spacing.xl,
+  },
+  separator: {
+    height: spacing.xl,
   },
   block: {
     gap: 0,
