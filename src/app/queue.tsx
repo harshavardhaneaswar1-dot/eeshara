@@ -48,6 +48,14 @@ const REVEAL_STEP = 40;
 const REVEAL_DURATION = 200;
 
 /**
+ * Sortable.Flex mounts every child it is given, so a 2,000-song playlist used
+ * to create 2,000 live rows on open. Render a chunk first and let the user
+ * expand; the absolute indexes stay intact because the window always starts
+ * at zero and moveOrder receives the same positions.
+ */
+const QUEUE_RENDER_CHUNK = 250;
+
+/**
  * Delete exit: fade only, fast. The library default (300ms scale+fade)
  * lingers on the slot while the list is already sliding up into it, which
  * reads as the deleted row taking too long to clear.
@@ -67,7 +75,7 @@ const QUEUE_ITEM_EXITING: EntryExitAnimationFunction = () => {
  * down too. Nothing on the list may host a gesture handler — a page-wide one
  * swallows the ScrollView's touches and the list stops moving.
  *
- * Renders the FULL order (played + current + upcoming), not just the tail:
+ * Renders the order progressively (played + current + upcoming), not just the tail:
  *   order[i]        absolute position i — tap plays that track (playAt)
  *   i < upNextIndex played, dimmed, draggable, not swipeable
  *   i === upNextIndex playing, accent tint, draggable
@@ -90,6 +98,11 @@ export default function QueueScreen() {
   // as a flicker rather than a settle. (requestIdleCallback is the
   // replacement for the deprecated InteractionManager.)
   const [artworkReady, setArtworkReady] = useState(false);
+  const [renderLimit, setRenderLimit] = useState(QUEUE_RENDER_CHUNK);
+  const visibleOrder = useMemo(
+    () => order.slice(0, Math.min(order.length, renderLimit)),
+    [order, renderLimit],
+  );
   // The reveal timer outlives an idle callback the cleanup already cancels, so
   // it needs a handle of its own — without it every reorder left a ~680ms timer
   // pending that could still flip artworkReady on an unmounted screen.
@@ -257,8 +270,8 @@ export default function QueueScreen() {
               // Gaps add real height — without accounting for them the last
               // row clips once rowGap separates the cards.
               height={
-                order.length * QUEUE_ROW_HEIGHT +
-                Math.max(0, order.length - 1) * QUEUE_ROW_GAP
+                visibleOrder.length * QUEUE_ROW_HEIGHT +
+                Math.max(0, visibleOrder.length - 1) * QUEUE_ROW_GAP
               }
               rowGap={QUEUE_ROW_GAP}
               paddingHorizontal={spacing.sm}
@@ -285,7 +298,7 @@ export default function QueueScreen() {
                 // highlight follows by object identity.
                 moveOrder(fromIndex, toIndex);
               }}>
-              {order.map((item, index) => {
+              {visibleOrder.map((item, index) => {
                 const isCurrent = index === upNextIndex;
                 const isPlayed = index < upNextIndex;
                 const isUpcoming = !isPlayed && !isCurrent;
@@ -322,6 +335,22 @@ export default function QueueScreen() {
             </Sortable.Flex>
 
             <View style={styles.footer}>
+              {order.length > visibleOrder.length && (
+                <PressableScale
+                  onPress={() => {
+                    haptics.light();
+                    setRenderLimit((limit) =>
+                      Math.min(order.length, limit + QUEUE_RENDER_CHUNK),
+                    );
+                  }}
+                  style={styles.showMoreButton}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Show more queue songs, ${order.length - visibleOrder.length} remaining`}>
+                  <Text style={styles.showMoreText}>
+                    Show {Math.min(QUEUE_RENDER_CHUNK, order.length - visibleOrder.length)} more
+                  </Text>
+                </PressableScale>
+              )}
               <PressableScale
                 onPress={() => {
                   haptics.medium();
@@ -422,7 +451,20 @@ const styles = StyleSheet.create({
   },
   footer: {
     alignItems: 'center',
+    gap: spacing.sm,
     paddingTop: spacing.lg,
+  },
+  showMoreButton: {
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.glass,
+  },
+  showMoreText: {
+    ...type.label,
+    color: colors.accent,
   },
   clearButton: {
     flexDirection: 'row',

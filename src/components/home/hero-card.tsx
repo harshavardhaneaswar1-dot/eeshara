@@ -81,7 +81,7 @@ export function HeroCard({ fallbackTracks = [] }: HeroCardProps) {
       tracks={picks}
       onPlay={(picked) => {
         haptics.medium();
-        playTrack(picked, { seedYouTube: true });
+        playTrack(picked, { withRecommendations: false });
       }}
     />
   );

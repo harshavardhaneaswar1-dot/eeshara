@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { memo, useMemo, type ReactNode } from 'react';
+import { memo, useCallback, useMemo, type ReactNode } from 'react';
 import {
   FlatList,
   RefreshControl,
@@ -21,6 +21,10 @@ import { SectionHeader } from '@/components/home/section-header';
 import { ShelfList } from '@/components/home/shelf';
 import { SkeletonShelf } from '@/components/home/skeleton-shelf';
 import { colors, motion, spacing, type } from '@/constants/tokens';
+import { getPlaylistTracks } from '@/api/jiosaavn';
+import { getYouTubePlaylist } from '@/api/youtube';
+import type { Track } from '@/api/types';
+import { useToast } from '@/components/toast';
 import { useAllTrendingSongs } from '@/hooks/use-all-trending';
 import { useLanguageTrendingSongs } from '@/hooks/use-language-trending';
 import type { MoodCard } from '@/hooks/use-mood-playlists';
@@ -113,6 +117,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
   // Home's busiest screen: it renders nine shelves. Reading only the action and
   // queue slices keeps the 1 Hz transport tick from re-rendering every card.
   const player = usePlayerActions();
+  const toast = useToast();
   const { history } = usePlayerQueue();
   const { topTracks, distinctTracks } = usePlayStats();
   const { favorites } = useFavorites();
@@ -157,6 +162,25 @@ function HomeTabImpl({ language }: HomeTabProps) {
     });
   };
 
+  const playSavedPlaylist = useCallback(async (playlist: SavedPlaylist, track: Track) => {
+    try {
+      const full =
+        playlist.source === 'youtube'
+          ? (await getYouTubePlaylist(playlist.refId, 1000)).tracks
+          : (await getPlaylistTracks(playlist.refId)).tracks;
+      if (full.length === 0) {
+        haptics.light();
+        toast('No songs to play.');
+        return;
+      }
+      const index = full.findIndex((t) => t.id === track.id);
+      player.playFromList(full, index >= 0 ? index : 0);
+    } catch {
+      haptics.light();
+      toast('Could not load the playlist.');
+    }
+  }, [player, toast]);
+
   // Sections are FlatList items, not ScrollView children: shelves outside the
   // window now unmount instead of every card on Home staying decoded for the
   // whole session. The hero stays in the header (it is always the top item).
@@ -177,7 +201,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
           {history.length > 0 ? (
             <HistoryShelf
               tracks={history.slice(0, 12)}
-              onPlay={(track) => player.playTrack(track, { seedYouTube: true })}
+              onPlay={(track) => player.playTrack(track, { withRecommendations: false })}
             />
           ) : (
             <EmptyBlock
@@ -205,7 +229,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
               keyExtractor={(track) => track.id}
               artworkOf={(track) => track.artwork}
               renderItem={({ item }) => (
-                <TrackCard track={item} onPress={() => player.playTrack(item, { seedYouTube: true })} />
+                <TrackCard track={item} onPress={() => player.playTrack(item, { withRecommendations: false })} />
               )}
               itemSize={SQUARE_CARD_WIDTH}
             />
@@ -243,7 +267,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
               keyExtractor={(track) => track.id}
               artworkOf={(track) => track.artwork}
               renderItem={({ item }) => (
-                <TrackCard track={item} onPress={() => player.playTrack(item, { seedYouTube: true })} />
+                <TrackCard track={item} onPress={() => player.playTrack(item, { withRecommendations: false })} />
               )}
               itemSize={SQUARE_CARD_WIDTH}
             />
@@ -287,7 +311,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
             keyExtractor={(track) => track.id}
             artworkOf={(track) => track.artwork}
             renderItem={({ item }) => (
-              <TrackCard track={item} onPress={() => player.playTrack(item, { seedYouTube: true })} />
+              <TrackCard track={item} onPress={() => player.playTrack(item, { withRecommendations: false })} />
             )}
             itemSize={SQUARE_CARD_WIDTH}
           />
@@ -356,7 +380,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
             keyExtractor={(track) => track.id}
             artworkOf={(track) => track.artwork}
             renderItem={({ item }) => (
-              <TrackCard track={item} onPress={() => player.playTrack(item, { seedYouTube: true })} />
+              <TrackCard track={item} onPress={() => player.playTrack(item, { withRecommendations: false })} />
             )}
             itemSize={SQUARE_CARD_WIDTH}
           />
@@ -380,7 +404,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
           <SavedPlaylistsShelf
             playlists={savedPlaylists}
             onPressPlaylist={openSavedPlaylist}
-            onPlayTrack={(track) => player.playTrack(track, { seedYouTube: true })}
+            onPlayTrack={playSavedPlaylist}
           />
         </>
       ),

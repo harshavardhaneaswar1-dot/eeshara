@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import { clearApiKeys } from '@/state/api-keys';
 import { downloadsDir } from '@/state/download-index';
+import { resetMemorySnapshot } from '@/state/memory';
 import { resetPreferencesSnapshots } from '@/state/preferences';
 
 const PREFIX = '@music';
@@ -44,6 +46,12 @@ export async function resetAppData(): Promise<void> {
     }
   }
   resetPreferencesSnapshots();
+  resetMemorySnapshot();
+  try {
+    await clearApiKeys();
+  } catch {
+    // SecureStore cleanup is best-effort — the navigation still happens
+  }
   try {
     const keys = await AsyncStorage.getAllKeys();
     const ours = keys.filter((key) => key.startsWith(PREFIX));

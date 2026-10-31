@@ -10,6 +10,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { AppState } from 'react-native';
 
 import { resolveStreamUrl } from '@/api/stream';
 import type { Track } from '@/api/types';
@@ -17,7 +18,16 @@ import { getYouTubeRelatedForTrack } from '@/api/youtube';
 import { useFavorites } from '@/state/favorites';
 import { addPlayHistory, clearPlayHistory, loadPlayHistory } from '@/state/play-history';
 import { usePlayStats } from '@/state/play-stats';
-import { getLanguage, languageLabel } from '@/state/preferences';
+import {
+  clearPlayerSession,
+  loadPlayerPosition,
+  loadPlayerQueue,
+  loadPlayerSession,
+  savePlayerPosition,
+  savePlayerQueue,
+  savePlayerSession,
+} from '@/state/player-session';
+import { getAutoplay, getLanguage, languageLabel } from '@/state/preferences';
 import { registerReset } from '@/state/reset';
 import { dedupeTracks, normalizeText } from '@/utils/track-text';
 import {
@@ -34,6 +44,12 @@ const MAX_RECS = 25;
 
 /** Ask for a few extra YouTube rows so filtering still leaves a full queue. */
 const RELATED_FETCH_LIMIT = 30;
+
+/** Distance between resumable-position writes while audio is playing. */
+const POSITION_SAVE_INTERVAL_MS = 5000;
+
+/** Coalesce queue/mode writes so a drag can't serialize the order mid-move. */
+const SESSION_SAVE_DEBOUNCE_MS = 350;
 
 /** Clearly non-song rows that occasionally appear in a YouTube Music mix. */
 const RELATED_NON_SONG =
@@ -199,21 +215,20 @@ function mergeRelatedRecommendations(seed: Track, local: Track[], related: Track
 
 /**
  * Offline recommendations for a seed track, ranked from local signals only:
- * same-artist tracks first (favorites, then most-played, then recent), then
- * same-album tracks, then everything else. Deduped by id, seed excluded,
- * capped. Deterministic — no network, no shuffle.
+ * same-artist tracks first (favorites, then recent), then same-album tracks,
+ * then everything else. Deduped by id, seed excluded, capped. Deterministic —
+ * no network, no shuffle.
+ *
+ * Deliberately excludes the all-time Top 50: playing one song must not dump
+ * the user's entire most-played shelf into the queue. The YouTube related mix
+ * supplies the discovery tail instead.
  */
-function buildRecommendations(
-  seed: Track,
-  favorites: Track[],
-  topTracks: Track[],
-  history: Track[],
-): Track[] {
+function buildRecommendations(seed: Track, favorites: Track[], history: Track[]): Track[] {
   const seen = new Set<string>([seed.id]);
   const sameArtist: Track[] = [];
   const sameAlbum: Track[] = [];
   const rest: Track[] = [];
-  for (const track of [...favorites, ...topTracks, ...history]) {
+  for (const track of [...favorites, ...history]) {
     if (seen.has(track.id)) continue;
     seen.add(track.id);
     if (sameArtistName(track.artist, seed.artist)) sameArtist.push(track);
@@ -287,16 +302,36 @@ const LOCK_SCREEN_OPTIONS = {
  * display playback progress.
  */
 
+/** One-shot live read for chat tools. Reading refs keeps Home off the 1 Hz
+ *  transport slice while still answering "what is playing?" accurately. */
+export type PlayerSnapshot = {
+  current: Track | null;
+  isPlaying: boolean;
+  phase: PlayerPhase;
+  position: number;
+  duration: number;
+  queue: Track[];
+  currentIndex: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+};
+
 /** Every callback the player exposes. Identity is stable across renders. */
 type PlayerActions = {
+  /** Live snapshot for chat/tools; does not subscribe to transport state. */
+  getState: () => PlayerSnapshot;
   /** Fresh selection: starts the track and builds its queue. Every source
-   *  also loads the related mix unless `seedYouTube` is false. */
-  playTrack: (track: Track, opts?: { seedYouTube?: boolean }) => void;
+   *  also loads the related mix unless `seedYouTube` is false. Pass
+   *  `withRecommendations: false` to queue only the tapped track (no local
+   *  recommendations, no related mix) — used by Home manual taps. */
+  playTrack: (track: Track, opts?: { seedYouTube?: boolean; withRecommendations?: boolean }) => void;
   playFromList: (list: Track[], index: number) => void;
   /** Reorder two slots by ABSOLUTE order positions. The current song follows
    *  by object identity, so the highlight can't detach. */
   moveOrder: (from: number, to: number) => void;
   togglePlay: () => void;
+  pause: () => void;
+  resume: () => void;
   stop: () => void;
   next: () => void;
   previous: () => void;
@@ -309,6 +344,8 @@ type PlayerActions = {
   addToQueue: (track: Track) => boolean;
   /** Insert straight after the current song. False if already in the order. */
   playNext: (track: Track) => boolean;
+  /** Add several tracks in order, skipping duplicates. Returns the count added. */
+  queueTracks: (tracks: Track[], position: 'next' | 'end') => number;
   /** Drop one upcoming track — resolved by id at call time. */
   removeFromQueue: (track: Track) => void;
   clearQueue: () => void;
@@ -385,13 +422,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [sleepUntil, setSleepUntil] = useState<number | null>(null);
   const [sleepEndOfTrack, setSleepEndOfTrackState] = useState(false);
   const [volume, setVolumeState] = useState(1);
+  // Restored-from-disk position, held until the stream is actually loaded.
+  // `null` means there is no resume pending (or a source is live).
+  const [resumePosition, setResumePosition] = useState<number | null>(null);
   // PlayStatsProvider and FavoritesProvider both wrap this provider in the
   // root layout, so play recording and the favorites list are available here
   // without the player needing to know how they are stored.
-  const { recordPlay, topTracks } = usePlayStats();
+  const { recordPlay } = usePlayStats();
   const { favorites } = useFavorites();
   const seqRef = useRef(0);
   const trackRef = useRef<Track | null>(null);
+  // Mirror of the phase state for getState(). Kept in a ref so the snapshot
+  // callback can stay identity-stable and avoid a render dependency.
+  const phaseRef = useRef<PlayerPhase>('idle');
   // Internal play order: [current, ...upNext]. Rebuilt on every playTrack,
   // stepped by next()/previous() — the only navigation model left.
   const listRef = useRef<Track[]>([]);
@@ -432,6 +475,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // leaves their order alone instead of replacing the tail.
   const queueTouchedRef = useRef(false);
 
+  // Resume-before-load mirrors `resumePosition` for callbacks that must not
+  // depend on render state (seek, background flush, togglePlay).
+  const resumePositionRef = useRef<number | null>(null);
+  // The saved session is one-shot: the mount effect reads and deletes it, then
+  // writes stay off until playback/queue activity or a background flush. That
+  // keeps a restore from immediately re-saving what it just consumed.
+  const sessionReadyRef = useRef(false);
+  const sessionSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const positionSaveAtRef = useRef(0);
+  const wasPlayingRef = useRef(false);
+  // The exact queue array known to be on disk. Arrays are replaced, never
+  // mutated, so identity lets a skip skip the big queue write entirely.
+  const savedOrderRef = useRef<Track[] | null>(null);
+  // Decoded media length. YouTube rows carry duration 0 in their metadata, so
+  // the resume record also stores the real length seen by the player. That
+  // keeps the restored progress bar useful before the stream is loaded.
+  const durationRef = useRef(0);
+
   const stopFlowWatch = useCallback(() => {
     if (flowTimerRef.current !== null) {
       clearInterval(flowTimerRef.current);
@@ -439,13 +500,99 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  // Persistence helpers read refs, not render state: they run from timers and
+  // AppState callbacks that can fire between commits, and the 1 Hz status tick
+  // must not turn into a React dependency.
+  const persistQueue = useCallback(() => {
+    if (!sessionReadyRef.current) return;
+    const list = listRef.current;
+    if (list.length === 0) return;
+    if (savedOrderRef.current === list) return;
+    savedOrderRef.current = list;
+    savePlayerQueue({
+      version: 1,
+      savedAt: Date.now(),
+      order: list,
+    }).catch(() => {
+      // Let the next save retry — but only if no newer queue was queued while
+      // this write was in flight.
+      if (savedOrderRef.current === list) savedOrderRef.current = null;
+    });
+  }, []);
+
+  const persistSession = useCallback(() => {
+    if (!sessionReadyRef.current) return;
+    const current = trackRef.current;
+    const list = listRef.current;
+    if (!current || list.length === 0) return;
+    // indexRef is authoritative and survives duplicate ids in a playlist;
+    // findIndex is only the fallback when a ref and the live order disagree.
+    const at = indexRef.current;
+    const index =
+      at >= 0 && at < list.length && list[at]?.id === current.id
+        ? at
+        : list.findIndex((item) => item.id === current.id);
+    if (index < 0) return;
+    savePlayerSession({
+      version: 1,
+      savedAt: Date.now(),
+      index,
+      trackId: current.id,
+      shuffle: shuffleRef.current,
+      repeat: repeatRef.current,
+    }).catch(() => {
+      // session persistence is best-effort
+    });
+  }, []);
+
+  const persistPosition = useCallback((seconds?: number) => {
+    if (!sessionReadyRef.current) return;
+    const current = trackRef.current;
+    if (!current) return;
+    const at =
+      seconds ??
+      resumePositionRef.current ??
+      (statusRef.current.seq !== null ? statusRef.current.currentTime : 0);
+    savePlayerPosition({
+      savedAt: Date.now(),
+      trackId: current.id,
+      position: Math.max(at, 0),
+      duration: Math.max(durationRef.current, 0),
+    }).catch(() => {
+      // position persistence is best-effort
+    });
+  }, []);
+
+  /**
+   * Re-arms persistence after the consume-on-launch restore. The first real
+   * interaction must write the queue again, not just the position — otherwise
+   * a seek followed by a force-close would leave a position with no playlist.
+   * `persistQueue` itself skips the write when the order is unchanged, so a
+   * normal skip only updates the tiny cursor.
+   */
+  const markSessionActive = useCallback(() => {
+    sessionReadyRef.current = true;
+    persistQueue();
+    persistSession();
+    persistPosition();
+  }, [persistQueue, persistSession, persistPosition]);
+
   useEffect(() => {
     // Drop ticks while no source is armed for the current epoch — they belong
     // to the previous track and would resurrect the position startTrack reset.
     if (statusRef.current.seq === null) return;
     const seq = seqRef.current;
     statusRef.current = { seq, playing: status.playing, currentTime: status.currentTime };
-  }, [status.playing, status.currentTime]);
+    // The real media length arrives after the source loads. Read it here, not
+    // in a `[status.duration]` effect: two consecutive tracks can have the
+    // same length, so the dependency alone would miss the second one after
+    // startTrack resets durationRef to the row metadata (0 for YouTube).
+    if (status.duration > 0) durationRef.current = status.duration;
+  }, [status.playing, status.currentTime, status.duration]);
+
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
 
   // The notification shows 00:00 until media3 knows the duration. `play()`
   // resolves before buffering finishes, so the real length only appears on a
@@ -489,6 +636,158 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // Consume the saved session once per launch: read all three records, restore
+  // the queue/current row/saved second, then delete the keys. Writes stay off
+  // until playback, a seek, a queue edit, or a background flush (see
+  // markSessionActive), so a restore never immediately re-creates the file it
+  // just consumed.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const [queue, session, savedPosition] = await Promise.all([
+        loadPlayerQueue(),
+        loadPlayerSession(),
+        loadPlayerPosition(),
+      ]);
+      if (cancelled) return;
+      // The user beat the disk read (or playback was already live): their
+      // fresh state wins. Don't clear here — a new write could be racing in.
+      if (trackRef.current !== null || listRef.current.length > 0) return;
+      if (!queue || !session) {
+        void clearPlayerSession();
+        return;
+      }
+      // The cursor may point past a queue save that lost the race; resolve the
+      // current row by id first so a lagging queue write can't start the wrong
+      // song.
+      const index =
+        queue.order[session.index]?.id === session.trackId
+          ? session.index
+          : queue.order.findIndex((item) => item.id === session.trackId);
+      if (index < 0) {
+        void clearPlayerSession();
+        return;
+      }
+      const current = queue.order[index];
+      const savedRecord =
+        savedPosition && savedPosition.trackId === current.id ? savedPosition : null;
+      const saved = savedRecord?.position ?? 0;
+      // YouTube rows carry duration 0 until the stream loads. The saved record
+      // holds the decoded length, which restores a usable progress bar and the
+      // end-of-track guard before the first play.
+      const restorableDuration =
+        current.duration > 0 ? current.duration : (savedRecord?.duration ?? 0);
+      const restoredTrack =
+        restorableDuration > 0 && current.duration <= 0
+          ? { ...current, duration: restorableDuration }
+          : current;
+      // Put that same object in the live order. Queue drags re-anchor the
+      // playing index with `indexOf(track)`, so the current row must be the
+      // exact object the player holds — a clone only in trackRef would read as
+      // missing after the first reorder.
+      const restoredOrder = queue.order.slice();
+      restoredOrder[index] = restoredTrack;
+      // A position at the very end would finish the song on the first tick.
+      const resumable =
+        restorableDuration > 0 && saved >= restorableDuration - 1 ? 0 : saved;
+
+      durationRef.current = restorableDuration;
+      trackRef.current = restoredTrack;
+      listRef.current = restoredOrder;
+      indexRef.current = index;
+      shuffleRef.current = session.shuffle;
+      repeatRef.current = session.repeat;
+      resumePositionRef.current = resumable;
+      // The stored queue is about to be deleted, so nothing is "already on
+      // disk" until the next interaction writes it back.
+      savedOrderRef.current = null;
+      setTrack(restoredTrack);
+      setOrder(restoredOrder);
+      setUpNext(restoredOrder.slice(index + 1));
+      setUpNextIndex(index);
+      setShuffleState(session.shuffle);
+      setRepeat(session.repeat);
+      setResumePosition(resumable);
+      setPhase('ready');
+      setError(null);
+
+      // The stored copy has been consumed. A fresh write starts when the user
+      // plays/seeks/edits (or when the app backgrounds).
+      void clearPlayerSession();
+    })().catch(() => {
+      // A failed read must not stop the app from starting empty.
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // The queue is the big record, so it is written on queue edits only, after
+  // a short debounce (a drag commits once). Cursor/mode changes never touch
+  // this key.
+  useEffect(() => {
+    if (!sessionReadyRef.current) return;
+    if (order.length === 0) return;
+    if (sessionSaveTimerRef.current !== null) {
+      clearTimeout(sessionSaveTimerRef.current);
+    }
+    sessionSaveTimerRef.current = setTimeout(() => {
+      sessionSaveTimerRef.current = null;
+      persistQueue();
+    }, SESSION_SAVE_DEBOUNCE_MS);
+    return () => {
+      if (sessionSaveTimerRef.current !== null) {
+        clearTimeout(sessionSaveTimerRef.current);
+        sessionSaveTimerRef.current = null;
+      }
+    };
+  }, [order, persistQueue]);
+
+  // Cursor/mode writes are tiny. The action callbacks already write them, but
+  // this catches state changes that arrive from effects (e.g. the late related
+  // mix) without paying for a queue rewrite.
+  useEffect(() => {
+    if (!sessionReadyRef.current || !track || order.length === 0) return;
+    persistSession();
+  }, [upNextIndex, shuffle, repeat, track, order.length, persistSession]);
+
+  // The position is tiny and lives on its own key, so it can be written much
+  // more often than the queue. One write per 5 s bounds a force-close loss to
+  // a few seconds without churning storage every tick.
+  useEffect(() => {
+    if (!track || phase !== 'ready' || resumePosition !== null) return;
+    if (!sessionReadyRef.current) return;
+    const now = Date.now();
+    if (now - positionSaveAtRef.current < POSITION_SAVE_INTERVAL_MS) return;
+    positionSaveAtRef.current = now;
+    // Read through statusRef: the sync effect above drops ticks from the old
+    // source while the new one is loading, and runs before this one.
+    persistPosition();
+  }, [status.currentTime, track, phase, resumePosition, persistPosition]);
+
+  // Pause is a high-value save point: the user may force-close from recents
+  // right after pausing, and a pause is also what precedes most app exits.
+  useEffect(() => {
+    const wasPlaying = wasPlayingRef.current;
+    wasPlayingRef.current = status.playing;
+    if (!wasPlaying || status.playing || !track) return;
+    if (resumePositionRef.current !== null) return;
+    // statusRef was refreshed by the sync effect above, so this is the exact
+    // pause second even if the pause came from a notification.
+    persistPosition();
+  }, [status.playing, track, persistPosition]);
+
+  // Backgrounding is the last reliable JS moment before Android may kill the
+  // process. A no-op on a fresh install; after a restore it re-arms saving so
+  // even an untouched session survives being closed again.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') return;
+      markSessionActive();
+    });
+    return () => subscription.remove();
+  }, [markSessionActive]);
+
   useEffect(() => {
     setAudioModeAsync({
       playsInSilentMode: true,
@@ -521,11 +820,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Starts playback of one track without touching the play order.
   // playTrack/next()/previous() own the list; this owns the audio.
   const startTrack = useCallback(
-    (next: Track) => {
-      // TEMP DIAGNOSTIC: see the remote-control listener below.
-      console.log('[remote] startTrack called', JSON.stringify({ title: next.title }));
+    (next: Track, opts?: { position?: number }) => {
+      if (__DEV__) {
+        console.log('[remote] startTrack called', JSON.stringify({ title: next.title }));
+      }
       const seq = ++seqRef.current;
+      // Only a restored session passes a position. Cleared before the write
+      // below so a failed source doesn't leave the next Play resuming again.
+      const startAt = opts?.position !== undefined ? Math.max(opts.position, 0) : 0;
       trackRef.current = next;
+      durationRef.current = next.duration > 0 ? next.duration : 0;
+      resumePositionRef.current = null;
+      setResumePosition(null);
       setTrack(next);
       setPhase('loading');
       setError(null);
@@ -534,6 +840,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       // (seq: null) so the sync effect keeps dropping the previous song's ticks
       // until the new source is really in place.
       statusRef.current = { seq: null, playing: false, currentTime: 0 };
+      // Re-arm the one-shot session immediately: a force-close while the
+      // stream is still resolving must still remember this selection.
+      markSessionActive();
       // Superseded stall timeouts must never fire into the new song.
       if (stallTimerRef.current !== null) {
         clearTimeout(stallTimerRef.current);
@@ -598,8 +907,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         resolveStreamUrl(next, { refresh: stallAttempt > 0 })
           .then((info) => {
             if (seq !== seqRef.current) return;
+            // The stream resolver knows the real length even when the row's
+            // metadata does not (YouTube rows often arrive with duration 0).
+            // Seed it before loading so a resume seek and an immediate pause
+            // both use the true length.
+            const streamDuration = info.duration > 0 ? info.duration : next.duration;
+            if (streamDuration > 0) durationRef.current = streamDuration;
             return Promise.resolve()
               .then(() => player.replace(info.url))
+              .then(() => {
+                if (startAt <= 0) return;
+                const at =
+                  streamDuration > 0
+                    ? Math.min(startAt, Math.max(streamDuration - 1, 0))
+                    : startAt;
+                return player.seekTo(at).catch(() => {
+                  // A failed seek must not block playback from 0:00.
+                });
+              })
               .then(() => player.play())
               .then(() => {
                 if (seq !== seqRef.current) return;
@@ -664,7 +989,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
       attemptStart(0);
     },
-    [player, recordPlay, stopFlowWatch],
+    [markSessionActive, player, recordPlay, stopFlowWatch],
   );
 
   // Fresh selection: the order becomes [track, ...recommendations].
@@ -675,12 +1000,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // once the user has edited the queue, skipped, or picked another song.
   // `seedYouTube: false` opts a caller out of the network mix.
   const playTrack = useCallback(
-    (next: Track, opts?: { seedYouTube?: boolean }) => {
-      const base = buildRecommendations(next, favorites, topTracks, history);
+    (next: Track, opts?: { seedYouTube?: boolean; withRecommendations?: boolean }) => {
+      const withRecs = opts?.withRecommendations !== false;
+      const base = withRecs ? buildRecommendations(next, favorites, history) : [];
       const request = ++relatedTokenRef.current;
       queueTouchedRef.current = false;
       unshuffledRef.current = null;
-      const recs = shuffleRef.current && base.length > 1 ? shuffleTracks(base) : base;
+      const recs = withRecs && shuffleRef.current && base.length > 1 ? shuffleTracks(base) : base;
       listRef.current = [next, ...recs];
       setOrder([next, ...recs]);
       indexRef.current = 0;
@@ -688,7 +1014,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setUpNextIndex(0);
       startTrack(next);
 
-      if (opts?.seedYouTube === false) return;
+      if (!withRecs || opts?.seedYouTube === false || !getAutoplay()) return;
       getYouTubeRelatedForTrack(next, RELATED_FETCH_LIMIT)
         .then((related) => {
           if (request !== relatedTokenRef.current) return;
@@ -713,52 +1039,61 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           // Keep the local recommendations when the mix is unavailable.
         });
     },
-    [favorites, topTracks, history, startTrack],
+    [favorites, history, startTrack],
   );
 
   // A song inside an explicit list (playlist, artist top tracks): the queue
-  // becomes that list from the tapped index, the way Spotify/Apple Music
-  // behave — not the tapped song plus unrelated recommendations.
+  // becomes that whole list with playback starting at the tapped index, so
+  // every track above the tap stays reachable — Previous walks up through
+  // them and the queue page can show the full playlist, not just its tail.
   const playFromList = useCallback(
     (list: Track[], index: number) => {
       if (list.length === 0) return;
       relatedTokenRef.current += 1;
       queueTouchedRef.current = true;
       const from = index >= 0 && index < list.length ? index : 0;
-      const rest = list.slice(from);
       unshuffledRef.current = null;
-      let ordered = rest;
-      if (shuffleRef.current && rest.length > 1) {
-        ordered = [...rest.slice(0, 1)];
-        const tail = [...rest.slice(1)];
-        for (let i = tail.length - 1; i > 0; i -= 1) {
+      let ordered = list;
+      let startIndex = from;
+      if (shuffleRef.current && list.length > 1) {
+        // Start with the tapped song, then shuffle everything else — tracks
+        // above the tap included, so shuffle never drops part of the list.
+        const pool = [...list.slice(0, from), ...list.slice(from + 1)];
+        for (let i = pool.length - 1; i > 0; i -= 1) {
           const j = Math.floor(Math.random() * (i + 1));
-          const swap = tail[i];
-          tail[i] = tail[j];
-          tail[j] = swap;
+          const swap = pool[i];
+          pool[i] = pool[j];
+          pool[j] = swap;
         }
-        ordered = [ordered[0], ...tail];
+        ordered = [list[from], ...pool];
+        startIndex = 0;
       }
       listRef.current = ordered;
       setOrder(ordered);
-      indexRef.current = 0;
-      setUpNext(ordered.slice(1));
-      setUpNextIndex(0);
-      startTrack(ordered[0]);
+      indexRef.current = startIndex;
+      setUpNext(ordered.slice(startIndex + 1));
+      setUpNextIndex(startIndex);
+      startTrack(ordered[startIndex]);
     },
     [startTrack],
   );
 
   const next = useCallback(() => {
-    // TEMP DIAGNOSTIC: see the remote-control listener above.
-    console.log('[remote] next() called', JSON.stringify({ idx: indexRef.current, listLen: listRef.current.length, hasTarget: Boolean(listRef.current[indexRef.current + 1]) }));
+    if (__DEV__) {
+      console.log(
+        '[remote] next() called',
+        JSON.stringify({
+          idx: indexRef.current,
+          listLen: listRef.current.length,
+          hasTarget: Boolean(listRef.current[indexRef.current + 1]),
+        }),
+      );
+    }
     const at = indexRef.current + 1;
     const target = listRef.current[at];
     // End of recommendations: stop rather than loop or replay.
     if (!target) {
-      // TEMP DIAGNOSTIC: distinguishes "event never arrived" from "arrived but
-      // there was nothing to step to".
-      console.log('[remote] next() reached END OF LIST -> pausing');
+      if (__DEV__) console.log('[remote] next() reached END OF LIST -> pausing');
       player.pause();
       return;
     }
@@ -783,10 +1118,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         return;
       }
     }
+    // At the head of a restored session there is no source to seek yet;
+    // rewind the remembered position instead of doing nothing.
+    if (resumePositionRef.current !== null) {
+      resumePositionRef.current = 0;
+      setResumePosition(0);
+      markSessionActive();
+      return;
+    }
     player.seekTo(0).catch(() => {
       // seek is best-effort
     });
-  }, [player, startTrack]);
+  }, [markSessionActive, player, startTrack]);
 
   // Jump to a queued track. Position resolves by id against the live order at
   // call time — queue rows hold track objects, not indices, so their props
@@ -829,7 +1172,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     indexRef.current = Math.max(at, 0);
     setUpNext(nextList.slice(indexRef.current + 1));
     setUpNextIndex(indexRef.current);
-  }, []);
+    markSessionActive();
+  }, [markSessionActive]);
 
   // Single verbatim commit: splice the live order, re-anchor the playing
   // index by object identity, sync state once. No copies, no handover.
@@ -850,7 +1194,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     indexRef.current = Math.max(at, 0);
     setUpNext(nextList.slice(indexRef.current + 1));
     setUpNextIndex(indexRef.current);
-  }, []);
+    markSessionActive();
+  }, [markSessionActive]);
 
   // Append a track to the end of the play order. With nothing playing yet it
   // seeds the list without auto-playing; the first playTrack rebuilds it.
@@ -867,14 +1212,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setOrder([track]);
       setUpNext([]);
       setUpNextIndex(0);
+      markSessionActive();
       return true;
     }
     const nextList = [...list, track];
     listRef.current = nextList;
     setOrder(nextList);
     setUpNext(nextList.slice(indexRef.current + 1));
+    markSessionActive();
     return true;
-  }, []);
+  }, [markSessionActive]);
 
   // Insert a track immediately after the current one (plays next). Same
   // duplicate rule as addToQueue — re-queuing a track already in the order is a
@@ -889,6 +1236,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setOrder([track]);
       setUpNext([]);
       setUpNextIndex(0);
+      markSessionActive();
       return true;
     }
     const insertAt = indexRef.current + 1;
@@ -896,8 +1244,44 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     listRef.current = nextList;
     setOrder(nextList);
     setUpNext(nextList.slice(indexRef.current + 1));
+    markSessionActive();
     return true;
-  }, []);
+  }, [markSessionActive]);
+
+  // Bulk version for a chat-queued playlist: one state commit instead of one
+  // per track. Input order is preserved; duplicates against the live order (and
+  // within the input) are skipped.
+  const queueTracks = useCallback((tracks: Track[], position: 'next' | 'end'): number => {
+    const list = listRef.current;
+    const seen = new Set(list.map((t) => t.id));
+    const additions = tracks.filter((track) => {
+      if (seen.has(track.id)) return false;
+      seen.add(track.id);
+      return true;
+    });
+    if (additions.length === 0) return 0;
+    relatedTokenRef.current += 1;
+    queueTouchedRef.current = true;
+    if (list.length === 0) {
+      listRef.current = additions;
+      setOrder(additions);
+      setUpNext([]);
+      setUpNextIndex(0);
+      markSessionActive();
+      return additions.length;
+    }
+    const insertAt = position === 'next' ? indexRef.current + 1 : list.length;
+    const nextList = [
+      ...list.slice(0, insertAt),
+      ...additions,
+      ...list.slice(insertAt),
+    ];
+    listRef.current = nextList;
+    setOrder(nextList);
+    setUpNext(nextList.slice(indexRef.current + 1));
+    markSessionActive();
+    return additions.length;
+  }, [markSessionActive]);
 
   // Drop one upcoming track. Position resolves by id against the live order
   // at removal time (a row may have shifted since it rendered), and anything
@@ -912,7 +1296,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     listRef.current = nextList;
     setOrder(nextList);
     setUpNext(nextList.slice(indexRef.current + 1));
-  }, []);
+    markSessionActive();
+  }, [markSessionActive]);
 
   // Keep the current track, drop everything after it.
   const clearQueue = useCallback(() => {
@@ -931,7 +1316,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     indexRef.current = 0;
     setUpNext([]);
     setUpNextIndex(0);
-  }, []);
+    markSessionActive();
+  }, [markSessionActive]);
+
+  // Chat reads this on demand instead of subscribing Home to the transport
+  // context. Everything comes from refs, so the callback never changes identity
+  // and a snapshot is always current even between renders.
+  const getState = useCallback((): PlayerSnapshot => ({
+    current: trackRef.current,
+    isPlaying: statusRef.current.playing,
+    phase: phaseRef.current,
+    position: statusRef.current.currentTime,
+    duration: durationRef.current || trackRef.current?.duration || 0,
+    queue: [...listRef.current],
+    currentIndex: indexRef.current,
+    shuffle: shuffleRef.current,
+    repeat: repeatRef.current,
+  }), []);
 
   // Absolute shuffle state. The notification's shuffle button is a real player
   // command (`setShuffleModeEnabled`), so it sends a SET rather than a toggle —
@@ -965,7 +1366,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     indexRef.current = 0;
     setUpNext(listRef.current.slice(1));
     setUpNextIndex(0);
-  }, []);
+    markSessionActive();
+  }, [markSessionActive]);
 
   const toggleShuffle = useCallback(() => {
     setShuffle(!shuffleRef.current);
@@ -974,11 +1376,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Absolute repeat mode. The notification's repeat button is a real player
   // command (`setRepeatModeEnabled`), so it sends a SET rather than a toggle —
   // cycling on every press would drift from the mode Android just applied.
-  const setRepeatMode = useCallback((mode: RepeatMode) => {
-    if (mode === repeatRef.current) return;
-    repeatRef.current = mode;
-    setRepeat(mode);
-  }, []);
+  const setRepeatMode = useCallback(
+    (mode: RepeatMode) => {
+      if (mode === repeatRef.current) return;
+      repeatRef.current = mode;
+      setRepeat(mode);
+      markSessionActive();
+    },
+    [markSessionActive],
+  );
 
   const cycleRepeat = useCallback(() => {
     const mode: RepeatMode =
@@ -1000,16 +1406,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!supportsBackgroundService) return;
     const sub = addRemoteControlListeners(player, {
-      // TEMP DIAGNOSTIC: the notification's previous button works but next does
-      // nothing, despite identical native emit patterns. These logs say which
-      // remote events actually arrive, and let next()/startTrack below narrate
-      // what they decide. Logging only — remove once next() is fixed.
       onNext: (payload?: { enabled?: unknown }) => {
-        console.log('[remote] onRemoteNextTrack fired', JSON.stringify(payload ?? null));
+        if (__DEV__) {
+          console.log('[remote] onRemoteNextTrack fired', JSON.stringify(payload ?? null));
+        }
         next();
       },
       onPrevious: (payload?: { enabled?: unknown }) => {
-        console.log('[remote] onRemotePreviousTrack fired', JSON.stringify(payload ?? null));
+        if (__DEV__) {
+          console.log('[remote] onRemotePreviousTrack fired', JSON.stringify(payload ?? null));
+        }
         previous();
       },
       // Honour the absolute `enabled` the patched command sends; a payload-less
@@ -1091,11 +1497,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (!track) return;
       const total = status.duration || track.duration || 0;
       const clamped = total > 0 ? Math.min(Math.max(seconds, 0), total) : Math.max(seconds, 0);
+      // Before the first play after a restore there is no audio source yet:
+      // remember the new second and apply it when the stream loads.
+      if (resumePositionRef.current !== null) {
+        resumePositionRef.current = clamped;
+        setResumePosition(clamped);
+        markSessionActive();
+        return;
+      }
       player.seekTo(clamped).catch(() => {
         // seek is best-effort
       });
+      persistPosition(clamped);
     },
-    [player, track, status.duration],
+    [player, track, status.duration, markSessionActive, persistPosition],
   );
 
   const setSleepTimer = useCallback((minutes: number) => {
@@ -1157,6 +1572,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const togglePlay = useCallback(() => {
+    // A restored session has metadata and a position but no audio source yet;
+    // the first play resolves the stream and seeks before starting.
+    if (resumePositionRef.current !== null && track) {
+      startTrack(track, { position: resumePositionRef.current });
+      return;
+    }
     // Retry restarts the failed song in place. playTrack is the fresh-selection
     // path: it would throw away the user's queue, rebuild it from offline
     // recommendations and reset the cursor every time recovery was needed.
@@ -1185,6 +1606,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   }, [phase, track, startTrack, status.playing, player]);
 
+  // Explicit transport verbs for chat and other non-toggle callers. They stay
+  // idempotent so a stale tool call can't accidentally start or stop playback.
+  const pause = useCallback(() => {
+    if (status.playing) togglePlay();
+  }, [status.playing, togglePlay]);
+
+  const resume = useCallback(() => {
+    if (!status.playing) togglePlay();
+  }, [status.playing, togglePlay]);
+
   // Stop clears the now-playing track (the mini-player hides).
   const stop = useCallback(() => {
     seqRef.current += 1;
@@ -1202,6 +1633,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     } catch {
       // pause is best-effort
     }
+    // An explicit stop is not a session to resume: drop the saved copy and
+    // disarm writes until the next selection.
+    if (sessionSaveTimerRef.current !== null) {
+      clearTimeout(sessionSaveTimerRef.current);
+      sessionSaveTimerRef.current = null;
+    }
+    sessionReadyRef.current = false;
+    resumePositionRef.current = null;
+    savedOrderRef.current = null;
+    durationRef.current = 0;
+    setResumePosition(null);
+    positionSaveAtRef.current = 0;
+    void clearPlayerSession();
     trackRef.current = null;
     setTrack(null);
     setPhase('idle');
@@ -1240,10 +1684,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // and hands every usePlayerActions consumer a fresh context value.
   const actionsValue = useMemo<PlayerActions>(
     () => ({
+      getState,
       playTrack,
       playFromList,
       moveOrder,
       togglePlay,
+      pause,
+      resume,
       stop,
       next,
       previous,
@@ -1253,6 +1700,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       moveUpNext,
       addToQueue,
       playNext,
+      queueTracks,
       removeFromQueue,
       clearQueue,
       seek,
@@ -1263,10 +1711,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       clearHistory,
     }),
     [
+      getState,
       playTrack,
       playFromList,
       moveOrder,
       togglePlay,
+      pause,
+      resume,
       stop,
       next,
       previous,
@@ -1276,6 +1727,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       moveUpNext,
       addToQueue,
       playNext,
+      queueTracks,
       removeFromQueue,
       clearQueue,
       seek,
@@ -1297,13 +1749,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       error,
       playing: status.playing,
       buffering: status.isBuffering,
-      currentTime: status.currentTime,
+      currentTime: resumePosition ?? status.currentTime,
       duration: status.duration || track?.duration || 0,
     }),
     [
       track,
       phase,
       error,
+      resumePosition,
       status.playing,
       status.isBuffering,
       status.currentTime,

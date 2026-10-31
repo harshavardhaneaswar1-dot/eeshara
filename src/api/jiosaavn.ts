@@ -193,18 +193,77 @@ export async function getTrackLyrics(track: Track): Promise<string | null> {
 /**
  * A single search page is heavy with duplicates — the same recording is
  * re-listed under every compilation album it appears on — so two pages are
- * fetched together, merged and collapsed before the caller's limit is applied.
+ * fetched together, merged and collapsed. JioSaavn's `start` overlaps the
+ * previous page (page 2 can begin inside page 1's rows), which a pair handles
+ * without a special case.
  */
 const SEARCH_PAGE_SIZE = 40;
 const SEARCH_PAGES = 2;
+/** Raw rows one page pair covers, used to tell when the catalog is exhausted. */
+const SEARCH_BATCH_ROWS = SEARCH_PAGE_SIZE * SEARCH_PAGES;
 
-function searchPage(query: string, page: number): Promise<Record<string, any>[]> {
+type RawSearchPage = {
+  rows: Record<string, any>[];
+  total: number | null;
+};
+
+function searchPage(query: string, page: number): Promise<RawSearchPage> {
   return callApi({
     __call: 'search.getResults',
     q: query,
     n: String(SEARCH_PAGE_SIZE),
     p: String(page),
-  }).then((data) => (Array.isArray(data?.results) ? data.results : []));
+  }).then((data) => {
+    const total = Number(data?.total);
+    return {
+      rows: Array.isArray(data?.results) ? data.results : [],
+      total: Number.isFinite(total) && total >= 0 ? total : null,
+    };
+  });
+}
+
+export interface SearchBatch {
+  tracks: Track[];
+  /** Total hits the catalog reports for the query, or null when absent. */
+  total: number | null;
+  /** True while the catalog reports raw rows past this page pair. */
+  hasMore: boolean;
+}
+
+/**
+ * One pagination step: pages `2·page−1` and `2·page`, merged and deduped.
+ * `page` is 1-based, so the initial search is page 1 and "load more" starts at
+ * page 2. Returns every unique track in the pair (not a caller-sized slice) so
+ * the first follow-up can use the remainder of pages 1–2 instead of skipping
+ * it.
+ */
+export async function searchTracksPage(query: string, page: number): Promise<SearchBatch> {
+  const pages = await Promise.allSettled(
+    Array.from({ length: SEARCH_PAGES }, (_, index) =>
+      searchPage(query, (page - 1) * SEARCH_PAGES + index + 1),
+    ),
+  );
+
+  const rows = pages.flatMap((result) =>
+    result.status === 'fulfilled' ? result.value.rows : [],
+  );
+  if (rows.length === 0) {
+    const failure = pages.find(
+      (result): result is PromiseRejectedResult => result.status === 'rejected',
+    );
+    if (failure) throw failure.reason;
+  }
+
+  const total = pages.reduce<number | null>(
+    (known, result) => known ?? (result.status === 'fulfilled' ? result.value.total : null),
+    null,
+  );
+
+  return {
+    tracks: dedupeTracks(rows.filter(isPlayableSong).map(mapTrack)),
+    total,
+    hasMore: total === null || page * SEARCH_BATCH_ROWS < total,
+  };
 }
 
 export async function searchTracks(query: string, limit = 20): Promise<Track[]> {
@@ -212,7 +271,7 @@ export async function searchTracks(query: string, limit = 20): Promise<Track[]> 
     Array.from({ length: SEARCH_PAGES }, (_, index) => searchPage(query, index + 1)),
   );
 
-  const rows = pages.flatMap((page) => (page.status === 'fulfilled' ? page.value : []));
+  const rows = pages.flatMap((page) => (page.status === 'fulfilled' ? page.value.rows : []));
   if (rows.length === 0) {
     const failure = pages.find((page) => page.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
@@ -235,18 +294,26 @@ export async function searchAlbums(query: string, limit = 12): Promise<Album[]> 
 const DEFAULT_ARTIST_IMAGE = 'artist-default-music.png';
 const ARTIST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-const artistImageInflight = new Map<string, Promise<string | null>>();
+export interface ArtistProfile {
+  /** JioSaavn's own spelling of the artist's name. */
+  name: string;
+  image: string;
+}
+
+const artistProfileInflight = new Map<string, Promise<ArtistProfile | null>>();
 
 /**
- * Profile photo for an artist name from the artist search. Rows with the
- * generic default avatar are skipped, and a row whose name matches the query
+ * Verified artist entity for a name, from the artist search: JioSaavn's own
+ * canonical spelling plus the profile photo. Rows with the generic default
+ * avatar are skipped, and a row whose name matches the query
  * (punctuation-insensitive) wins over looser first hits, so combo-credit
- * artists returned by the search don't steal the photo. Artist photos rarely
- * change, so results hold for a week; concurrent lookups share one request.
+ * artists returned by the search don't steal the identity. Artist profiles
+ * rarely change, so results hold for a week; concurrent lookups share one
+ * request.
  */
-export function getArtistImage(name: string): Promise<string | null> {
-  const key = `artist-img:${normalizeText(name)}`;
-  const inflight = artistImageInflight.get(key);
+export function getArtistProfile(name: string): Promise<ArtistProfile | null> {
+  const key = `artist-profile:${normalizeText(name)}`;
+  const inflight = artistProfileInflight.get(key);
   if (inflight) return inflight;
 
   const request = cached(
@@ -270,14 +337,15 @@ export function getArtistImage(name: string): Promise<string | null> {
       const match =
         usable.find((row) => normalizeText(row.name) === target) ??
         usable.find((row) => normalizeText(row.name).includes(target) || target.includes(normalizeText(row.name)));
-      return match?.image ?? null;
+      if (!match) return null;
+      return { name: match.name, image: match.image };
     },
     false,
     ARTIST_TTL_MS,
   ).catch(() => null);
 
-  artistImageInflight.set(key, request);
-  request.finally(() => artistImageInflight.delete(key));
+  artistProfileInflight.set(key, request);
+  request.finally(() => artistProfileInflight.delete(key));
   return request;
 }
 
@@ -542,6 +610,37 @@ export async function getPlaylistTracks(listid: string, force = false): Promise<
     },
     force,
   );
+}
+
+/**
+ * One song by its JioSaavn id. Chat song links end in a share token rather than
+ * the id, so the caller resolves the token from the page first.
+ */
+export async function getSongById(id: string): Promise<Track | null> {
+  return cached(`song:${id}`, async () => {
+    const data = await callApi({
+      __call: 'song.getDetails',
+      pids: id,
+      cc: getCountry().toLowerCase(),
+    });
+    // `song.getDetails` returns an object keyed by the song id (not a `songs`
+    // array like the playlist endpoint), so check both shapes.
+    const direct = data[id];
+    const collection = Array.isArray(data.songs)
+      ? data.songs
+      : data.songs && typeof data.songs === 'object'
+        ? Object.values(data.songs)
+        : Object.values(data);
+    const raw =
+      direct && typeof direct === 'object' && !Array.isArray(direct)
+        ? (direct as Record<string, any>)
+        : collection.find(
+            (item): item is Record<string, any> =>
+              Boolean(item && typeof item === 'object' && !Array.isArray(item)) &&
+              isPlayableSong(item as Record<string, any>),
+          );
+    return raw && isPlayableSong(raw) ? mapTrack(raw) : null;
+  });
 }
 
 /**

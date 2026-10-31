@@ -8,14 +8,16 @@ import type { Track } from '@/api/types';
  * nothing is ever removed. Other-language songs stay fully reachable further
  * down the list.
  *
- * Two sources of truth for a track's language:
+ * One language signal per row, in strict order:
  * - JioSaavn rows carry a real language tag (mapped into `track.language`) —
- *   authoritative when present.
- * - YouTube has no tag at all, so the written script of title/artist is the
- *   heuristic: Telugu/Tamil/Devanagari ranges are unambiguous, Latin reads as
- *   English. Known limit: Hindi titles written in Latin script ("Kesariya")
- *   read as English, so a Hindi preference cannot boost them — a guess, never
- *   a filter, so a miss only means "no boost".
+ *   authoritative and final, even when the title is romanized.
+ * - Untagged rows (YouTube, sparse feeds) fall back to the written script of
+ *   title/artist: Telugu, Tamil and Devanagari (Hindi) ranges are unambiguous. A
+ *   Latin-only row matches nothing — the old "Latin reads as English" guess
+ *   classified romanized Hindi/Telugu titles ("Kesariya", "Butta Bomma") as
+ *   English, which leaked other-language songs and their singers into
+ *   English-scoped shelves and derived artist lists. A miss only ever means
+ *   "no boost" in the ranker, never a block.
  */
 
 const SCRIPTS: { label: string; pattern: RegExp }[] = [
@@ -29,13 +31,19 @@ function detectLanguage(track: Track): string | null {
   for (const script of SCRIPTS) {
     if (script.pattern.test(text)) return script.label;
   }
-  if (/[a-z]/i.test(text)) return 'English';
   return null;
 }
 
 function isPreferred(track: Track, pref: string): boolean {
-  const language = track.language ?? detectLanguage(track);
-  return language !== null && language !== undefined && language.toLowerCase() === pref;
+  // The tag is the whole truth when the row has one — rows can exist with a
+  // `language` field but a romanized title, and the old Latin fallback
+  // classified those as English, letting other-language songs and their
+  // singers into English-scoped shelves. Only untagged rows fall back to the
+  // unambiguous Indian-script detection; Latin-only text matches nothing.
+  const tag = track.language?.toLowerCase();
+  if (tag) return tag === pref;
+  const detected = detectLanguage(track);
+  return detected !== null && detected.toLowerCase() === pref;
 }
 
 /** True when the track is in the preferred language, by tag or by written script. */

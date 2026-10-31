@@ -35,6 +35,7 @@ const NAME_KEY = '@music/name';
 const LANGUAGE_KEY = '@music/language';
 const COUNTRY_KEY = '@music/country';
 const QUALITY_KEY = '@music/audioQuality';
+const AUTOPLAY_KEY = '@music/autoplay';
 
 export type AudioQuality = '96' | '320';
 
@@ -77,6 +78,25 @@ export async function setAudioQuality(quality: AudioQuality): Promise<void> {
 }
 
 /**
+ * Whether a fresh song should pull a related mix after it starts. The player
+ * reads this snapshot synchronously, so the toggle applies without a reload.
+ */
+let activeAutoplay = true;
+
+export function getAutoplay(): boolean {
+  return activeAutoplay;
+}
+
+export async function setAutoplay(enabled: boolean): Promise<void> {
+  activeAutoplay = enabled;
+  try {
+    await AsyncStorage.setItem(AUTOPLAY_KEY, enabled ? '1' : '0');
+  } catch {
+    // in-memory snapshot still applies for this session
+  }
+}
+
+/**
  * Restores the in-memory snapshots to their defaults. resetAppData wipes
  * AsyncStorage, but these module-level mirrors would otherwise keep serving
  * the pre-reset values for the rest of the session.
@@ -86,6 +106,7 @@ export function resetPreferencesSnapshots(): void {
   activeCountry = DEFAULT_COUNTRY;
   activeLanguage = 'en';
   activeQuality = '320';
+  activeAutoplay = true;
   if (languageChanged) emitLanguageChange();
 }
 
@@ -104,16 +125,24 @@ function isCountryCode(value: string): value is CountryCode {
 
 export async function loadPreferences(): Promise<Preferences | null> {
   try {
-    const entries = await AsyncStorage.multiGet([NAME_KEY, LANGUAGE_KEY, COUNTRY_KEY, QUALITY_KEY]);
+    const entries = await AsyncStorage.multiGet([
+      NAME_KEY,
+      LANGUAGE_KEY,
+      COUNTRY_KEY,
+      QUALITY_KEY,
+      AUTOPLAY_KEY,
+    ]);
     const name = entries[0][1];
     const language = entries[1][1];
     const country = entries[2][1];
     const quality = entries[3][1];
+    const autoplay = entries[4][1];
     const previous = activeLanguage;
     // Hydrate the synchronous snapshots even when the profile is incomplete —
     // a language picked without a saved name must still drive search ranking.
     if (language && isLanguageCode(language)) activeLanguage = language;
     if (quality === '96' || quality === '320') activeQuality = quality;
+    if (autoplay === '0' || autoplay === '1') activeAutoplay = autoplay === '1';
     const resolved: CountryCode = country && isCountryCode(country) ? country : DEFAULT_COUNTRY;
     activeCountry = resolved;
     if (activeLanguage !== previous) emitLanguageChange();

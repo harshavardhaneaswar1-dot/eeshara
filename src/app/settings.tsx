@@ -1,5 +1,6 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
+import * as Updates from 'expo-updates';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
@@ -12,20 +13,27 @@ import { ScreenHeader } from '@/components/screen-header';
 import { useToast } from '@/components/toast';
 import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
 import { useNow } from '@/hooks/use-now';
+import { useDownloads } from '@/state/downloads';
+import { useFavorites } from '@/state/favorites';
+import { loadMemory } from '@/state/memory';
+import { usePlayStats } from '@/state/play-stats';
+import { useSavedPlaylists } from '@/state/playlists';
 import { clearSearchHistory } from '@/state/search-history';
 import {
   applyLanguage,
   COUNTRIES,
   getAudioQuality,
+  getAutoplay,
   LANGUAGES,
   loadPreferences,
   savePreferences,
   setAudioQuality,
+  setAutoplay,
   type AudioQuality,
   type CountryCode,
   type LanguageCode,
 } from '@/state/preferences';
-import { usePlayerActions, usePlayerPrefs } from '@/state/player';
+import { usePlayerActions, usePlayerPrefs, usePlayerQueue } from '@/state/player';
 import { resetAppData } from '@/state/reset';
 import { haptics } from '@/utils/haptics';
 
@@ -68,11 +76,17 @@ function RowButton({
 
 export default function SettingsScreen() {
   const player = usePlayerActions();
+  const playerQueue = usePlayerQueue();
+  const favorites = useFavorites();
+  const playlists = useSavedPlaylists();
+  const downloads = useDownloads();
+  const playStats = usePlayStats();
   const toast = useToast();
   const [name, setName] = useState('');
   const [language, setLanguage] = useState<LanguageCode | null>(null);
   const [country, setCountry] = useState<CountryCode | null>(null);
   const [quality, setQuality] = useState<AudioQuality>('320');
+  const [autoplay, setAutoplayState] = useState(getAutoplay());
   const [timerVisible, setTimerVisible] = useState(false);
 
   useEffect(() => {
@@ -80,6 +94,7 @@ export default function SettingsScreen() {
     loadPreferences().then((prefs) => {
       if (cancelled) return;
       setQuality(getAudioQuality());
+      setAutoplayState(getAutoplay());
       if (!prefs) return;
       setName(prefs.name);
       setLanguage(prefs.language);
@@ -114,6 +129,14 @@ export default function SettingsScreen() {
     });
   };
 
+  const toggleAutoplay = () => {
+    const next = !autoplay;
+    setAutoplayState(next);
+    void setAutoplay(next);
+    haptics.light();
+    toast(next ? 'Related songs autoplay on' : 'Related songs autoplay off');
+  };
+
   const clearHistory = () => {
     Alert.alert('Clear search history?', 'Your recent searches will be removed.', [
       { text: 'Cancel', style: 'cancel' },
@@ -145,10 +168,71 @@ export default function SettingsScreen() {
     ]);
   };
 
-  const exportLibrary = () => {
-    Share.share({ message: `My Music library — ${name || 'listener'}` }).catch(() => {
-      // share sheet unavailable — nothing to do
-    });
+  const exportLibrary = async () => {
+    const memory = await loadMemory();
+    const payload = {
+      app: 'Eeshara',
+      format: 'eeshara-library-v1',
+      exportedAt: new Date().toISOString(),
+      profile: {
+        name: name || null,
+        language,
+        country,
+        audioQuality: quality,
+      },
+      favorites: favorites.favorites,
+      playlists: playlists.playlists,
+      downloads: downloads.downloadedTracks,
+      stats: {
+        totalPlays: playStats.totalPlays,
+        distinctTracks: playStats.distinctTracks,
+        topTracks: playStats.topTracks,
+      },
+      recentlyPlayed: playerQueue.history.slice(0, 500),
+      memory,
+    };
+    const message = JSON.stringify(payload, null, 2);
+    Share.share({
+      title: 'Eeshara library',
+      message,
+    })
+      .then(() => {
+        haptics.success();
+        toast('Library ready to share');
+      })
+      .catch(() => {
+        toast('Could not open the share sheet');
+      });
+  };
+
+  const checkForUpdates = async () => {
+    if (!Updates.isEnabled) {
+      toast('Updates are available in the installed app, not the dev build');
+      return;
+    }
+    try {
+      const check = await Updates.checkForUpdateAsync();
+      if (!check.isAvailable) {
+        toast('You are on the latest version');
+        return;
+      }
+      const fetched = await Updates.fetchUpdateAsync();
+      if (!fetched.isNew) {
+        toast('You are on the latest version');
+        return;
+      }
+      Alert.alert('Update ready', 'Restart Eeshara to apply the update?', [
+        { text: 'Later', style: 'cancel' },
+        {
+          text: 'Restart',
+          onPress: () => {
+            Updates.reloadAsync().catch(() => toast('Could not restart'));
+          },
+        },
+      ]);
+    } catch {
+      toast('Could not check for updates');
+    }
   };
 
   const resetApp = () => {
@@ -270,6 +354,11 @@ export default function SettingsScreen() {
             icon={{ ios: 'chart.bar.fill', android: 'insert_chart', web: 'insert_chart' }}
             onPress={() => router.push('/stats')}
           />
+          <RowButton
+            label={`Autoplay related songs — ${autoplay ? 'On' : 'Off'}`}
+            icon={{ ios: 'infinity', android: 'all_inclusive', web: 'all_inclusive' }}
+            onPress={toggleAutoplay}
+          />
           <Text style={[styles.label, styles.labelSpaced]}>JioSaavn audio quality</Text>
           <View style={styles.languageGrid}>
             {(
@@ -307,9 +396,16 @@ export default function SettingsScreen() {
             onPress={clearRecentlyPlayed}
           />
           <RowButton
+            label="Memory notes"
+            icon={{ ios: 'brain', android: 'psychology', web: 'psychology' }}
+            onPress={() => router.push('/memory')}
+          />
+          <RowButton
             label="Share library"
             icon={{ ios: 'square.and.arrow.up', android: 'share', web: 'share' }}
-            onPress={exportLibrary}
+            onPress={() => {
+              void exportLibrary();
+            }}
           />
           <RowButton
             label="Caches & memory"
@@ -334,6 +430,11 @@ export default function SettingsScreen() {
             Playback powered by Expo Audio. Lyrics by JioSaavn. Charts and search results belong to
             their respective owners.
           </Text>
+          <RowButton
+            label="Check for updates"
+            icon={{ ios: 'arrow.triangle.2.circlepath', android: 'sync', web: 'sync' }}
+            onPress={checkForUpdates}
+          />
           <RowButton
             label="JioSaavn terms"
             icon={{ ios: 'doc.text', android: 'description', web: 'description' }}

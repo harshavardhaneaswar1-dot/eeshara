@@ -2,7 +2,7 @@ import { getCountry } from '@/state/preferences';
 import { normalizeText } from '@/utils/track-text';
 
 import type { Track, YoutubeTrack } from './types';
-import { IS_WEB, youtubeProxyUrl } from './web-proxy';
+import { IS_WEB, pageProxyUrl, youtubeProxyUrl } from './web-proxy';
 
 // `gl` follows the region picked during setup; `hl` deliberately stays 'en'
 // because rowType() matches the English Song/Video type tags InnerTube
@@ -376,17 +376,29 @@ function searchContinuation(node: unknown): string | undefined {
   return typeof token === 'string' && token ? token : undefined;
 }
 
+export type YouTubeSearchCursor = {
+  token: string;
+  /** Songs-filter params; absent while the unfiltered fallback is active. */
+  params?: string;
+};
+
+export interface YouTubeSearchBatch {
+  tracks: Track[];
+  next: YouTubeSearchCursor | null;
+}
+
 /**
- * Searches YouTube Music, following continuations until `limit`.
- *
- * The first pass sends the official Songs-filter param so common queries come
- * back with clean album/artist metadata. When that pass yields fewer than 5
- * rows the search retries unfiltered, because video-only songs that never
- * entered the songs catalog must stay findable either way. The unfiltered
- * mixed shelf also carries albums, artists and playlists — those have no
- * playable video id, so `mapItem` drops them at the id check.
+ * One page of YouTube Music search. Omit `cursor` for the first page — it
+ * sends the official Songs filter and, when that catalog is thin, retries
+ * unfiltered, exactly as the old single-shot search did. Pass the returned
+ * cursor back to continue the same mode; the continuation token already
+ * carries the query.
  */
-export async function searchYouTube(query: string, limit = 40): Promise<Track[]> {
+export async function searchYouTubePaged(
+  query: string,
+  cursor?: YouTubeSearchCursor,
+  limit = 40,
+): Promise<YouTubeSearchBatch> {
   const context = { client: { ...WEB_REMIX, hl: 'en', gl: getCountry() } };
   const headers = { 'User-Agent': WEB_USER_AGENT };
   const url = `${SEARCH_API}?key=${SEARCH_KEY}`;
@@ -404,6 +416,41 @@ export async function searchYouTube(query: string, limit = 40): Promise<Track[]>
     }
   };
 
+  const maxPages = Math.ceil(limit / SEARCH_PAGE_SIZE) + 2;
+
+  /** Follows `token` until the limit is reached or the shelf ends. */
+  const follow = async (
+    token: string | undefined,
+    params: string | undefined,
+  ): Promise<string | undefined> => {
+    let next = token;
+    let guard = 0;
+    while (next && tracks.length < limit && guard < maxPages) {
+      const requested = next;
+      const page = await postJson(
+        url,
+        { context, continuation: requested, ...(params ? { params } : {}) },
+        headers,
+      );
+      collectPage(page);
+      const following = searchContinuation(page);
+      next = following === requested ? undefined : following;
+      guard += 1;
+    }
+    return next;
+  };
+
+  if (cursor) {
+    const page = await postJson(
+      url,
+      { context, continuation: cursor.token, ...(cursor.params ? { params: cursor.params } : {}) },
+      headers,
+    );
+    collectPage(page);
+    const next = await follow(searchContinuation(page), cursor.params);
+    return { tracks, next: next ? { token: next, params: cursor.params } : null };
+  }
+
   let page = await postJson(url, { context, query, params: FILTER_SONGS }, headers);
 
   const visitor = page?.responseContext?.visitorData;
@@ -411,31 +458,25 @@ export async function searchYouTube(query: string, limit = 40): Promise<Track[]>
 
   collectPage(page);
 
-  const maxPages = Math.ceil(limit / SEARCH_PAGE_SIZE) + 2;
-  let next = searchContinuation(page);
-  for (let guard = 0; next && tracks.length < limit && guard < maxPages; guard += 1) {
-    page = await postJson(url, { context, continuation: next, params: FILTER_SONGS }, headers);
-    collectPage(page);
-    const following = searchContinuation(page);
-    if (following === next) break;
-    next = following;
-  }
+  let next = await follow(searchContinuation(page), FILTER_SONGS);
+  let nextParams: string | undefined = FILTER_SONGS;
 
   if (tracks.length < 5) {
-    let unfilteredPage = await postJson(url, { context, query }, headers);
-    collectPage(unfilteredPage);
-
-    let unfNext = searchContinuation(unfilteredPage);
-    for (let guard = 0; unfNext && tracks.length < limit && guard < maxPages; guard += 1) {
-      unfilteredPage = await postJson(url, { context, continuation: unfNext }, headers);
-      collectPage(unfilteredPage);
-      const following = searchContinuation(unfilteredPage);
-      if (following === unfNext) break;
-      unfNext = following;
-    }
+    page = await postJson(url, { context, query }, headers);
+    collectPage(page);
+    next = await follow(searchContinuation(page), undefined);
+    nextParams = undefined;
   }
 
-  return tracks;
+  return { tracks, next: next ? { token: next, params: nextParams } : null };
+}
+
+/**
+ * Searches YouTube Music, following continuations until `limit`. Thin wrapper
+ * over the paged form for callers that need the whole list in one shot.
+ */
+export async function searchYouTube(query: string, limit = 40): Promise<Track[]> {
+  return (await searchYouTubePaged(query, undefined, limit)).tracks;
 }
 
 /** Max suggestions returned per query — matches the old Google Suggest cap. */
@@ -518,6 +559,41 @@ export function parseYouTubePlaylistId(input: string): string | null {
 
   const list = url.searchParams.get('list');
   return list && /^[\w-]{12,}$/.test(list) ? list : null;
+}
+
+const YOUTUBE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+
+/**
+ * Accepts a pasted YouTube video link (`watch?v=…`, `youtu.be/…`, Shorts,
+ * live, embed) or a bare video id. A watch link that also carries `list=…`
+ * still resolves to the single video — the playlist form is `/playlist?list=…`.
+ */
+export function parseYouTubeVideoId(input: string): string | null {
+  const raw = input.trim();
+  if (!raw) return null;
+
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return YOUTUBE_VIDEO_ID.test(raw) ? raw : null;
+  }
+
+  const host = url.hostname.replace(/^www\.|^m\./, '');
+  if (host === 'youtu.be') {
+    const id = url.pathname.split('/').filter(Boolean)[0] ?? '';
+    return YOUTUBE_VIDEO_ID.test(id) ? id : null;
+  }
+  if (host !== 'youtube.com' && host !== 'music.youtube.com') return null;
+
+  const path = url.pathname;
+  if (path === '/' || path === '/watch' || path === '/watch/') {
+    const direct = url.searchParams.get('v') ?? '';
+    if (YOUTUBE_VIDEO_ID.test(direct)) return direct;
+  }
+
+  const match = /^\/(?:shorts|live|embed)\/([A-Za-z0-9_-]{11})(?:\/|$)/.exec(path);
+  return match ? match[1] : null;
 }
 
 /**
@@ -1277,6 +1353,66 @@ export async function resolveYouTubeStream(
     break;
   }
   throw new Error(lastError);
+}
+
+type YouTubeOEmbed = {
+  title?: unknown;
+  author_name?: unknown;
+  thumbnail_url?: unknown;
+};
+
+async function fetchYouTubeOEmbed(videoId: string): Promise<YouTubeOEmbed> {
+  const target = `https://www.youtube.com/oembed?url=${encodeURIComponent(
+    `https://www.youtube.com/watch?v=${videoId}`,
+  )}&format=json`;
+  const url = IS_WEB ? pageProxyUrl(target) : target;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) {
+      throw new Error('That YouTube video is unavailable.');
+    }
+    const data = (await response.json()) as YouTubeOEmbed;
+    const title = typeof data?.title === 'string' ? data.title.trim() : '';
+    if (!title) {
+      throw new Error('That YouTube video is unavailable.');
+    }
+    return data;
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error('YouTube took too long to respond.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Resolves a single YouTube video for chat playback: title/artist/artwork from
+ * oEmbed, duration and playability from the same stream resolver the player
+ * uses. The preflight also warms the stream cache, so tapping play is instant.
+ */
+export async function getYouTubeVideo(videoId: string): Promise<YoutubeTrack> {
+  const [stream, meta] = await Promise.all([
+    resolveYouTubeStream(videoId),
+    fetchYouTubeOEmbed(videoId).catch(() => null),
+  ]);
+  const title = meta && typeof meta.title === 'string' ? meta.title.trim() : '';
+  const artist = meta && typeof meta.author_name === 'string' ? meta.author_name.trim() : '';
+  const artwork = meta && typeof meta.thumbnail_url === 'string' ? meta.thumbnail_url : '';
+  return {
+    id: `yt:${videoId}`,
+    source: 'youtube',
+    videoId,
+    title: title || 'YouTube video',
+    artist: artist || 'Unknown artist',
+    album: '',
+    artwork,
+    duration: stream.duration,
+    permaUrl: `https://www.youtube.com/watch?v=${videoId}`,
+  };
 }
 
 export interface YouTubeStats {

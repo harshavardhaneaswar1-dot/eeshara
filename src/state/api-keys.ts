@@ -1,0 +1,251 @@
+import * as SecureStore from 'expo-secure-store';
+
+export type ProviderId = 'gemini' | 'nvidia';
+
+export type Provider = {
+  id: ProviderId;
+  name: string;
+  /** One-line role of the provider, shown under its name. */
+  hint: string;
+  /** Where the user creates or copies their key. */
+  keyUrl: string;
+  /** Example prefix shown in the empty input. */
+  placeholder: string;
+};
+
+/**
+ * The BYOK providers, in card order: Gemini Auto for files, music and web
+ * tools, plus NVIDIA's text-only Nemotron route.
+ */
+export const PROVIDERS: readonly Provider[] = [
+  {
+    id: 'gemini',
+    name: 'Gemini',
+    hint: 'Fast text · 3.5 Flash-Lite',
+    keyUrl: 'https://aistudio.google.com/app/apikey',
+    placeholder: 'AIza…',
+  },
+  {
+    id: 'nvidia',
+    name: 'NVIDIA',
+    hint: 'Nemotron 3.5 Lightning · text only',
+    keyUrl: 'https://build.nvidia.com/settings/api-keys',
+    placeholder: 'nvapi-…',
+  },
+] as const;
+
+export type ProviderKeys = Record<ProviderId, string | null>;
+
+/** Each backup-capable provider gets a primary key plus four backups. */
+export const KEY_SLOTS = 5;
+
+/** Providers whose cards show the four backup key boxes. */
+export const BACKUP_KEY_PROVIDERS = ['gemini', 'nvidia'] as const;
+export type BackupProviderId = (typeof BACKUP_KEY_PROVIDERS)[number];
+
+export function supportsBackupKeys(id: ProviderId): id is BackupProviderId {
+  return (BACKUP_KEY_PROVIDERS as readonly string[]).includes(id);
+}
+
+export type KeyRing = {
+  /** Five slots, primary first. Empty slots are null. */
+  keys: (string | null)[];
+  /** 1-based slot the next request should start at. */
+  activeSlot: number;
+};
+
+/**
+ * SecureStore keys may only contain letters, digits, dots, dashes and
+ * underscores — hence no `@music:` prefix here (that's the AsyncStorage
+ * convention).
+ */
+const STORAGE_PREFIX = 'music.apiKey.';
+
+function storageKey(id: ProviderId): string {
+  return `${STORAGE_PREFIX}${id}`;
+}
+
+function backupStorageKey(id: ProviderId): string {
+  return `${STORAGE_PREFIX}${id}.backups`;
+}
+
+function slotStorageKey(id: ProviderId): string {
+  return `${STORAGE_PREFIX}${id}.slot`;
+}
+
+export async function getApiKey(id: ProviderId): Promise<string | null> {
+  try {
+    const value = await SecureStore.getItemAsync(storageKey(id));
+    return value && value.length > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getAllApiKeys(): Promise<ProviderKeys> {
+  // Groq was removed from the app; drop any credentials left by older builds
+  // the first time keys are read.
+  await clearLegacyGroqKeys();
+  const entries = await Promise.all(
+    PROVIDERS.map(async (provider) => [provider.id, await getApiKey(provider.id)] as const),
+  );
+  return Object.fromEntries(entries) as ProviderKeys;
+}
+
+/**
+ * Keys for availability checks (the model picker): a provider counts as
+ * configured when any ring slot is filled, even if its primary box is empty.
+ * The API keys screen uses `getAllApiKeys` instead so a backup never appears
+ * in slot 1.
+ */
+export async function getAvailableApiKeys(): Promise<ProviderKeys> {
+  const keys = await getAllApiKeys();
+  await Promise.all(
+    BACKUP_KEY_PROVIDERS.map(async (id) => {
+      if (keys[id]) return;
+      const backups = await getBackupKeys(id);
+      keys[id] = backups.find((value) => value !== null) ?? null;
+    }),
+  );
+  return keys;
+}
+
+/** Backups 2–5, in slot order; empty boxes are null. */
+export async function getBackupKeys(id: ProviderId): Promise<(string | null)[]> {
+  const empty = () => Array.from({ length: KEY_SLOTS - 1 }, () => null as string | null);
+  try {
+    const raw = await SecureStore.getItemAsync(backupStorageKey(id));
+    if (!raw) return empty();
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return empty();
+    return Array.from({ length: KEY_SLOTS - 1 }, (_, index) => {
+      const value = parsed[index];
+      return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+    });
+  } catch {
+    return empty();
+  }
+}
+
+// Rotation advances the cursor while a request is running; serialize writes so
+// a slow earlier write cannot land after a later one and point back at a key
+// that already failed.
+let slotWrite: Promise<void> = Promise.resolve();
+
+/** A provider's full key ring, primary first, plus the slot to start from. */
+export async function getKeyRing(id: ProviderId): Promise<KeyRing> {
+  // Wait for a pending cursor write so this request starts from the latest slot.
+  await slotWrite.catch(() => undefined);
+  const [primary, backups, rawSlot] = await Promise.all([
+    getApiKey(id),
+    getBackupKeys(id),
+    SecureStore.getItemAsync(slotStorageKey(id)).catch(() => null),
+  ]);
+  const parsed = Number(rawSlot);
+  const activeSlot =
+    Number.isInteger(parsed) && parsed >= 1 && parsed <= KEY_SLOTS ? parsed : 1;
+  return {
+    keys: [primary, ...backups].slice(0, KEY_SLOTS),
+    activeSlot,
+  };
+}
+
+// Backup edits debounce independently, so serialize the read-modify-write or
+// two quick edits could overwrite each other's slot.
+let backupWrite: Promise<void> = Promise.resolve();
+
+async function writeBackupKey(id: ProviderId, slot: number, key: string): Promise<void> {
+  const backups = await getBackupKeys(id);
+  const trimmed = key.trim();
+  backups[slot - 2] = trimmed.length > 0 ? trimmed : null;
+  if (backups.every((value) => value === null)) {
+    await SecureStore.deleteItemAsync(backupStorageKey(id));
+    return;
+  }
+  await SecureStore.setItemAsync(backupStorageKey(id), JSON.stringify(backups));
+}
+
+/**
+ * Saves one backup slot (2–5). An empty value removes it. Writes are queued so
+ * editing two boxes at once cannot clobber the other.
+ */
+export function saveBackupKey(id: ProviderId, slot: number, key: string): Promise<void> {
+  if (slot < 2 || slot > KEY_SLOTS) return Promise.resolve();
+  const task = backupWrite.then(() => writeBackupKey(id, slot, key));
+  backupWrite = task.catch(() => undefined);
+  return task;
+}
+
+/** Remembers the slot the next request for this provider should start from. */
+export function saveActiveSlot(id: ProviderId, slot: number): Promise<void> {
+  const clamped = Math.min(KEY_SLOTS, Math.max(1, Math.round(slot)));
+  const task = slotWrite.then(() =>
+    SecureStore.setItemAsync(slotStorageKey(id), String(clamped)),
+  );
+  slotWrite = task.catch(() => undefined);
+  return task;
+}
+
+/**
+ * Saves a key (trimmed). An empty value removes it. Throws if SecureStore
+ * refuses the write so the screen can keep the "Unsaved" state honest.
+ */
+export async function saveApiKey(id: ProviderId, key: string): Promise<void> {
+  const trimmed = key.trim();
+  if (!trimmed) {
+    await SecureStore.deleteItemAsync(storageKey(id));
+    return;
+  }
+  await SecureStore.setItemAsync(storageKey(id), trimmed);
+}
+
+const GROQ_STORAGE_KEYS = [
+  'music.apiKey.groq',
+  'music.apiKey.groq.backups',
+  'music.apiKey.groq.slot',
+];
+
+let legacyGroqCleanup: Promise<void> | null = null;
+
+/** One-time removal of Groq credentials saved by builds that still offered it. */
+function clearLegacyGroqKeys(): Promise<void> {
+  legacyGroqCleanup ??= Promise.all(
+    GROQ_STORAGE_KEYS.map((key) =>
+      SecureStore.deleteItemAsync(key).catch(() => undefined),
+    ),
+  ).then(() => undefined);
+  return legacyGroqCleanup;
+}
+
+/**
+ * Keys for providers this build no longer offers. Deleting them on reset keeps
+ * old OpenRouter, Z.AI, Mistral and Cloudflare credentials from surviving on
+ * the device forever.
+ */
+const LEGACY_STORAGE_KEYS = [
+  ...GROQ_STORAGE_KEYS,
+  'music.apiKey.cloudflare',
+  'music.apiKey.cloudflare.account',
+  'music.apiKey.openrouter',
+  'music.apiKey.zai',
+  'music.apiKey.mistral',
+];
+
+/** Removes every provider key — used by the app-wide reset. */
+export async function clearApiKeys(): Promise<void> {
+  // Let a debounced backup write finish first, or it could recreate the ring
+  // right after the reset deletes it. Same for the rotation cursor.
+  await Promise.all([backupWrite.catch(() => undefined), slotWrite.catch(() => undefined)]);
+  await Promise.all([
+    ...PROVIDERS.map((provider) =>
+      SecureStore.deleteItemAsync(storageKey(provider.id)).catch(() => undefined),
+    ),
+    ...BACKUP_KEY_PROVIDERS.flatMap((id) => [
+      SecureStore.deleteItemAsync(backupStorageKey(id)).catch(() => undefined),
+      SecureStore.deleteItemAsync(slotStorageKey(id)).catch(() => undefined),
+    ]),
+    ...LEGACY_STORAGE_KEYS.map((key) =>
+      SecureStore.deleteItemAsync(key).catch(() => undefined),
+    ),
+  ]);
+}

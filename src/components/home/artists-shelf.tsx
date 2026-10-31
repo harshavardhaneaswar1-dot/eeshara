@@ -1,7 +1,6 @@
 import { ArtistCard, ARTIST_CARD_WIDTH } from '@/components/home/artist-card';
 import { ShelfList } from '@/components/home/shelf';
-import { useArtistImages } from '@/hooks/use-artist-images';
-import { topArtistsFor } from '@/data/top-artists';
+import { useTopArtists } from '@/hooks/use-top-artists';
 import type { LanguageCode } from '@/state/preferences';
 
 type ArtistsShelfProps = {
@@ -10,13 +9,14 @@ type ArtistsShelfProps = {
 };
 
 /**
- * Curated top-singer shelf for the active language. The list is static, so
- * this section never renders empty; photos resolve progressively behind
- * initial-letter placeholders.
+ * The shelf builds itself from JioSaavn: the singers credited on the
+ * language's trending songs, ranked by play counts, each verified against
+ * the artist search — that verification also delivers the photos, so cards
+ * flip from initial-letter circles to real faces as each batch lands. The
+ * curated static list is the offline fallback; see `useTopArtists`.
  */
 export function ArtistsShelf({ language, onPressArtist }: ArtistsShelfProps) {
-  const names = topArtistsFor(language);
-  const images = useArtistImages(names);
+  const { names, images } = useTopArtists(language);
 
   return (
     <ShelfList

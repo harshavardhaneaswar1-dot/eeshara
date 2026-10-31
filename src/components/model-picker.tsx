@@ -1,0 +1,240 @@
+import { useState } from 'react';
+import {
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { SymbolView } from 'expo-symbols';
+
+import { AnimatedSheet } from '@/components/animated-sheet';
+import { PressableScale } from '@/components/pressable-scale';
+import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import type { ProviderKeys } from '@/state/api-keys';
+import {
+  CHAT_MODELS,
+  chatModel,
+  type ChatModelId,
+  type ChatModelOption,
+} from '@/state/model-choice';
+
+type ModelPickerProps = {
+  value: ChatModelId;
+  /** The model that produced the latest reply, for Auto's chip label. */
+  lastModel: ChatModelId | null;
+  /** Saved provider keys; models without one are shown as unavailable. */
+  keys: ProviderKeys | null;
+  /** Text-only routes are hidden while files are waiting to be sent. */
+  hasAttachments?: boolean;
+  onChange: (id: ChatModelId) => void;
+};
+
+function isAvailable(
+  option: ChatModelOption,
+  keys: ProviderKeys | null,
+): boolean {
+  // Keys are still loading — keep every row tappable rather than flashing a
+  // disabled state on first open.
+  if (!keys || !option.provider) return true;
+  return Boolean(keys[option.provider]);
+}
+
+function missingKeyHint(option: ChatModelOption): string {
+  if (option.provider === 'gemini') return 'Add a Gemini key in ☰ → API keys';
+  if (option.provider === 'nvidia') return 'Add an NVIDIA key in ☰ → API keys';
+  return '';
+}
+
+/**
+ * Compact model selector for the chat header. The chip names the model in
+ * use; tapping it opens a bottom sheet with the fallback chain and the models.
+ * Auto shows the last model that answered beside it.
+ */
+export function ModelPicker({
+  value,
+  lastModel,
+  keys,
+  hasAttachments = false,
+  onChange,
+}: ModelPickerProps) {
+  const [open, setOpen] = useState(false);
+  const { height: windowHeight } = useWindowDimensions();
+  const current = chatModel(value);
+  const last = lastModel ? chatModel(lastModel) : null;
+  const chipLabel = value === 'auto' && last ? `Auto · ${last.short}` : current.short;
+  const visibleModels = hasAttachments
+    ? CHAT_MODELS.filter((option) => option.supportsAttachments !== false)
+    : CHAT_MODELS;
+
+  const choose = (option: ChatModelOption) => {
+    if (!isAvailable(option, keys)) return;
+    onChange(option.id);
+    setOpen(false);
+  };
+
+  return (
+    <>
+      <PressableScale
+        onPress={() => setOpen(true)}
+        haptic={false}
+        hitSlop={8}
+        style={styles.chip}
+        accessibilityRole="button"
+        accessibilityLabel={`Model: ${current.label}. Tap to change.`}>
+        <Text
+          numberOfLines={1}
+          allowFontScaling={false}
+          style={[styles.chipText, value !== 'auto' && styles.chipTextActive]}>
+          {chipLabel}
+        </Text>
+        <SymbolView
+          name={{ ios: 'chevron.down', android: 'expand_more', web: 'expand_more' }}
+          size={11}
+          tintColor={colors.textSecondary}
+        />
+      </PressableScale>
+
+      <AnimatedSheet
+        visible={open}
+        onClose={() => setOpen(false)}
+        maxHeight={Math.round(windowHeight * 0.8)}>
+        <View style={styles.sheetHead}>
+          <Text style={styles.sheetTitle}>Model</Text>
+          <Text style={styles.sheetBody}>
+            {hasAttachments
+              ? 'Files need Gemini, so NVIDIA is hidden while files are attached.'
+              : 'Two free-tier routes. Gemini Auto handles files; NVIDIA is text only.'}
+          </Text>
+        </View>
+
+        <ScrollView
+          style={styles.listScroll}
+          contentContainerStyle={styles.list}
+          showsVerticalScrollIndicator={false}
+          bounces={false}
+          nestedScrollEnabled>
+          {visibleModels.map((option) => {
+            const selected = option.id === value;
+            const available = isAvailable(option, keys);
+            return (
+              <PressableScale
+                key={option.id}
+                onPress={available ? () => choose(option) : undefined}
+                haptic={available}
+                style={[
+                  styles.row,
+                  selected && styles.rowSelected,
+                  !available && styles.rowDisabled,
+                ]}
+                accessibilityRole="button"
+                accessibilityState={{ selected, disabled: !available }}
+                accessibilityLabel={`${option.label}. ${
+                  available ? option.hint : missingKeyHint(option)
+                }`}>
+                <View style={styles.rowBody}>
+                  <Text style={[styles.rowLabel, selected && styles.rowLabelSelected]}>
+                    {option.label}
+                  </Text>
+                  <Text style={styles.rowHint}>
+                    {available ? option.hint : missingKeyHint(option)}
+                  </Text>
+                </View>
+                {selected && (
+                  <SymbolView
+                    name={{ ios: 'checkmark', android: 'check', web: 'check' }}
+                    size={16}
+                    tintColor={colors.accent}
+                  />
+                )}
+              </PressableScale>
+            );
+          })}
+        </ScrollView>
+
+        {value === 'auto' && last && (
+          <Text style={styles.foot}>Last reply came from {last.label}.</Text>
+        )}
+      </AnimatedSheet>
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 34,
+    paddingHorizontal: 12,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+    flexShrink: 0,
+  },
+  chipText: {
+    ...type.label,
+    color: colors.textSecondary,
+    maxWidth: 110,
+  },
+  chipTextActive: {
+    color: colors.accent,
+  },
+  sheetHead: {
+    gap: 2,
+  },
+  sheetTitle: {
+    ...type.heading,
+    color: colors.text,
+  },
+  sheetBody: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+  },
+  listScroll: {
+    flexShrink: 1,
+  },
+  list: {
+    gap: spacing.xs,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: 10,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  rowSelected: {
+    backgroundColor: colors.accentSoft,
+    borderColor: colors.accentLine,
+  },
+  rowDisabled: {
+    opacity: 0.45,
+  },
+  rowBody: {
+    flex: 1,
+    gap: 1,
+  },
+  rowLabel: {
+    ...type.body,
+    fontFamily: fonts.bodySemiBold,
+    color: colors.text,
+  },
+  rowLabelSelected: {
+    color: colors.accent,
+  },
+  rowHint: {
+    ...type.bodySm,
+    fontSize: 11,
+    color: colors.textSecondary,
+  },
+  foot: {
+    ...type.bodySm,
+    fontSize: 11,
+    color: colors.textSecondary,
+  },
+});

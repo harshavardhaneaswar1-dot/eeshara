@@ -1,4 +1,3 @@
-import type { Track } from '@/api/types';
 import { stripQualifiers } from './search-rank';
 
 /**
@@ -27,27 +26,32 @@ export function relaxedQueries(query: string): string[] {
 }
 
 /**
- * Fetches the query as-is; only when it yields zero rows does it walk the
+ * Fetches the query as-is; only when it yields nothing does it walk the
  * relaxed strings. A working search is never re-fetched — the happy path is
  * a single call, exactly as before. A failed relaxed attempt behaves like an
  * empty one (only the original query's failure propagates, preserving the
  * existing error-screen contract).
+ *
+ * Returns the string that actually produced rows alongside the value: page 2
+ * of a search must keep asking for the same (possibly relaxed) query, not the
+ * strict text the user typed, or the batch dedupes away to nothing.
  */
-export async function fetchWithRecovery(
+export async function fetchWithRecovery<T>(
   query: string,
-  fetchPage: (q: string) => Promise<Track[]>,
-): Promise<Track[]> {
+  fetchPage: (q: string) => Promise<T>,
+  isEmpty: (value: T) => boolean,
+): Promise<{ value: T; query: string }> {
   const primary = await fetchPage(query);
-  if (primary.length > 0) return primary;
+  if (!isEmpty(primary)) return { value: primary, query };
 
   for (const relaxed of relaxedQueries(query)) {
     try {
-      const rows = await fetchPage(relaxed);
-      if (rows.length > 0) return rows;
+      const value = await fetchPage(relaxed);
+      if (!isEmpty(value)) return { value, query: relaxed };
     } catch {
       // keep stepping — recovery is best-effort
     }
   }
 
-  return [];
+  return { value: primary, query };
 }

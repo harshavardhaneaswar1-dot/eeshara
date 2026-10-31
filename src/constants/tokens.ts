@@ -40,6 +40,8 @@ export const colors = {
   /** Accent at badge strength + its border. */
   accentFaint: 'rgba(51, 217, 232, 0.12)',
   accentBorder: 'rgba(51, 217, 232, 0.4)',
+  /** Quiet accent hairline for lit glass panels. */
+  accentLine: 'rgba(51, 217, 232, 0.25)',
   /** Player ambient background layers. */
   ambientViolet: 'rgba(67, 56, 202, 0.45)',
   ambientVioletSoft: 'rgba(67, 56, 202, 0.35)',
@@ -136,5 +138,21 @@ export const shadow = {
     shadowRadius: 24,
     shadowOffset: { width: 0, height: 14 },
     elevation: 14,
+  },
+  /** Cyan halo that makes a glass panel feel lit from within. */
+  panelGlow: {
+    shadowColor: '#33D9E8',
+    shadowOpacity: 0.22,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 14,
+  },
+  /** Softer halo for stacked cards — several panels share one screen. */
+  cardGlow: {
+    shadowColor: '#33D9E8',
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 10,
   },
 } as const;

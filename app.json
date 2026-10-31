@@ -42,7 +42,8 @@
         }
       ],
       "expo-asset",
-      "expo-localization"
+      "expo-localization",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true,
@@ -61,6 +62,9 @@
     "updates": {
       "url": "https://u.expo.dev/10aae8de-3cc0-43a4-94a2-e80d179e5a9b"
     },
-    "ios": {}
+    "ios": {
+      "bundleIdentifier": "com.harsha.music",
+      "supportsTablet": false
+    }
   }
 }

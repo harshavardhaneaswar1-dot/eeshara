@@ -1,4 +1,5 @@
 import { getPlaylistTracks, type Playlist } from './jiosaavn';
+import type { Track } from './types';
 import { IS_WEB, pageProxyUrl } from './web-proxy';
 import { getYouTubePlaylist, parseYouTubePlaylistId } from './youtube';
 
@@ -13,6 +14,8 @@ export type ResolvedPlaylist = {
   title: string;
   artwork: string;
   count: number;
+  /** The fetched queue, so chat can start playing without a second fetch. */
+  tracks: Track[];
 };
 
 const PAGE_HEADERS = {
@@ -88,7 +91,10 @@ export async function resolvePlaylistLink(input: string): Promise<ResolvedPlayli
     if (!playlistId) {
       throw new Error('That YouTube link has no playlist in it. Open the playlist and copy its link.');
     }
-    const playlist = await getYouTubePlaylist(playlistId, 200);
+    // Match the playlist screen's cap. The old 200-row chat limit silently
+    // truncated long YouTube playlists, so "play this playlist" and the saved
+    // playlist disagreed about how many songs existed.
+    const playlist = await getYouTubePlaylist(playlistId, 2000);
     return {
       source: 'youtube',
       url: `https://www.youtube.com/playlist?list=${playlistId}`,
@@ -96,6 +102,7 @@ export async function resolvePlaylistLink(input: string): Promise<ResolvedPlayli
       title: playlist.title,
       artwork: playlist.artwork,
       count: playlist.total || playlist.tracks.length,
+      tracks: playlist.tracks,
     };
   }
 
@@ -115,6 +122,7 @@ export async function resolvePlaylistLink(input: string): Promise<ResolvedPlayli
       title: playlist.title,
       artwork: playlist.artwork ?? '',
       count: playlist.tracks.length,
+      tracks: playlist.tracks,
     };
   }
 

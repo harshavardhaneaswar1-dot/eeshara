@@ -456,12 +456,13 @@ function TrackListScreen({
         <FlatList
         data={tracks ?? []}
         keyExtractor={(item, index) => `${item.id}-${index}`}
-        renderItem={({ item }: ListRenderItemInfo<Track>) => (
+        renderItem={({ item, index }: ListRenderItemInfo<Track>) => (
           <TrackRow
             track={item}
-            onPress={() => playAt(tracks ?? [item], (tracks ?? []).findIndex((t) => t.id === item.id))}
+            onPress={() => playAt(tracks ?? [], index)}
             onPlayNext={handlePlayNext}
             onAddToQueue={handleAddToQueue}
+            onAddToPlaylist={setPickerTrack}
           />
         )}
         contentContainerStyle={styles.listContent}

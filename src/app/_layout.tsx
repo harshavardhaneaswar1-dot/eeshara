@@ -1,9 +1,15 @@
 import { Poppins_400Regular, Poppins_500Medium, Poppins_600SemiBold, Poppins_700Bold } from '@expo-google-fonts/poppins';
 import { Righteous_400Regular } from '@expo-google-fonts/righteous';
 import { useFonts } from 'expo-font';
-import { DefaultTheme, Stack, ThemeProvider, usePathname } from 'expo-router';
+import {
+  DefaultTheme,
+  Stack,
+  ThemeProvider,
+  usePathname,
+  type ErrorBoundaryProps,
+} from 'expo-router';
 import { useEffect, useState } from 'react';
-import { AppState, LogBox, StyleSheet, View } from 'react-native';
+import { AppState, LogBox, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { Image } from 'expo-image';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -17,7 +23,8 @@ import { DownloadsProvider } from '@/state/downloads';
 import { PlayerProvider } from '@/state/player';
 import { PlayStatsProvider } from '@/state/play-stats';
 import { loadPreferences } from '@/state/preferences';
-import { maybeClearArtworkDiskCache } from '@/utils/artwork-cache';import { SavedPlaylistsProvider } from '@/state/playlists';
+import { maybeClearArtworkDiskCache } from '@/utils/artwork-cache';
+import { SavedPlaylistsProvider } from '@/state/playlists';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -134,7 +141,61 @@ export default function RootLayout() {
   );
 }
 
+/**
+ * Router-level fallback. Without this, a render error in any route leaves the
+ * user on a blank dark screen with no way back except force-quitting.
+ */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  return (
+    <View style={styles.errorRoot}>
+      <Text style={styles.errorTitle}>Something went wrong</Text>
+      <Text style={styles.errorBody}>{error.message}</Text>
+      <Pressable
+        onPress={() => {
+          void retry();
+        }}
+        style={styles.errorButton}
+        accessibilityRole="button"
+        accessibilityLabel="Try again">
+        <Text style={styles.errorButtonText}>Try again</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  errorRoot: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 14,
+    padding: 28,
+    backgroundColor: colors.bg,
+  },
+  errorTitle: {
+    fontSize: 20,
+    fontWeight: '600',
+    color: colors.text,
+    textAlign: 'center',
+  },
+  errorBody: {
+    fontSize: 14,
+    lineHeight: 21,
+    color: colors.textSecondary,
+    textAlign: 'center',
+  },
+  errorButton: {
+    marginTop: 8,
+    paddingHorizontal: 22,
+    paddingVertical: 12,
+    borderRadius: 999,
+    backgroundColor: colors.accent,
+  },
+  errorButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.bg,
+  },
   bubbleDock: {
     position: 'absolute',
     left: 0,

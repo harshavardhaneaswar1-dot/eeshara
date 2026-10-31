@@ -24,30 +24,49 @@ type TrackRowProps = {
    */
   onPlayNext?: (track: Track) => void;
   onAddToQueue?: (track: Track) => void;
+  onAddToPlaylist?: (track: Track) => void;
 };
 
-function TrackRowImpl({ track, onPress, onPlayNext, onAddToQueue }: TrackRowProps) {
+function TrackRowImpl({
+  track,
+  onPress,
+  onPlayNext,
+  onAddToQueue,
+  onAddToPlaylist,
+}: TrackRowProps) {
   const isYoutube = track.source === 'youtube';
-  const showMenu = Boolean(onPlayNext && onAddToQueue);
+  const showMenu = Boolean(onPlayNext || onAddToQueue || onAddToPlaylist);
   const artwork = useVisibleArtwork(track.artwork ? rowArtwork(track.artwork) : undefined);
 
   const menuOptions = useMemo<MenuOption[]>(() => {
     if (!showMenu) return [];
-    return [
-      {
+    const options: MenuOption[] = [];
+    if (onPlayNext) {
+      options.push({
         key: 'play-next',
         label: 'Play next',
         icon: { ios: 'text.insert', android: 'playlist_play', web: 'playlist_play' },
-        onSelect: () => onPlayNext?.(track),
-      },
-      {
+        onSelect: () => onPlayNext(track),
+      });
+    }
+    if (onAddToQueue) {
+      options.push({
         key: 'add-to-queue',
         label: 'Add to queue',
         icon: { ios: 'text.append', android: 'queue_music', web: 'queue_music' },
-        onSelect: () => onAddToQueue?.(track),
-      },
-    ];
-  }, [showMenu, onPlayNext, onAddToQueue, track]);
+        onSelect: () => onAddToQueue(track),
+      });
+    }
+    if (onAddToPlaylist) {
+      options.push({
+        key: 'add-to-playlist',
+        label: 'Add to playlist',
+        icon: { ios: 'text.badge.plus', android: 'playlist_add', web: 'playlist_add' },
+        onSelect: () => onAddToPlaylist(track),
+      });
+    }
+    return options;
+  }, [showMenu, onPlayNext, onAddToQueue, onAddToPlaylist, track]);
 
   return (
     <View style={styles.rowWrap}>

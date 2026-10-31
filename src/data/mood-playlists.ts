@@ -10,30 +10,20 @@ export type MoodPlaylist = {
  * Hand-picked YouTube playlists behind the home Mood shelf. Curated rather
  * than searched: JioSaavn returns a generic decade playlist whenever it can't
  * match a mood phrase, so three of the eleven moods showed the same wrong
- * cover. Each link was verified to load and to actually match its mood.
+ * cover. Entries without a `youtubeId` would render as "coming soon"
+ * placeholder cards — only linked moods are kept in the list.
  *
  * Only Telugu is curated so far — an empty list hides the whole section for
  * any other language instead of showing mismatched playlists.
  */
 const TELUGU: readonly MoodPlaylist[] = [
-  { key: 'romantic', label: 'Romantic', youtubeId: 'PLts5vXm_Z8sXQCRhMFWdwREMR79bi20Jf' },
-  { key: 'active', label: 'Active', youtubeId: 'PLVTGGu4azNcBTohgJLRp82pLqTLBD8P7z' },
-  { key: 'wine', label: 'Wine', youtubeId: 'PLYOOd6QshAVBLtBSg0S6_qyWe4W_EXSoB' },
-  { key: 'item', label: 'Item', youtubeId: '' },
-  { key: 'love-failure', label: 'Love Failure', youtubeId: '' },
-  { key: 'mass-entry', label: 'Mass Entry', youtubeId: '' },
-  { key: 'night-vibes', label: 'Night Vibes', youtubeId: '' },
-  { key: 'gym-mode', label: 'Gym Mode', youtubeId: '' },
-  { key: 'party-mode', label: 'Party Mode', youtubeId: '' },
-  { key: 'one-side-love', label: 'One-Side Love', youtubeId: '' },
-  { key: 'mass-songs', label: 'Mass Songs', youtubeId: '' },
-  { key: 'chill', label: 'Chill', youtubeId: '' },
-  { key: 'morning-vibes', label: 'Morning Vibes', youtubeId: '' },
-  { key: 'rainy-day', label: 'Rainy Day', youtubeId: '' },
-  { key: 'travel', label: 'Travel', youtubeId: '' },
-  { key: 'devotional', label: 'Devotional', youtubeId: '' },
-  { key: 'melody', label: 'Melody', youtubeId: '' },
-  { key: 'dj-mix', label: 'DJ Mix', youtubeId: '' },
+  { key: 'morning-vibes', label: 'Morning Vibes', youtubeId: 'PLGOkZIktCKUI' },
+  { key: 'romantic', label: 'Romantic', youtubeId: 'PLQn5oMqUGb04' },
+  { key: 'mass-songs', label: 'Mass Songs', youtubeId: 'PLE4vY1kjwX_A' },
+  { key: 'party-mode', label: 'Party Mode', youtubeId: 'PLSyp1yaoOJec' },
+  { key: 'item', label: 'Item', youtubeId: 'PLYWU7isXilIM' },
+  { key: 'wine', label: 'Wine', youtubeId: 'PLC3hdsr1x6u0' },
+  { key: 'love-failure', label: 'Love Failure', youtubeId: 'PLaDNLR1SN53Q' },
 ];
 
 const MOOD_PLAYLISTS: Record<LanguageCode, readonly MoodPlaylist[]> = {

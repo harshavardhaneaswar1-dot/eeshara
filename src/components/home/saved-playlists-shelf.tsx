@@ -15,7 +15,7 @@ import { SkeletonShelf } from './skeleton-shelf';
 type SavedPlaylistsShelfProps = {
   playlists: SavedPlaylist[];
   onPressPlaylist: (playlist: SavedPlaylist) => void;
-  onPlayTrack: (track: Track) => void;
+  onPlayTrack: (playlist: SavedPlaylist, track: Track) => void;
 };
 
 /**
@@ -53,7 +53,7 @@ function SavedPlaylistRow({
 }: {
   playlist: SavedPlaylist;
   onPressPlaylist: (playlist: SavedPlaylist) => void;
-  onPlayTrack: (track: Track) => void;
+  onPlayTrack: (playlist: SavedPlaylist, track: Track) => void;
 }) {
   const { tracks, total, status, error, retry } = usePlaylistTracks(playlist);
   const { updatePlaylistCount } = useSavedPlaylists();
@@ -117,7 +117,7 @@ function SavedPlaylistRow({
           keyExtractor={(track, index) => `${track.id}-${index}`}
           artworkOf={(track) => track.artwork}
           renderItem={({ item }) => (
-            <TrackCard track={item} onPress={() => onPlayTrack(item)} />
+            <TrackCard track={item} onPress={() => onPlayTrack(playlist, item)} />
           )}
           itemSize={SQUARE_CARD_WIDTH}
         />

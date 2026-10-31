@@ -5,7 +5,8 @@ import Animated, { FadeInDown, FadeOut } from 'react-native-reanimated';
 
 import { colors, fonts, motion, radius, shadow, spacing, type } from '@/constants/tokens';
 
-type ToastFn = (message: string) => void;
+type ToastTone = 'success' | 'warning';
+type ToastFn = (message: string, tone?: ToastTone) => void;
 
 const ToastContext = createContext<ToastFn>(() => {});
 
@@ -16,6 +17,7 @@ export function useToast(): ToastFn {
 /** App-wide confirmation toast — one message at a time, auto-dismissing. */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [message, setMessage] = useState<string | null>(null);
+  const [tone, setTone] = useState<ToastTone>('success');
   const key = useRef(0);
   const [toastKey, setToastKey] = useState(0);
 
@@ -25,9 +27,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(t);
   }, [message, toastKey]);
 
-  const show = useCallback((text: string) => {
+  const show = useCallback((text: string, nextTone: ToastTone = 'success') => {
     key.current += 1;
     setToastKey(key.current);
+    setTone(nextTone);
     setMessage(text);
   }, []);
 
@@ -42,9 +45,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           exiting={FadeOut.duration(motion.standard)}
           style={styles.toast}>
           <SymbolView
-            name={{ ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }}
+            name={
+              tone === 'warning'
+                ? { ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' }
+                : { ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }
+            }
             size={16}
-            tintColor={colors.accent}
+            tintColor={tone === 'warning' ? colors.amber : colors.accent}
           />
           <Text style={styles.toastText}>{message}</Text>
         </Animated.View>
