@@ -103,7 +103,7 @@ const CHAT_FORMAT =
   'top-level branches across different sides so the map grows in every ' +
   'direction, and tag a deeper node only when its branch should turn. The app ' +
   'draws the tree, so never describe the hierarchy as nested bullets in prose.\n' +
-  '- Write math as LaTeX in $…$ or $$…$$; the app renders it.\n' +
+  '- Write all mathematical expressions, equations, variables, and formulas using LaTeX wrapped in $…$ for inline math or $$…$$ on its own line for display math (e.g. $m$, $c$, $\bar{x}$, $\bar{y}$, $\hat{y}$, $\frac{a}{b}$, $\sum_{i=1}^n x_i$). Always wrap math variables and formulas in $...$ and remember to use double backslashes where needed; never write raw LaTeX commands like bar{x} or frac{}{} without backslashes or outside dollar signs. The app renders them.\n' +
   'Read the mood and the moment, then pick the style that fits: a quick play ' +
   'stays one line, a mood or a shortlist opens up with a heading and bullets, ' +
   'a lyric or a verdict can stand alone as a quote.';

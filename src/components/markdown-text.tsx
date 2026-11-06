@@ -67,7 +67,7 @@ type Block =
   | { kind: 'hr' };
 
 const INLINE_RE =
-  /(<font\b[^>]*>[\s\S]*?<\/font>|\$\$[^$\n]+\$\$|\\\[[^\]\n]*?\\\]|\\\([^)\n]*?\\\)|\$[^$\n]+?\$|\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|==[^=\n]+==|`[^`\n]+`|\*[^*\n]+\*|_[^_\n]+_|<https?:\/\/[^>\s]+>|\[[^\]]+\]\([^)]+\))/gi;
+  /(<font\b[^>]*>[\s\S]*?<\/font>|\$\$[^$\n]+\$\$|\\\[[^\]\n]*?\\\]|\\\([^)\n]*?\\\)|\$[^$\n]+?\$|\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|==[^=\n]+==|`[^`\n]+`|\*[^*\n]+\*|_[^_\n]+_|<https?:\/\/[^>\s]+>|\[[^\]]+\]\([^)]+\)|\\?(?:frac|dfrac|tfrac)\s*\{[^{}]*\}\s*\{[^{}]*\}|\\?(?:bar|overline|hat|vec|tilde|dot|ddot|sqrt)\s*\{[^{}]*\})/gi;
 
 const LIST_RE = /^(\s*)([-*+•]|\d{1,3}[.)])\s+(.*)$/;
 const HEADING_RE = /^(#{1,6})\s+(.*)$/;
@@ -192,15 +192,24 @@ function latexToUnicode(source: string): string {
     '$1',
   );
 
+  // Un-backslashed or backslashed accents/bars like \bar{x}, bar{x}, \hat{y}, hat{y}, \vec{x}, \tilde{x}
+  s = s.replace(/\\?(?:bar|overline)\s*\{([^{}]*)\}/g, '$1\u0304');
+  s = s.replace(/\\?hat\s*\{([^{}]*)\}/g, '$1\u0302');
+  s = s.replace(/\\?vec\s*\{([^{}]*)\}/g, '$1\u20D7');
+  s = s.replace(/\\?tilde\s*\{([^{}]*)\}/g, '$1\u0303');
+  s = s.replace(/\\?dot\s*\{([^{}]*)\}/g, '$1\u0307');
+  s = s.replace(/\\?ddot\s*\{([^{}]*)\}/g, '$1\u0308');
+
   // Fractions and roots nest, so peel them off innermost-first.
+  // Handles both \frac{}{} and model unescaped frac{}{}
   for (let guard = 0; guard < 12; guard += 1) {
     const next = s
-      .replace(/\\(?:frac|dfrac|tfrac)\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, '($1)/($2)')
+      .replace(/\\?(?:frac|dfrac|tfrac)\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, '($1)/($2)')
       .replace(
-        /\\sqrt\s*\[([^\]]*)\]\s*\{([^{}]*)\}/g,
+        /\\?sqrt\s*\[([^\]]*)\]\s*\{([^{}]*)\}/g,
         (_m, index: string, body: string) => `${mapScript(index, SUPERSCRIPT, '^')}√(${body})`,
       )
-      .replace(/\\sqrt\s*\{([^{}]*)\}/g, (_m, body: string) =>
+      .replace(/\\?sqrt\s*\{([^{}]*)\}/g, (_m, body: string) =>
         body.includes(' ') || /[+\-*/]/.test(body) ? `√(${body})` : `√${body}`,
       );
     if (next === s) break;
@@ -267,6 +276,8 @@ function parseInline(text: string): InlineToken[] {
       );
     } else if (raw.startsWith('\\(') || raw.startsWith('\\[')) {
       tokens.push({ type: 'math', value: raw.slice(2, -2) });
+    } else if (/^\\?(?:frac|dfrac|tfrac|bar|overline|hat|vec|tilde|dot|ddot|sqrt)\b/i.test(raw)) {
+      tokens.push({ type: 'math', value: raw });
     } else if (raw.startsWith('***') && raw.endsWith('***')) {
       tokens.push({ type: 'boldItalic', value: raw.slice(3, -3) });
     } else if (raw.startsWith('**')) {
