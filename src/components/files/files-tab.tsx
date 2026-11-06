@@ -2,12 +2,13 @@ import { router } from 'expo-router';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-    AppState,
-    RefreshControl,
-    SectionList,
-    StyleSheet,
-    Text,
-    View,
+  AppState,
+  RefreshControl,
+  ScrollView,
+  SectionList,
+  StyleSheet,
+  Text,
+  View,
 } from 'react-native';
 
 import { EmptyBlock } from '@/components/home/empty-block';
@@ -15,13 +16,13 @@ import { SkeletonRows } from '@/components/home/skeleton-shelf';
 import { PressableScale } from '@/components/pressable-scale';
 import { colors, control, layout, radius, spacing, type } from '@/constants/tokens';
 import {
-    fileKind,
-    isFileAccessGranted,
-    listRecentFiles,
-    openFileAccessSettings,
-    recentFilesSupport,
-    type FileKind,
-    type RecentFile,
+  fileKind,
+  isFileAccessGranted,
+  listRecentFiles,
+  openFileAccessSettings,
+  recentFilesSupport,
+  type FileKind,
+  type RecentFile,
 } from '@/state/recent-files';
 import { createSampleFiles } from './sample-files';
 
@@ -32,6 +33,37 @@ type FileVisual = {
   tint: string;
   background: string;
 };
+
+type FilterKind = 'all' | FileKind;
+
+type FilterOption = {
+  id: FilterKind;
+  label: string;
+  icon: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
+};
+
+const FILTERS: FilterOption[] = [
+  {
+    id: 'all',
+    label: 'All',
+    icon: { ios: 'square.grid.2x2.fill', android: 'grid_view', web: 'grid_view' },
+  },
+  {
+    id: 'pdf',
+    label: 'PDF',
+    icon: { ios: 'doc.richtext.fill', android: 'picture_as_pdf', web: 'picture_as_pdf' },
+  },
+  {
+    id: 'sheet',
+    label: 'Sheets',
+    icon: { ios: 'tablecells.fill', android: 'table_chart', web: 'table_chart' },
+  },
+  {
+    id: 'text',
+    label: 'Text',
+    icon: { ios: 'doc.text.fill', android: 'description', web: 'description' },
+  },
+];
 
 const SECTION_ORDER = ['Today', 'Yesterday', 'Earlier this week', 'Older'] as const;
 
@@ -105,6 +137,104 @@ function openFile(file: RecentFile) {
   });
 }
 
+function FilterBar({
+  active,
+  counts,
+  onChange,
+}: {
+  active: FilterKind;
+  counts: Record<FilterKind, number>;
+  onChange: (kind: FilterKind) => void;
+}) {
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={filterStyles.bar}>
+      {FILTERS.map((f) => {
+        const isActive = f.id === active;
+        const count = counts[f.id];
+        return (
+          <PressableScale
+            key={f.id}
+            onPress={() => onChange(f.id)}
+            style={[filterStyles.chip, isActive && filterStyles.chipActive]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isActive }}
+            accessibilityLabel={`Filter by ${f.label}`}>
+            <SymbolView
+              name={f.icon}
+              size={15}
+              tintColor={isActive ? colors.accent : colors.textSecondary}
+            />
+            <Text style={[filterStyles.chipLabel, isActive && filterStyles.chipLabelActive]}>
+              {f.label}
+            </Text>
+            {count > 0 && (
+              <View style={[filterStyles.badge, isActive && filterStyles.badgeActive]}>
+                <Text style={[filterStyles.badgeText, isActive && filterStyles.badgeTextActive]}>
+                  {count}
+                </Text>
+              </View>
+            )}
+          </PressableScale>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+const filterStyles = StyleSheet.create({
+  bar: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  chipActive: {
+    backgroundColor: colors.accentFaint,
+    borderColor: colors.accentBorder,
+  },
+  chipLabel: {
+    ...type.label,
+    color: colors.textSecondary,
+  },
+  chipLabelActive: {
+    color: colors.accent,
+  },
+  badge: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: colors.glassWeak,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  badgeActive: {
+    backgroundColor: colors.accentFaint,
+  },
+  badgeText: {
+    fontSize: 10,
+    color: colors.textSecondary,
+    fontWeight: '600',
+  },
+  badgeTextActive: {
+    color: colors.accent,
+  },
+});
+
 export function FilesTab() {
   // TEMP fixtures (see sample-files.ts): dev-only in-memory text files.
   const [samples] = useState(createSampleFiles);
@@ -113,6 +243,7 @@ export function FilesTab() {
   const [loading, setLoading] = useState(() => isFileAccessGranted());
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [activeFilter, setActiveFilter] = useState<FilterKind>('all');
 
   const load = useCallback(async (mode: LoadMode = 'initial') => {
     // Let the mount effect yield first; every setState below then happens
@@ -170,9 +301,24 @@ export function FilesTab() {
     return [...samples, ...files.filter((file) => !seen.has(file.uri))];
   }, [files, samples]);
 
+  // Per-kind counts for the filter badges.
+  const filterCounts = useMemo<Record<FilterKind, number>>(() => {
+    const counts = { all: displayFiles.length, pdf: 0, sheet: 0, text: 0 };
+    for (const file of displayFiles) {
+      counts[fileKind(file.name)] += 1;
+    }
+    return counts;
+  }, [displayFiles]);
+
+  // The subset that passes the active filter.
+  const filteredFiles = useMemo(() => {
+    if (activeFilter === 'all') return displayFiles;
+    return displayFiles.filter((file) => fileKind(file.name) === activeFilter);
+  }, [displayFiles, activeFilter]);
+
   const sections = useMemo(() => {
     const buckets = new Map<string, RecentFile[]>();
-    for (const file of displayFiles) {
+    for (const file of filteredFiles) {
       const label = dayLabel(file.modifiedAt);
       const bucket = buckets.get(label);
       if (bucket) bucket.push(file);
@@ -182,7 +328,7 @@ export function FilesTab() {
       title: label,
       data: buckets.get(label) ?? [],
     }));
-  }, [displayFiles]);
+  }, [filteredFiles]);
 
   const support = recentFilesSupport();
   if (support !== 'ready' && samples.length === 0) {
@@ -318,11 +464,18 @@ export function FilesTab() {
         />
       }
       ListHeaderComponent={
-        <View style={styles.listHeader}>
-          <Text style={styles.listHeaderTitle}>Recent files</Text>
-          <Text style={styles.listHeaderCount}>
-            {displayFiles.length} {displayFiles.length === 1 ? 'file' : 'files'}
-          </Text>
+        <View>
+          <View style={styles.listHeader}>
+            <Text style={styles.listHeaderTitle}>Recent files</Text>
+            <Text style={styles.listHeaderCount}>
+              {filteredFiles.length} {filteredFiles.length === 1 ? 'file' : 'files'}
+            </Text>
+          </View>
+          <FilterBar
+            active={activeFilter}
+            counts={filterCounts}
+            onChange={setActiveFilter}
+          />
         </View>
       }
       renderSectionHeader={({ section }) => (
@@ -359,6 +512,19 @@ export function FilesTab() {
         );
       }}
       ItemSeparatorComponent={() => <View style={styles.separator} />}
+      ListEmptyComponent={
+        activeFilter !== 'all' ? (
+          <View style={styles.filterEmpty}>
+            <EmptyBlock
+              icon={FILTERS.find((f) => f.id === activeFilter)?.icon ?? { ios: 'doc', android: 'description', web: 'description' }}
+              title={`No ${FILTERS.find((f) => f.id === activeFilter)?.label ?? ''} files`}
+              body="Nothing here yet. Try a different filter or pull to refresh."
+              actionLabel="Show all"
+              onAction={() => setActiveFilter('all')}
+            />
+          </View>
+        ) : null
+      }
     />
   );
 }
@@ -443,6 +609,7 @@ const styles = StyleSheet.create({
     alignItems: 'baseline',
     justifyContent: 'space-between',
     paddingBottom: spacing.xs,
+    paddingHorizontal: spacing.md,
   },
   listHeaderTitle: {
     ...type.heading,
@@ -458,12 +625,14 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     marginTop: spacing.lg,
     marginBottom: spacing.sm,
+    paddingHorizontal: spacing.md,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
     padding: spacing.md,
+    marginHorizontal: spacing.md,
     borderRadius: radius.md,
     backgroundColor: colors.surface,
     borderWidth: 1,
@@ -490,5 +659,9 @@ const styles = StyleSheet.create({
   },
   separator: {
     height: spacing.sm,
+  },
+  filterEmpty: {
+    paddingVertical: spacing.xl,
+    paddingHorizontal: spacing.md,
   },
 });
