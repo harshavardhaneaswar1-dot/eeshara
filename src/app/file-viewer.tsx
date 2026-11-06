@@ -1,12 +1,16 @@
+import * as Clipboard from 'expo-clipboard';
 import { File as ExpoFile } from 'expo-file-system';
 import { useLocalSearchParams } from 'expo-router';
+import * as Sharing from 'expo-sharing';
+import { SymbolView } from 'expo-symbols';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
-  TurboModuleRegistry,
+  TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -38,21 +42,17 @@ type SheetPreview = {
 
 type Status = 'loading' | 'ready' | 'error';
 
-type BetterPdfModule = typeof import('react-native-better-pdf');
+type ExpoPdfModule = typeof import('@kishannareshpal/expo-pdf');
 
 /**
- * PDF rendering is a Nitro module: importing it without the native code throws.
- * Expo Router evaluates every route module when it builds the route table, so a
- * top-level import used to take the whole app down in Expo Go (and any build
- * made before the library was added). Resolve it only when the TurboModule is
- * actually present, and keep this screen usable without it.
+ * Resolves @kishannareshpal/expo-pdf safely when the native module is linked.
+ * Prevents crashing on import in Expo Go or builds made before the module was compiled.
  */
-let PdfView: BetterPdfModule['PdfView'] | null = null;
+let PdfView: ExpoPdfModule['PdfView'] | null = null;
 try {
-  if (TurboModuleRegistry.get('NitroModules')) {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    PdfView = (require('react-native-better-pdf') as BetterPdfModule).PdfView;
-  }
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const mod = require('@kishannareshpal/expo-pdf') as ExpoPdfModule;
+  PdfView = mod.PdfView;
 } catch {
   PdfView = null;
 }
@@ -87,10 +87,6 @@ function cellText(value: unknown): string {
   return String(value);
 }
 
-/**
- * Parses only the visible corner of each sheet. SheetJS still reads the whole
- * workbook, but the JS-side table never allocates more than 200 × 24 cells.
- */
 function parseWorkbook(bytes: Uint8Array): SheetPreview[] {
   const workbook = XLSX.read(bytes, { type: 'array' });
   return workbook.SheetNames.map((name) => {
@@ -126,8 +122,6 @@ function parseWorkbook(bytes: Uint8Array): SheetPreview[] {
 }
 
 function SheetTable({ sheet }: { sheet: SheetPreview }) {
-  // Cells are fixed-width by design (a spreadsheet is a grid), but they still
-  // need to grow with Dynamic Type or two lines clip at large text sizes.
   const { fontScale } = useWindowDimensions();
   const scale = Math.min(Math.max(fontScale, 1), 1.8);
   const cellWidth = Math.round(CELL_WIDTH * scale);
@@ -192,6 +186,17 @@ export default function FileViewerScreen() {
   const [activeSheet, setActiveSheet] = useState(0);
   const [retryToken, setRetryToken] = useState(0);
 
+  // PDF controls
+  const [currentPage, setCurrentPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(0);
+  const [isHorizontal, setIsHorizontal] = useState(false);
+  const [isInverted, setIsInverted] = useState(false);
+  const [password, setPassword] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [isPasswordModalVisible, setIsPasswordModalVisible] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
+  const [copied, setCopied] = useState(false);
+
   useEffect(() => {
     if (!uri || kind === 'pdf') return;
 
@@ -199,8 +204,6 @@ export default function FileViewerScreen() {
 
     const read = async () => {
       try {
-        // TEMP fixtures live in the JS bundle: read them before touching the
-        // filesystem so Android's per-path read permission never applies.
         const sample = kind === 'text' ? sampleFileContent(uri) : null;
         if (sample !== null) {
           if (!cancelled) {
@@ -249,13 +252,43 @@ export default function FileViewerScreen() {
   }, [uri, kind, size, retryToken]);
 
   const subtitle = useMemo(() => {
-    if (kind === 'pdf') return ['PDF', formatSize(size)].filter(Boolean).join(' · ');
+    if (kind === 'pdf') {
+      const pageInfo = totalPages > 0 ? `${totalPages} pages` : 'PDF';
+      return [pageInfo, formatSize(size)].filter(Boolean).join(' · ');
+    }
     if (kind === 'sheet') {
       const sheetLabel = sheets.length > 1 ? `${sheets.length} sheets` : 'Spreadsheet';
       return [sheetLabel, formatSize(size)].filter(Boolean).join(' · ');
     }
     return ['Text', formatSize(size)].filter(Boolean).join(' · ');
-  }, [kind, sheets.length, size]);
+  }, [kind, sheets.length, size, totalPages]);
+
+  const handleShare = async () => {
+    if (!uri) return;
+    try {
+      const available = await Sharing.isAvailableAsync();
+      if (available) {
+        await Sharing.shareAsync(uri, { dialogTitle: name });
+      }
+    } catch {
+      // User cancelled or share dismissed
+    }
+  };
+
+  const handleCopyText = async () => {
+    if (!text) return;
+    await Clipboard.setStringAsync(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleUnlockPassword = () => {
+    setPassword(passwordInput);
+    setPasswordError('');
+    setIsPasswordModalVisible(false);
+    setStatus('loading');
+    setRetryToken((t) => t + 1);
+  };
 
   const active = sheets[activeSheet];
   const PdfRenderer = PdfView;
@@ -265,6 +298,22 @@ export default function FileViewerScreen() {
       <ScreenHeader
         title={name}
         subtitle={modifiedAt ? `${subtitle} · ${new Date(modifiedAt).toLocaleDateString()}` : subtitle}
+        right={
+          uri ? (
+            <PressableScale
+              onPress={handleShare}
+              hitSlop={10}
+              style={styles.headerActionButton}
+              accessibilityRole="button"
+              accessibilityLabel="Share or open document">
+              <SymbolView
+                name={{ ios: 'square.and.arrow.up', android: 'share', web: 'share' }}
+                size={20}
+                tintColor={colors.accent}
+              />
+            </PressableScale>
+          ) : undefined
+        }
       />
 
       {status === 'loading' && kind !== 'pdf' && (
@@ -292,6 +341,20 @@ export default function FileViewerScreen() {
                 : undefined
             }
           />
+          {uri && (
+            <PressableScale
+              onPress={handleShare}
+              style={styles.externalButton}
+              accessibilityRole="button"
+              accessibilityLabel="Open with external app">
+              <SymbolView
+                name={{ ios: 'arrow.up.right.square', android: 'open_in_new', web: 'open_in_new' }}
+                size={16}
+                tintColor={colors.accent}
+              />
+              <Text style={styles.externalButtonText}>Open in external app</Text>
+            </PressableScale>
+          )}
         </View>
       )}
 
@@ -300,7 +363,9 @@ export default function FileViewerScreen() {
           <EmptyBlock
             icon={{ ios: 'doc.richtext', android: 'picture_as_pdf', web: 'picture_as_pdf' }}
             title="PDF needs the full build"
-            body="In-app PDF pages come from the native build. Excel, CSV and text files already open here."
+            body="In-app PDF pages come from the native build. You can also view this document in your system viewer."
+            actionLabel="Open in system viewer"
+            onAction={handleShare}
           />
         </View>
       )}
@@ -308,34 +373,130 @@ export default function FileViewerScreen() {
       {kind === 'pdf' && uri && PdfRenderer && status !== 'error' && (
         <View style={styles.pdfBody}>
           <PdfRenderer
-            key={`pdf-${retryToken}`}
-            source={{ uri }}
+            key={`pdf-${retryToken}-${password}`}
+            uri={uri}
+            password={password || undefined}
             style={styles.pdf}
-            colorScheme="dark"
-            onLoad={() => setStatus('ready')}
-            onError={(error) => {
-              setErrorMessage(error.message);
-              setStatus('error');
+            doubleTapToZoom
+            pageGap={10}
+            fitMode="width"
+            pagingEnabled={isHorizontal}
+            horizontal={isHorizontal}
+            pageColorInverted={isInverted}
+            onLoadComplete={({ pageCount }: { pageCount: number }) => {
+              setTotalPages(pageCount);
+              setCurrentPage(1);
+              setStatus('ready');
+            }}
+            onPageChanged={({ pageIndex, pageCount }: { pageIndex: number; pageCount: number }) => {
+              setCurrentPage(pageIndex + 1);
+              if (pageCount > 0) setTotalPages(pageCount);
+            }}
+            onError={(error: { code: string; message: string }) => {
+              if (error.code === 'password_required' || error.code === 'password_incorrect') {
+                setPasswordError(
+                  error.code === 'password_incorrect'
+                    ? 'Incorrect password. Try again.'
+                    : 'This PDF is password protected.',
+                );
+                setIsPasswordModalVisible(true);
+              } else {
+                setErrorMessage(error.message || 'Could not load PDF document.');
+                setStatus('error');
+              }
             }}
           />
+
           {status === 'loading' && (
             <View style={styles.pdfOverlay} pointerEvents="none">
               <ActivityIndicator color={colors.accent} />
-              <Text style={styles.loadingLabel}>Opening PDF…</Text>
+              <Text style={styles.loadingLabel}>Rendering PDF…</Text>
+            </View>
+          )}
+
+          {/* Floating Controls HUD for PDF */}
+          {status === 'ready' && (
+            <View style={styles.pdfFloatingHud}>
+              {totalPages > 0 && (
+                <View style={styles.pageBadge}>
+                  <Text style={styles.pageBadgeText}>
+                    {currentPage} / {totalPages}
+                  </Text>
+                </View>
+              )}
+
+              <View style={styles.hudActions}>
+                <PressableScale
+                  onPress={() => setIsHorizontal((prev) => !prev)}
+                  style={[styles.hudButton, isHorizontal && styles.hudButtonActive]}
+                  accessibilityRole="button"
+                  accessibilityLabel={isHorizontal ? 'Switch to vertical scroll' : 'Switch to horizontal swipe'}>
+                  <SymbolView
+                    name={{
+                      ios: isHorizontal ? 'book.pages' : 'scroll',
+                      android: isHorizontal ? 'view_carousel' : 'swap_vert',
+                      web: isHorizontal ? 'view_carousel' : 'swap_vert',
+                    }}
+                    size={18}
+                    tintColor={isHorizontal ? colors.accent : colors.text}
+                  />
+                </PressableScale>
+
+                <PressableScale
+                  onPress={() => setIsInverted((prev) => !prev)}
+                  style={[styles.hudButton, isInverted && styles.hudButtonActive]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Toggle dark mode colors">
+                  <SymbolView
+                    name={{
+                      ios: 'circle.lefthalf.filled',
+                      android: 'contrast',
+                      web: 'contrast',
+                    }}
+                    size={18}
+                    tintColor={isInverted ? colors.accent : colors.text}
+                  />
+                </PressableScale>
+              </View>
             </View>
           )}
         </View>
       )}
 
       {status === 'ready' && kind === 'text' && (
-        <ScrollView
-          style={styles.textScroll}
-          contentContainerStyle={styles.textContent}
-          showsVerticalScrollIndicator={false}>
-          <Text selectable style={styles.text}>
-            {text || 'This file is empty.'}
-          </Text>
-        </ScrollView>
+        <View style={styles.textContainer}>
+          <ScrollView
+            style={styles.textScroll}
+            contentContainerStyle={styles.textContent}
+            showsVerticalScrollIndicator={false}>
+            <Text selectable style={styles.text}>
+              {text || 'This file is empty.'}
+            </Text>
+          </ScrollView>
+
+          {text ? (
+            <View style={styles.textFooter}>
+              <PressableScale
+                onPress={handleCopyText}
+                style={styles.copyButton}
+                accessibilityRole="button"
+                accessibilityLabel="Copy text to clipboard">
+                <SymbolView
+                  name={{
+                    ios: copied ? 'checkmark' : 'doc.on.doc',
+                    android: copied ? 'check' : 'content_copy',
+                    web: copied ? 'check' : 'content_copy',
+                  }}
+                  size={16}
+                  tintColor={copied ? colors.success : colors.text}
+                />
+                <Text style={[styles.copyButtonText, copied && styles.copyButtonTextSuccess]}>
+                  {copied ? 'Copied' : 'Copy all'}
+                </Text>
+              </PressableScale>
+            </View>
+          ) : null}
+        </View>
       )}
 
       {status === 'ready' && kind === 'sheet' && active && (
@@ -379,6 +540,55 @@ export default function FileViewerScreen() {
           </ScrollView>
         </View>
       )}
+
+      {/* Password Prompt Modal */}
+      <Modal
+        visible={isPasswordModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsPasswordModalVisible(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalIcon}>
+              <SymbolView
+                name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
+                size={24}
+                tintColor={colors.accent}
+              />
+            </View>
+            <Text style={styles.modalTitle}>Password Required</Text>
+            <Text style={styles.modalSubtitle}>
+              This document is protected. Enter the password to unlock it.
+            </Text>
+
+            <TextInput
+              secureTextEntry
+              autoFocus
+              placeholder="Enter password"
+              placeholderTextColor={colors.textSecondary}
+              value={passwordInput}
+              onChangeText={setPasswordInput}
+              onSubmitEditing={handleUnlockPassword}
+              style={styles.modalInput}
+            />
+
+            {passwordError ? <Text style={styles.modalError}>{passwordError}</Text> : null}
+
+            <View style={styles.modalActions}>
+              <PressableScale
+                onPress={() => setIsPasswordModalVisible(false)}
+                style={styles.modalCancelButton}>
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </PressableScale>
+              <PressableScale
+                onPress={handleUnlockPassword}
+                style={styles.modalSubmitButton}>
+                <Text style={styles.modalSubmitText}>Unlock</Text>
+              </PressableScale>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -387,6 +597,13 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.bg,
+  },
+  headerActionButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.lg,
   },
   center: {
     flex: 1,
@@ -399,6 +616,22 @@ const styles = StyleSheet.create({
     ...type.bodySm,
     color: colors.textSecondary,
     textAlign: 'center',
+  },
+  externalButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+    marginTop: spacing.sm,
+  },
+  externalButtonText: {
+    ...type.bodySm,
+    color: colors.text,
   },
   pdfBody: {
     flex: 1,
@@ -418,6 +651,56 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     backgroundColor: overlay.sheet,
   },
+  pdfFloatingHud: {
+    position: 'absolute',
+    bottom: spacing.lg,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    elevation: 8,
+  },
+  pageBadge: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    backgroundColor: colors.glassWeak,
+  },
+  pageBadgeText: {
+    ...type.label,
+    color: colors.text,
+  },
+  hudActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  hudButton: {
+    width: 34,
+    height: 34,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface,
+  },
+  hudButtonActive: {
+    backgroundColor: colors.accentFaint,
+    borderWidth: 1,
+    borderColor: colors.accentBorder,
+  },
+  textContainer: {
+    flex: 1,
+  },
   textScroll: {
     flex: 1,
   },
@@ -430,6 +713,33 @@ const styles = StyleSheet.create({
     ...type.body,
     color: colors.text,
     lineHeight: 22,
+  },
+  textFooter: {
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.hairlineSoft,
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    backgroundColor: colors.surface,
+  },
+  copyButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  copyButtonText: {
+    ...type.label,
+    color: colors.text,
+  },
+  copyButtonTextSuccess: {
+    color: colors.success,
   },
   sheetBody: {
     flex: 1,
@@ -501,5 +811,88 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     textAlign: 'center',
     paddingTop: spacing.md,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: overlay.sheet,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.xl,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 360,
+    padding: spacing.xl,
+    borderRadius: radius.xl,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  modalIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accentFaint,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.xs,
+  },
+  modalTitle: {
+    ...type.heading,
+    color: colors.text,
+  },
+  modalSubtitle: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    marginBottom: spacing.sm,
+  },
+  modalInput: {
+    width: '100%',
+    height: 46,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+    paddingHorizontal: spacing.md,
+    color: colors.text,
+    ...type.body,
+  },
+  modalError: {
+    ...type.bodySm,
+    color: colors.danger,
+    textAlign: 'center',
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    width: '100%',
+    marginTop: spacing.md,
+  },
+  modalCancelButton: {
+    flex: 1,
+    height: 44,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface,
+  },
+  modalCancelText: {
+    ...type.label,
+    color: colors.textSecondary,
+  },
+  modalSubmitButton: {
+    flex: 1,
+    height: 44,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.accent,
+  },
+  modalSubmitText: {
+    ...type.label,
+    color: colors.onAccent,
   },
 });

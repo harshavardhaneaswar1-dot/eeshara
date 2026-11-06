@@ -26,7 +26,7 @@ export default function TabsLayout() {
       labelVisibilityMode="labeled"
       backBehavior="history">
       <NativeTabs.Trigger name="home">
-        <NativeTabs.Trigger.Icon sf="house.fill" md="home" />
+        <NativeTabs.Trigger.Icon sf="music.note.house.fill" md="music_note" />
         <NativeTabs.Trigger.Label>Home</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
 

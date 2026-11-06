@@ -10,6 +10,7 @@ type ScreenHeaderProps = {
   subtitle?: string;
   backLabel?: string;
   onBack?: () => void;
+  right?: React.ReactNode;
 };
 
 function defaultBack() {
@@ -17,8 +18,8 @@ function defaultBack() {
   else router.replace('/home');
 }
 
-/** Single header pattern for all pushed screens: back + title/subtitle. */
-export function ScreenHeader({ title, subtitle, backLabel = 'Back', onBack }: ScreenHeaderProps) {
+/** Single header pattern for all pushed screens: back + title/subtitle + optional actions. */
+export function ScreenHeader({ title, subtitle, backLabel = 'Back', onBack, right }: ScreenHeaderProps) {
   return (
     <View style={styles.header}>
       <PressableScale
@@ -43,7 +44,7 @@ export function ScreenHeader({ title, subtitle, backLabel = 'Back', onBack }: Sc
           </Text>
         ) : null}
       </View>
-      <View style={styles.headerSpacer} />
+      {right ? <View style={styles.headerRight}>{right}</View> : <View style={styles.headerSpacer} />}
     </View>
   );
 }
@@ -63,6 +64,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.lg,
+  },
+  headerRight: {
+    minWidth: 44,
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: spacing.xs,
   },
   headerText: {
     flex: 1,
