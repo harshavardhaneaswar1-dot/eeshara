@@ -3,6 +3,14 @@ name: Android APK
 on:
   push:
     branches: [master]
+    paths:
+      - 'android/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'app.json'
+      - 'modules/**'
+      - 'patches/**'
+      - '.github/workflows/android-apk.yml'
   workflow_dispatch:
 
 # A newer push always wins; never let two Gradle builds race for the same repo.
