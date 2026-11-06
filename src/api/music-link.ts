@@ -1,4 +1,4 @@
-import { getSongById, searchTracks } from './jiosaavn';
+import { getAlbumTracks, getSongById, searchTracks } from './jiosaavn';
 import { resolvePlaylistLink, type ResolvedPlaylist } from './playlist-link';
 import type { Track } from './types';
 import { IS_WEB, pageProxyUrl } from './web-proxy';
@@ -115,9 +115,60 @@ async function resolveJiosaavnSong(url: string): Promise<Track> {
 }
 
 /**
+ * Reads the numeric album id out of a JioSaavn album page. The share URL
+ * (`/album/<slug>/<token>`) carries only a token; the page embeds the id that
+ * `content.getAlbumDetails` expects.
+ */
+async function fetchJiosaavnAlbumId(url: string): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const target = IS_WEB ? pageProxyUrl(url) : url;
+  const init = IS_WEB
+    ? { signal: controller.signal }
+    : { headers: PAGE_HEADERS, signal: controller.signal };
+  try {
+    const response = await fetch(target, init);
+    if (!response.ok) {
+      throw new Error(`That link did not load (HTTP ${response.status}).`);
+    }
+    const html = await response.text();
+    const match = /"albumid"\s*:\s*"(\d+)"/.exec(html);
+    return match ? match[1] : null;
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error('That link took too long to load.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function resolveJiosaavnAlbum(url: string): Promise<ResolvedPlaylist> {
+  const albumId = await fetchJiosaavnAlbumId(url);
+  if (!albumId) {
+    throw new Error("Couldn't find that album. Open the album and copy its link again.");
+  }
+  const album = await getAlbumTracks(albumId);
+  if (album.tracks.length === 0) {
+    throw new Error('That album has no playable songs.');
+  }
+  return {
+    source: 'jiosaavn',
+    url,
+    refId: albumId,
+    title: album.title,
+    artwork: album.artwork ?? '',
+    count: album.tracks.length,
+    tracks: album.tracks,
+  };
+}
+
+/**
  * Resolves a pasted music link into either one track or a playlist. JioSaavn
  * song pages become a single track; YouTube watch/shorts links become a single
- * video; `/playlist?list=…` and JioSaavn playlist pages load the full queue.
+ * video; `/playlist?list=…` and JioSaavn playlist pages load the full queue,
+ * and a JioSaavn album page loads its whole soundtrack.
  */
 export async function resolveMusicLink(input: string): Promise<ResolvedMusic> {
   const url = normalizeInput(input);
@@ -136,8 +187,12 @@ export async function resolveMusicLink(input: string): Promise<ResolvedMusic> {
   }
 
   if (host === 'jiosaavn.com' || host.endsWith('.jiosaavn.com')) {
-    if ((pathParts(url)[0] ?? '').toLowerCase() === 'song') {
+    const kind = (pathParts(url)[0] ?? '').toLowerCase();
+    if (kind === 'song') {
       return { kind: 'track', track: await resolveJiosaavnSong(url) };
+    }
+    if (kind === 'album') {
+      return { kind: 'playlist', playlist: await resolveJiosaavnAlbum(url) };
     }
     return { kind: 'playlist', playlist: await resolvePlaylistLink(url) };
   }

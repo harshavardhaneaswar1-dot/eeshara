@@ -123,6 +123,18 @@ function isCountryCode(value: string): value is CountryCode {
   return COUNTRIES.some((country) => country.code === value);
 }
 
+/**
+ * Set when the most recent `loadPreferences` read threw. `loadPreferences`
+ * returns `null` for both "no profile saved" and "storage read failed", so
+ * callers that show a profile need this to tell the two apart.
+ */
+let preferencesLoadFailed = false;
+
+/** True when the most recent `loadPreferences` attempt failed to read storage. */
+export function isPreferencesLoadFailed(): boolean {
+  return preferencesLoadFailed;
+}
+
 export async function loadPreferences(): Promise<Preferences | null> {
   try {
     const entries = await AsyncStorage.multiGet([
@@ -137,6 +149,7 @@ export async function loadPreferences(): Promise<Preferences | null> {
     const country = entries[2][1];
     const quality = entries[3][1];
     const autoplay = entries[4][1];
+    preferencesLoadFailed = false;
     const previous = activeLanguage;
     // Hydrate the synchronous snapshots even when the profile is incomplete —
     // a language picked without a saved name must still drive search ranking.
@@ -153,6 +166,7 @@ export async function loadPreferences(): Promise<Preferences | null> {
     }
     return null;
   } catch {
+    preferencesLoadFailed = true;
     return null;
   }
 }

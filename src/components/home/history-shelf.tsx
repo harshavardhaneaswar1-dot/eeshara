@@ -14,7 +14,8 @@ export const RECENT_CARD_WIDTH = 236;
 
 type HistoryShelfProps = {
   tracks: Track[];
-  onPlay: (track: Track) => void;
+  /** Index within `tracks`, so the caller can queue the whole section. */
+  onPlayIndex: (index: number) => void;
 };
 
 function RecentCard({ track, onPress }: { track: Track; onPress: () => void }) {
@@ -61,14 +62,16 @@ function RecentCard({ track, onPress }: { track: Track; onPress: () => void }) {
  * favourite, share) live on the full History screen instead of adding a kebab
  * to every card here.
  */
-export function HistoryShelf({ tracks, onPlay }: HistoryShelfProps) {
+export function HistoryShelf({ tracks, onPlayIndex }: HistoryShelfProps) {
   return (
     <ShelfList
       data={tracks}
       keyExtractor={(track, index) => `${track.id}-${index}`}
       artworkOf={(track) => track.artwork}
       itemSize={RECENT_CARD_WIDTH}
-      renderItem={({ item }) => <RecentCard track={item} onPress={() => onPlay(item)} />}
+      renderItem={({ item, index }) => (
+        <RecentCard track={item} onPress={() => onPlayIndex(index)} />
+      )}
     />
   );
 }

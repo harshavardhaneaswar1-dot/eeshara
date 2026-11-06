@@ -4,7 +4,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { colors, radius, spacing, type } from '@/constants/tokens';
 
 const EMPTY_BODY =
-  'Tap and hold the grip on a row to reorder it, or hold any track elsewhere in the app and choose “Add to queue”.';
+  'Drag the grip on a row to reorder it. To add songs, open any track’s menu and choose “Add to queue”.';
 
 /**
  * Shown when `order` is empty — nothing has ever been queued this session.
@@ -20,7 +20,9 @@ export function QueueEmpty() {
           tintColor={colors.accent}
         />
       </View>
-      <Text style={styles.title}>Nothing queued</Text>
+      <Text style={styles.title} accessibilityRole="header">
+        Nothing queued
+      </Text>
       <Text style={styles.body}>{EMPTY_BODY}</Text>
     </View>
   );
@@ -51,9 +53,8 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
   },
   body: {
-    ...type.bodySm,
+    ...type.body,
     color: colors.textSecondary,
     textAlign: 'center',
-    lineHeight: 19,
   },
 });

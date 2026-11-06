@@ -1,4 +1,6 @@
+import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -13,16 +15,19 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { searchTracksPage } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
-import { ArtworkVisibilityProvider } from '@/components/artwork-visibility';
+import { ArtworkVisibilityProvider, VisibleArtworkImage } from '@/components/artwork-visibility';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { PlaylistPickerSheet } from '@/components/playlist-picker-sheet';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { TrackRow } from '@/components/track-row';
 import { useToast } from '@/components/toast';
-import { colors, fonts, motion, spacing, type } from '@/constants/tokens';
+import { Button } from '@/components/ui';
+import { colors, fade, motion, radius, spacing, type } from '@/constants/tokens';
 import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
+import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import { usePlayerActions } from '@/state/player';
+import { rowArtwork } from '@/utils/thumb-artwork';
 import { dedupeTracks } from '@/utils/track-text';
 import { useArtworkReporter } from '@/utils/visible-artwork';
 
@@ -55,6 +60,7 @@ export default function ArtistScreen() {
   // Stable identities so TrackRow's menu memo survives — one arrow identity
   // per handler, rebuilt only when the action itself changes.
   const { addToQueue, playNext, playFromList } = usePlayerActions();
+  const bottomInset = useMiniPlayerInset();
   const handlePlayNext = useCallback(
     (target: Track) => {
       toast(playNext(target) ? 'Playing next' : 'Already in queue');
@@ -143,6 +149,82 @@ export default function ArtistScreen() {
     playFromList(list, index);
   };
 
+  // Artwork is the artist's best available proxy: the first catalog cover.
+  const heroArt = rowArtwork(catalog?.tracks.find((item) => item.artwork)?.artwork);
+  const initials =
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((word) => word[0])
+      .join('')
+      .toUpperCase() || '?';
+
+  const listHeader =
+    catalog === null ? null : (
+      <View style={styles.heroWrap}>
+        <View style={styles.hero}>
+          <LinearGradient
+            colors={[colors.ambientVioletSoft, fade.violet]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={styles.heroTop}>
+            <View style={styles.avatarRing}>
+              {heroArt ? (
+                <VisibleArtworkImage
+                  uri={heroArt}
+                  style={styles.avatar}
+                  contentFit="cover"
+                  cachePolicy="disk"
+                  transition={160}
+                />
+              ) : (
+                <View style={[styles.avatar, styles.avatarFallback]}>
+                  <Text style={styles.avatarText}>{initials}</Text>
+                </View>
+              )}
+            </View>
+            <View style={styles.heroText}>
+              <Text style={styles.heroOverline}>ARTIST</Text>
+              <Text numberOfLines={2} style={styles.heroName}>
+                {name}
+              </Text>
+              <Text style={styles.heroMeta}>
+                {catalog.tracks.length}
+                {catalog.hasMore ? '+' : ''} {catalog.tracks.length === 1 ? 'song' : 'songs'} ·
+                JioSaavn
+              </Text>
+            </View>
+          </View>
+
+          <Button
+            label="Play all"
+            icon={
+              <SymbolView
+                name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
+                size={16}
+                tintColor={colors.accentInk}
+              />
+            }
+            disabled={catalog.tracks.length === 0}
+            onPress={() => playAt(catalog.tracks, 0)}
+          />
+        </View>
+
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle} accessibilityRole="header">
+            Songs
+          </Text>
+          <Text style={styles.sectionCount}>
+            {catalog.tracks.length}
+            {catalog.hasMore ? '+' : ''}
+          </Text>
+        </View>
+      </View>
+    );
+
   const footer = (() => {
     if (busy && catalog !== null) {
       return (
@@ -171,7 +253,7 @@ export default function ArtistScreen() {
   return (
     <ArtworkVisibilityProvider>
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-        <ScreenHeader title={name} subtitle="Artist" />
+        <ScreenHeader title="Artist" backLabel="Back" />
       {catalog === null ? (
         <Animated.View key="loading" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
           <View style={styles.centered}>
@@ -194,7 +276,7 @@ export default function ArtistScreen() {
         <Animated.View key="ready" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
           <FlatList
             data={catalog.tracks}
-            keyExtractor={(item, index) => `${item.id}-${index}`}
+            keyExtractor={(item) => item.id}
             renderItem={({ item, index }: ListRenderItemInfo<Track>) => (
               <TrackRow
                 track={item}
@@ -204,7 +286,10 @@ export default function ArtistScreen() {
                 onAddToPlaylist={setPickerTrack}
               />
             )}
-            contentContainerStyle={styles.listContent}
+            contentContainerStyle={[
+              styles.listContent,
+              { paddingBottom: spacing.xxl + bottomInset },
+            ]}
             showsVerticalScrollIndicator={false}
             initialNumToRender={12}
             windowSize={5}
@@ -212,6 +297,7 @@ export default function ArtistScreen() {
             onViewableItemsChanged={trackArt.onViewableItemsChanged}
             onEndReached={loadMore}
             onEndReachedThreshold={0.4}
+            ListHeaderComponent={listHeader}
             ListEmptyComponent={
               <EmptyBlock
                 icon={{ ios: 'person.fill', android: 'person', web: 'person' }}
@@ -256,6 +342,76 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingBottom: spacing.xxl,
   },
+  heroWrap: {
+    gap: spacing.lg,
+    paddingBottom: spacing.md,
+  },
+  hero: {
+    gap: spacing.lg,
+    padding: spacing.lg,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.accentBorder,
+    overflow: 'hidden',
+  },
+  heroTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  avatarRing: {
+    padding: 3,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.accentBorder,
+    backgroundColor: colors.accentFaint,
+  },
+  avatar: {
+    width: 76,
+    height: 76,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceRaised,
+  },
+  avatarFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    ...type.display,
+    color: colors.accent,
+  },
+  heroText: {
+    flex: 1,
+    minWidth: 0,
+  },
+  heroOverline: {
+    ...type.overline,
+    color: colors.accent,
+    letterSpacing: 1.6,
+  },
+  heroName: {
+    ...type.displayLg,
+    color: colors.text,
+    marginTop: 2,
+  },
+  heroMeta: {
+    ...type.caption,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+  },
+  sectionTitle: {
+    ...type.heading,
+    color: colors.text,
+  },
+  sectionCount: {
+    ...type.caption,
+    color: colors.textSecondary,
+  },
   moreFooter: {
     paddingVertical: spacing.lg,
     paddingHorizontal: spacing.lg,
@@ -273,8 +429,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   moreFooterAction: {
-    ...type.bodySm,
+    ...type.bodySemiBold,
     color: colors.accent,
-    fontFamily: fonts.bodySemiBold,
   },
 });

@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./src/*"],
+      "@/assets/*": ["./assets/*"],
+      "react-native": ["./scripts/shims/react-native.ts"],
+      "@react-native-async-storage/async-storage": [
+        "./scripts/shims/async-storage.ts"
+      ],
+      "expo-secure-store": ["./scripts/shims/expo-secure-store.ts"]
+    }
+  }
+}

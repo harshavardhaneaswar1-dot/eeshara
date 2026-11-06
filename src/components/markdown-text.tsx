@@ -6,23 +6,48 @@
  * the chat look broken, so this component turns the common subset into
  * native text views — no WebView, no external markdown dependency.
  *
- * Supported: # headings, **bold**, *italic*, `code`, ~~strike~~, links,
- * - / * / 1. lists (with indentation), | tables |, ``` fences ```, > quotes
- * and --- dividers. Anything unknown falls back to plain text.
+ * Supported: # headings, **bold**, *italic* / _italic_, `code`, ~~strike~~,
+ * ==highlight==, <font face="…" color="#…">styled spans</font>, links,
+ * - / * / 1. lists (with indentation), | tables |,
+ * ``` fences ``` (with a ```chart JSON body drawn natively), > quotes,
+ * --- dividers and LaTeX math ($inline$ / $$display$$).
+ * Anything unknown falls back to plain text.
+ *
+ * Typography is deliberately varied — display face for h1, accent semibold
+ * for h2, micro-caps labels for h3, a larger lead paragraph, true italics and
+ * tinted inline highlights — so assistant replies do not read as one flat
+ * block of body text.
  */
-import { useMemo } from 'react';
-import { Linking, Platform, StyleSheet, Text, View } from 'react-native';
+import { memo, useMemo } from 'react';
+import { Linking, StyleSheet, Text, View } from 'react-native';
 
+import {
+  ChartBlock,
+  MindMapBlock,
+  isChartLanguage,
+  isMindMapLanguage,
+} from '@/components/chat/chart-block';
 import { colors, fonts, radius } from '@/constants/tokens';
 
-const MONO_FONT =
-  Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }) ?? 'monospace';
-
 type InlineToken = {
-  type: 'text' | 'bold' | 'italic' | 'boldItalic' | 'code' | 'strike' | 'link';
+  type:
+    | 'text'
+    | 'bold'
+    | 'italic'
+    | 'boldItalic'
+    | 'code'
+    | 'strike'
+    | 'link'
+    | 'highlight'
+    | 'math'
+    | 'styled';
   value: string;
   /** Present on links; keeps the label separate from the destination. */
   url?: string;
+  /** Present on <font> spans: any #RGB / #RRGGBB the model picked. */
+  color?: string;
+  /** Present on <font> spans: a bundled font face. */
+  fontFamily?: string;
 };
 
 type ListItem = {
@@ -36,18 +61,190 @@ type Block =
   | { kind: 'heading'; level: number; text: string }
   | { kind: 'list'; items: ListItem[] }
   | { kind: 'table'; header: string[]; rows: string[][] }
-  | { kind: 'code'; text: string }
+  | { kind: 'code'; lang?: string; text: string }
   | { kind: 'quote'; text: string }
+  | { kind: 'math'; text: string }
   | { kind: 'hr' };
 
 const INLINE_RE =
-  /(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|~~[^~]+~~|`[^`]+`|\*[^*\n]+\*|<https?:\/\/[^>\s]+>|\[[^\]]+\]\([^)]+\))/g;
+  /(<font\b[^>]*>[\s\S]*?<\/font>|\$\$[^$\n]+\$\$|\\\[[^\]\n]*?\\\]|\\\([^)\n]*?\\\)|\$[^$\n]+?\$|\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|==[^=\n]+==|`[^`\n]+`|\*[^*\n]+\*|_[^_\n]+_|<https?:\/\/[^>\s]+>|\[[^\]]+\]\([^)]+\))/gi;
 
 const LIST_RE = /^(\s*)([-*+•]|\d{1,3}[.)])\s+(.*)$/;
 const HEADING_RE = /^(#{1,6})\s+(.*)$/;
 const HR_RE = /^\s*(-{3,}|\*{3,}|_{3,})\s*$/;
-const FENCE_RE = /^\s*```/;
+const FENCE_RE = /^\s*```\s*([\w-]*)/;
 const TABLE_SEP_RE = /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/;
+
+/**
+ * Greek letters, operators, arrows and set symbols a chat model realistically
+ * writes. Commands outside this map lose their backslash and stay literal.
+ */
+const LATEX_SYMBOLS: Record<string, string> = {
+  alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε',
+  zeta: 'ζ', eta: 'η', theta: 'θ', vartheta: 'ϑ', iota: 'ι', kappa: 'κ',
+  lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', omicron: 'ο', pi: 'π', varpi: 'ϖ',
+  rho: 'ρ', varrho: 'ϱ', sigma: 'σ', varsigma: 'ς', tau: 'τ', upsilon: 'υ',
+  phi: 'φ', varphi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω',
+  Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π',
+  Sigma: 'Σ', Upsilon: 'Υ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω',
+  times: '×', div: '÷', cdot: '·', pm: '±', mp: '∓', ast: '∗', star: '⋆',
+  le: '≤', leq: '≤', ge: '≥', geq: '≥', ne: '≠', neq: '≠', approx: '≈',
+  equiv: '≡', sim: '∼', simeq: '≃', cong: '≅', propto: '∝', ll: '≪', gg: '≫',
+  infty: '∞', partial: '∂', nabla: '∇', sum: '∑', prod: '∏', coprod: '∐',
+  int: '∫', iint: '∬', iiint: '∭', oint: '∮', sqrt: '√', angle: '∠',
+  perp: '⊥', parallel: '∥', circ: '∘', degree: '°', prime: '′',
+  to: '→', rightarrow: '→', leftarrow: '←', gets: '←', leftrightarrow: '↔',
+  Rightarrow: '⇒', Leftarrow: '⇐', Leftrightarrow: '⇔', mapsto: '↦',
+  in: '∈', notin: '∉', ni: '∋', subset: '⊂', subseteq: '⊆', supset: '⊃',
+  supseteq: '⊇', cup: '∪', cap: '∩', setminus: '∖', emptyset: '∅', varnothing: '∅',
+  forall: '∀', exists: '∃', nexists: '∄', neg: '¬', lnot: '¬', land: '∧', lor: '∨',
+  therefore: '∴', because: '∵', dots: '…', ldots: '…', cdots: '⋯', vdots: '⋮', ddots: '⋱',
+  hbar: 'ℏ', ell: 'ℓ', Re: 'ℜ', Im: 'ℑ', wp: '℘', aleph: 'ℵ',
+  triangle: '△', square: '□', oplus: '⊕', otimes: '⊗', ominus: '⊖', bullet: '•',
+  lceil: '⌈', rceil: '⌉', lfloor: '⌊', rfloor: '⌋', langle: '⟨', rangle: '⟩',
+  vert: '|', Vert: '‖',
+};
+
+const SUPERSCRIPT: Record<string, string> = {
+  '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶',
+  '7': '⁷', '8': '⁸', '9': '⁹', '+': '⁺', '-': '⁻', '=': '⁼', '(': '⁽', ')': '⁾',
+  n: 'ⁿ', i: 'ⁱ', a: 'ᵃ', b: 'ᵇ', c: 'ᶜ', d: 'ᵈ', e: 'ᵉ', f: 'ᶠ', g: 'ᵍ',
+  h: 'ʰ', j: 'ʲ', k: 'ᵏ', l: 'ˡ', m: 'ᵐ', o: 'ᵒ', p: 'ᵖ', r: 'ʳ', s: 'ˢ',
+  t: 'ᵗ', u: 'ᵘ', v: 'ᵛ', w: 'ʷ', x: 'ˣ', y: 'ʸ', z: 'ᶻ',
+};
+
+const SUBSCRIPT: Record<string, string> = {
+  '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆',
+  '7': '₇', '8': '₈', '9': '₉', '+': '₊', '-': '₋', '=': '₌', '(': '₍', ')': '₎',
+  a: 'ₐ', e: 'ₑ', h: 'ₕ', i: 'ᵢ', j: 'ⱼ', k: 'ₖ', l: 'ₗ', m: 'ₘ', n: 'ₙ',
+  o: 'ₒ', p: 'ₚ', r: 'ᵣ', s: 'ₛ', t: 'ₜ', u: 'ᵤ', v: 'ᵥ', x: 'ₓ',
+};
+
+/** Font aliases the model can name inside a <font face="…"> tag. */
+const FONT_FACES: Record<string, string> = {
+  display: fonts.display,
+  body: fonts.body,
+  regular: fonts.body,
+  sans: fonts.body,
+  medium: fonts.bodyMedium,
+  semibold: fonts.bodySemiBold,
+  bold: fonts.bodyBold,
+  italic: fonts.bodyItalic,
+  mono: fonts.mono,
+  code: fonts.mono,
+};
+
+/** Accept #RGB and #RRGGBB; anything else is ignored so replies stay safe. */
+function normalizeHexColor(value: string): string | undefined {
+  const trimmed = value.trim();
+  return /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(trimmed) ? trimmed : undefined;
+}
+
+/**
+ * Parse `<font face="…" color="#…">…</font>`. Unknown attributes are ignored;
+ * a tag with no usable attribute falls back to plain text.
+ */
+function parseFontTag(raw: string): InlineToken | null {
+  const open = /^<font\b([^>]*)>/i.exec(raw);
+  if (!open) return null;
+  const inner = raw.slice(open[0].length, -'</font>'.length);
+  const attrs = open[1];
+  const colorMatch = /\bcolor\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))/i.exec(attrs);
+  const faceMatch = /\b(?:face|font)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))/i.exec(attrs);
+  const color = colorMatch
+    ? normalizeHexColor(colorMatch[1] ?? colorMatch[2] ?? colorMatch[3] ?? '')
+    : undefined;
+  const face = faceMatch
+    ? (faceMatch[1] ?? faceMatch[2] ?? faceMatch[3] ?? '').trim().toLowerCase()
+    : '';
+  const fontFamily = face ? FONT_FACES[face] : undefined;
+  if (!color && !fontFamily) return null;
+  return { type: 'styled', value: inner, color, fontFamily };
+}
+
+/** Map a run of characters to super/subscript, bailing to `^(...)` if any lack one. */
+function mapScript(value: string, table: Record<string, string>, marker: string): string {
+  let out = '';
+  for (const char of value) {
+    const mapped = table[char];
+    if (mapped === undefined) {
+      return `${marker}(${value})`;
+    }
+    out += mapped;
+  }
+  return out;
+}
+
+/**
+ * Turn a LaTeX fragment into readable Unicode.
+ *
+ * Deliberately not a TeX engine: this renderer has no WebView and no math
+ * dependency, so it covers what a chat model actually writes — Greek letters,
+ * operators, fractions, roots, super/subscripts — and falls back to the bare
+ * command name for anything it does not recognise.
+ */
+function latexToUnicode(source: string): string {
+  let s = source;
+
+  // Commands that only carry styling or wrap literal text.
+  s = s.replace(
+    /\\(?:text|textrm|textnormal|mathrm|mathbf|mathit|mathsf|mathtt|operatorname|mbox)\s*\{([^{}]*)\}/g,
+    '$1',
+  );
+
+  // Fractions and roots nest, so peel them off innermost-first.
+  for (let guard = 0; guard < 12; guard += 1) {
+    const next = s
+      .replace(/\\(?:frac|dfrac|tfrac)\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, '($1)/($2)')
+      .replace(
+        /\\sqrt\s*\[([^\]]*)\]\s*\{([^{}]*)\}/g,
+        (_m, index: string, body: string) => `${mapScript(index, SUPERSCRIPT, '^')}√(${body})`,
+      )
+      .replace(/\\sqrt\s*\{([^{}]*)\}/g, (_m, body: string) =>
+        body.includes(' ') || /[+\-*/]/.test(body) ? `√(${body})` : `√${body}`,
+      );
+    if (next === s) break;
+    s = next;
+  }
+
+  // Sizing / delimiter hints and environment wrappers (align, cases, …).
+  s = s.replace(/\\(?:left|right|middle)\s*/g, '');
+  s = s.replace(/\\(?:big|Big|bigg|Bigg)[lr]?\s*/g, '');
+  s = s.replace(/\\(?:begin|end)\s*\{[^{}]*\}/g, '');
+
+  // Literal punctuation that had to be escaped.
+  s = s.replace(/\\([{}%$#_])/g, '$1');
+  s = s.replace(/\\[ \t]/g, ' ');
+
+  // Explicit spacing.
+  s = s.replace(/\\qquad/g, '    ');
+  s = s.replace(/\\quad/g, '  ');
+  s = s.replace(/\\[,;:]/g, ' ');
+  s = s.replace(/\\!/g, '');
+
+  // Superscripts and subscripts, braced form first.
+  s = s.replace(/\^\{([^{}]*)\}/g, (_m, value: string) => mapScript(value, SUPERSCRIPT, '^'));
+  s = s.replace(/\^(\S)/g, (_m, value: string) => mapScript(value, SUPERSCRIPT, '^'));
+  s = s.replace(/_\{([^{}]*)\}/g, (_m, value: string) => mapScript(value, SUBSCRIPT, '_'));
+  s = s.replace(/_(\S)/g, (_m, value: string) => mapScript(value, SUBSCRIPT, '_'));
+
+  // Row/line breaks and alignment tabs.
+  s = s.replace(/\\\\/g, '\n');
+  s = s.replace(/&/g, ' ');
+
+  // Remaining commands: known symbol, otherwise drop the backslash.
+  s = s.replace(/\\([A-Za-z]+)/g, (_m, name: string) => LATEX_SYMBOLS[name] ?? name);
+
+  return s.replace(/[ \t]{2,}/g, ' ').replace(/ ?\n ?/g, '\n').trim();
+}
+
+/** True when the text between `$…$` reads as a formula, not a price like "$5". */
+function isLikelyMath(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (value !== trimmed) return false;
+  return !/^[\d.,\s]+$/.test(trimmed);
+}
 
 function parseInline(text: string): InlineToken[] {
   const tokens: InlineToken[] = [];
@@ -62,14 +259,28 @@ function parseInline(text: string): InlineToken[] {
     }
 
     const raw = match[0];
-    if (raw.startsWith('***') && raw.endsWith('***')) {
+    if (raw.startsWith('$$') || raw.startsWith('$')) {
+      const inner = raw.startsWith('$$') ? raw.slice(2, -2) : raw.slice(1, -1);
+      // A "$5" style amount is prose, not math — keep it literal.
+      tokens.push(
+        isLikelyMath(inner) ? { type: 'math', value: inner } : { type: 'text', value: raw },
+      );
+    } else if (raw.startsWith('\\(') || raw.startsWith('\\[')) {
+      tokens.push({ type: 'math', value: raw.slice(2, -2) });
+    } else if (raw.startsWith('***') && raw.endsWith('***')) {
       tokens.push({ type: 'boldItalic', value: raw.slice(3, -3) });
     } else if (raw.startsWith('**')) {
       tokens.push({ type: 'bold', value: raw.slice(2, -2) });
+    } else if (raw.startsWith('__')) {
+      tokens.push({ type: 'bold', value: raw.slice(2, -2) });
     } else if (raw.startsWith('~~')) {
       tokens.push({ type: 'strike', value: raw.slice(2, -2) });
+    } else if (raw.startsWith('==')) {
+      tokens.push({ type: 'highlight', value: raw.slice(2, -2) });
     } else if (raw.startsWith('`')) {
       tokens.push({ type: 'code', value: raw.slice(1, -1) });
+    } else if (/^<font\b/i.test(raw)) {
+      tokens.push(parseFontTag(raw) ?? { type: 'text', value: raw });
     } else if (raw.startsWith('<') && raw.endsWith('>')) {
       const url = raw.slice(1, -1);
       tokens.push({ type: 'link', value: url, url });
@@ -80,6 +291,15 @@ function parseInline(text: string): InlineToken[] {
         value: link ? link[1] : raw,
         url: link ? link[2].trim() : undefined,
       });
+    } else if (raw.startsWith('_')) {
+      // Underscores inside an identifier (file_name) are not emphasis.
+      const prev = text[index - 1] ?? '';
+      const next = text[index + raw.length] ?? '';
+      if (/[A-Za-z0-9]/.test(prev) || /[A-Za-z0-9]/.test(next)) {
+        tokens.push({ type: 'text', value: raw });
+      } else {
+        tokens.push({ type: 'italic', value: raw.slice(1, -1) });
+      }
     } else {
       tokens.push({ type: 'italic', value: raw.slice(1, -1) });
     }
@@ -111,6 +331,8 @@ function isBlockStart(lines: string[], index: number): boolean {
     HEADING_RE.test(trimmed) ||
     HR_RE.test(line) ||
     LIST_RE.test(line) ||
+    trimmed.startsWith('$$') ||
+    trimmed.startsWith('\\[') ||
     trimmed.startsWith('>') ||
     isTableStart(lines, index)
   );
@@ -131,6 +353,7 @@ function parseBlocks(source: string): Block[] {
     }
 
     if (FENCE_RE.test(line)) {
+      const lang = FENCE_RE.exec(line)?.[1]?.toLowerCase() || undefined;
       i += 1;
       const code: string[] = [];
       while (i < lines.length && !FENCE_RE.test(lines[i])) {
@@ -138,7 +361,33 @@ function parseBlocks(source: string): Block[] {
         i += 1;
       }
       i += 1; // closing fence (or end of text)
-      blocks.push({ kind: 'code', text: code.join('\n') });
+      blocks.push({ kind: 'code', lang, text: code.join('\n') });
+      continue;
+    }
+
+    if (trimmed.startsWith('$$') || trimmed.startsWith('\\[')) {
+      const open = trimmed.startsWith('$$') ? '$$' : '\\[';
+      const close = open === '$$' ? '$$' : '\\]';
+      const body: string[] = [];
+      const rest = trimmed.slice(open.length);
+      const sameLine = rest.indexOf(close);
+      if (sameLine !== -1) {
+        body.push(rest.slice(0, sameLine));
+      } else {
+        body.push(rest);
+        i += 1;
+        while (i < lines.length) {
+          const closeAt = lines[i].indexOf(close);
+          if (closeAt !== -1) {
+            body.push(lines[i].slice(0, closeAt));
+            break;
+          }
+          body.push(lines[i]);
+          i += 1;
+        }
+      }
+      i += 1;
+      blocks.push({ kind: 'math', text: body.join('\n').trim() });
       continue;
     }
 
@@ -264,6 +513,31 @@ function Inline({ text }: { text: string }) {
                 {token.value}
               </Text>
             );
+          case 'highlight':
+            return (
+              <Text key={index} style={styles.highlight}>
+                {token.value}
+              </Text>
+            );
+          case 'styled': {
+            // Nested Text inherits the surrounding size/line-height; only the
+            // face and colour the model asked for are overridden.
+            const style = {
+              ...(token.fontFamily ? { fontFamily: token.fontFamily } : null),
+              ...(token.color ? { color: token.color } : null),
+            };
+            return (
+              <Text key={index} style={style}>
+                <Inline text={token.value} />
+              </Text>
+            );
+          }
+          case 'math':
+            return (
+              <Text key={index} style={styles.mathInline}>
+                {latexToUnicode(token.value)}
+              </Text>
+            );
           case 'link':
             return (
               <Text
@@ -288,8 +562,11 @@ function Inline({ text }: { text: string }) {
   );
 }
 
-export function MarkdownText({ text }: { text: string }) {
+function MarkdownTextImpl({ text }: { text: string }) {
   const blocks = useMemo(() => parseBlocks(text), [text]);
+  // A short lead sentence set slightly larger gives longer answers an
+  // editorial shape instead of one flat column of 16px text.
+  const leadFirst = blocks.length >= 3 && blocks[0]?.kind === 'paragraph';
 
   return (
     <View style={styles.root}>
@@ -299,7 +576,7 @@ export function MarkdownText({ text }: { text: string }) {
             const sizeStyle =
               block.level <= 1 ? styles.h1 : block.level === 2 ? styles.h2 : styles.h3;
             return (
-              <Text key={index} selectable style={[styles.heading, sizeStyle]}>
+              <Text key={index} selectable accessibilityRole="header" style={[styles.heading, sizeStyle]}>
                 <Inline text={block.text} />
               </Text>
             );
@@ -363,7 +640,28 @@ export function MarkdownText({ text }: { text: string }) {
               </View>
             );
           }
-          case 'code':
+          case 'code': {
+            const codeFallback = (
+              <View style={styles.codeBlock}>
+                <Text selectable style={styles.codeText}>
+                  {block.text}
+                </Text>
+              </View>
+            );
+            if (isMindMapLanguage(block.lang)) {
+              return <MindMapBlock key={index} source={block.text} fallback={codeFallback} />;
+            }
+            if (isChartLanguage(block.lang)) {
+              // A mind map wrapped in a ```chart fence fails the chart parse,
+              // so fall back to the mind-map renderer before raw code.
+              return (
+                <ChartBlock
+                  key={index}
+                  source={block.text}
+                  fallback={<MindMapBlock source={block.text} fallback={codeFallback} />}
+                />
+              );
+            }
             return (
               <View key={index} style={styles.codeBlock}>
                 <Text selectable style={styles.codeText}>
@@ -371,6 +669,7 @@ export function MarkdownText({ text }: { text: string }) {
                 </Text>
               </View>
             );
+          }
           case 'quote':
             return (
               <View key={index} style={styles.quote}>
@@ -379,11 +678,22 @@ export function MarkdownText({ text }: { text: string }) {
                 </Text>
               </View>
             );
+          case 'math':
+            return (
+              <View key={index} style={styles.mathBlock}>
+                <Text selectable style={styles.mathBlockText}>
+                  {latexToUnicode(block.text)}
+                </Text>
+              </View>
+            );
           case 'hr':
             return <View key={index} style={styles.hr} />;
           case 'paragraph':
             return (
-              <Text key={index} selectable style={styles.paragraph}>
+              <Text
+                key={index}
+                selectable
+                style={[styles.paragraph, leadFirst && index === 0 && styles.paragraphLead]}>
                 <Inline text={block.text} />
               </Text>
             );
@@ -395,9 +705,16 @@ export function MarkdownText({ text }: { text: string }) {
   );
 }
 
+/**
+ * Memoized because chat re-renders on every keystroke in the composer and on
+ * every streaming chunk. Without this, each already-answered message re-parses
+ * its Markdown and rebuilds its whole block tree.
+ */
+export const MarkdownText = memo(MarkdownTextImpl);
+
 const styles = StyleSheet.create({
   root: {
-    gap: 10,
+    gap: 12,
   },
   paragraph: {
     fontFamily: fonts.body,
@@ -405,43 +722,83 @@ const styles = StyleSheet.create({
     lineHeight: 26,
     color: colors.text,
   },
-  heading: {
-    color: colors.text,
-    fontFamily: fonts.bodySemiBold,
-  },
-  h1: {
-    fontSize: 20,
+  /** First paragraph of a multi-block reply, set like a magazine deck. */
+  paragraphLead: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 17,
     lineHeight: 28,
   },
-  h2: {
-    fontSize: 18,
-    lineHeight: 26,
+  heading: {
+    color: colors.text,
   },
+  h1: {
+    fontFamily: fonts.display,
+    fontSize: 23,
+    lineHeight: 31,
+    letterSpacing: 0.2,
+  },
+  h2: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 19,
+    lineHeight: 27,
+    color: colors.accent,
+  },
+  /** Section label: tiny, bold, spaced — a completely different texture. */
   h3: {
-    fontSize: 16,
-    lineHeight: 24,
+    fontFamily: fonts.bodyBold,
+    fontSize: 11,
+    lineHeight: 18,
+    letterSpacing: 1.4,
+    textTransform: 'uppercase',
+    color: colors.textSecondary,
   },
   bold: {
     fontFamily: fonts.bodySemiBold,
   },
   boldItalic: {
-    fontFamily: fonts.bodySemiBold,
-    fontStyle: 'italic',
+    fontFamily: fonts.bodyItalic,
   },
   italic: {
-    fontStyle: 'italic',
+    fontFamily: fonts.bodyItalic,
   },
   strike: {
     textDecorationLine: 'line-through',
   },
+  highlight: {
+    fontFamily: fonts.bodyMedium,
+    color: colors.accent,
+    backgroundColor: colors.accentSoft,
+  },
   inlineCode: {
-    fontFamily: MONO_FONT,
+    fontFamily: fonts.mono,
     fontSize: 14,
     color: colors.accent,
+    backgroundColor: colors.accentSoft,
+    borderRadius: 4,
   },
   link: {
     color: colors.accent,
     textDecorationLine: 'underline',
+  },
+  /** Inline formula: italic reads as math without pulling in a math font. */
+  mathInline: {
+    fontFamily: fonts.bodyItalic,
+    color: colors.text,
+  },
+  /** Display formula: centred on its own tinted row, like the code block. */
+  mathBlock: {
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderRadius: radius.sm,
+  },
+  mathBlockText: {
+    fontFamily: fonts.body,
+    fontSize: 17,
+    lineHeight: 28,
+    color: colors.text,
+    textAlign: 'center',
   },
   list: {
     gap: 6,
@@ -455,7 +812,7 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodySemiBold,
     fontSize: 16,
     lineHeight: 26,
-    color: colors.textSecondary,
+    color: colors.accent,
   },
   listText: {
     flex: 1,
@@ -501,7 +858,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   codeText: {
-    fontFamily: MONO_FONT,
+    fontFamily: fonts.mono,
     fontSize: 13,
     lineHeight: 20,
     color: colors.textSecondary,
@@ -512,11 +869,10 @@ const styles = StyleSheet.create({
     paddingLeft: 12,
   },
   quoteText: {
-    fontFamily: fonts.body,
-    fontSize: 16,
-    lineHeight: 26,
+    fontFamily: fonts.bodyItalic,
+    fontSize: 17,
+    lineHeight: 27,
     color: colors.textSecondary,
-    fontStyle: 'italic',
   },
   hr: {
     height: StyleSheet.hairlineWidth,

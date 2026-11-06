@@ -27,6 +27,10 @@ const ALLOWED_HOSTS = new Set([
   'youtubei.googleapis.com',
   'www.youtube.com',
   'youtu.be',
+  'genius.com',
+  'gaana.com',
+  'www.gaana.com',
+  'api.tavily.com',
 ]);
 
 function cors(res) {
@@ -163,8 +167,19 @@ const server = http.createServer(async (req, res) => {
         send(res, 403, 'Host not allowed', 'text/plain');
         return;
       }
+      // Genius challenges a browser User-Agent from non-browser traffic, so it
+      // gets the app's Accept header only. Gaana wants its own referer; other
+      // page hosts keep the JioSaavn referer/UA they expect.
+      const genius = fullHost.endsWith('genius.com');
+      const gaana = fullHost === 'gaana.com' || fullHost.endsWith('.gaana.com');
       const out = await forward(target, {
-        headers: { Referer: REFERER, 'User-Agent': UA, Accept: 'text/html,*/*' },
+        headers: genius
+          ? { Accept: req.headers.accept || 'text/html,*/*' }
+          : {
+              Referer: gaana ? 'https://gaana.com/' : REFERER,
+              'User-Agent': UA,
+              Accept: 'text/html,*/*',
+            },
       });
       send(res, out.status, out.buf, out.contentType);
       return;

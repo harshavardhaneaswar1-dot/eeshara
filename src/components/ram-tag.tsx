@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
 
@@ -54,8 +54,13 @@ export function ResourceStats() {
   }>({ heapMB: null, images: null, decodedMB: null, resourcesMB: null });
 
   useEffect(() => {
+    // Measure only exists in a browser. Native ran a 2 s interval that always
+    // returned early and rendered nothing — a wake-up every two seconds for a
+    // component that can never produce output on this platform.
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+
     const read = () => {
-      if (typeof document === 'undefined' || typeof performance === 'undefined') return;
+      if (typeof performance === 'undefined') return;
       const memory = (performance as unknown as { memory?: { usedJSHeapSize?: number } }).memory;
       const heapMB =
         typeof memory?.usedJSHeapSize === 'number' ? memory.usedJSHeapSize / 1024 / 1024 : null;
@@ -112,7 +117,8 @@ function heapMBAdd(heapMB: number | null, decodedMB: number | null): number | nu
   return heapMB + decodedMB;
 }
 
-const styles = StyleSheet.create({  tag: {
+const styles = StyleSheet.create({
+  tag: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
@@ -141,9 +147,7 @@ const styles = StyleSheet.create({  tag: {
     fontVariant: ['tabular-nums'],
   },
   live: {
-    ...type.bodySm,
-    fontSize: 10,
-    fontFamily: fonts.bodySemiBold,
+    ...type.micro,
     color: colors.accent,
   },
 });

@@ -106,7 +106,14 @@ export function AddPlaylistSheet({ visible, onClose }: Props) {
         </PressableScale>
       </View>
 
-      {error && <Text style={styles.error}>{error}</Text>}
+      {error && (
+        <Text
+          style={styles.error}
+          accessibilityRole="alert"
+          accessibilityLiveRegion="assertive">
+          {error}
+        </Text>
+      )}
 
       <PressableScale
         onPress={() => {
@@ -157,8 +164,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.hairlineSoft,
     color: colors.text,
-    fontSize: 14,
-    fontFamily: fonts.body,
+    ...type.body,
   },
   pasteButton: {
     height: 46,

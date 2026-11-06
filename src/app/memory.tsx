@@ -1,19 +1,23 @@
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { EmptyBlock } from '@/components/home/empty-block';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { useToast } from '@/components/toast';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { colors, control, opacity, radius, spacing, type } from '@/constants/tokens';
+import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import {
-  addMemory,
-  clearMemory,
-  loadMemory,
-  removeMemory,
-  type MemoryNote,
+    addMemory,
+    clearMemory,
+    isMemoryLoadFailed,
+    loadMemory,
+    removeMemory,
+    type MemoryNote,
 } from '@/state/memory';
+import { confirm } from '@/utils/confirm';
 import { haptics } from '@/utils/haptics';
 
 /**
@@ -22,16 +26,23 @@ import { haptics } from '@/utils/haptics';
  */
 export default function MemoryScreen() {
   const toast = useToast();
+  const bottomInset = useMiniPlayerInset();
   const [notes, setNotes] = useState<MemoryNote[]>([]);
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [retryToken, setRetryToken] = useState(0);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     loadMemory()
       .then((items) => {
-        if (!cancelled) setNotes(items);
+        if (cancelled) return;
+        setNotes(items);
+        // `loadMemory` resolves even on failure; check the store flag so a read
+        // error is not shown as "no notes".
+        setLoadError(isMemoryLoadFailed());
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -39,7 +50,7 @@ export default function MemoryScreen() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [retryToken]);
 
   const save = useCallback(async () => {
     const text = draft.trim();
@@ -60,52 +71,48 @@ export default function MemoryScreen() {
   }, [draft, saving, toast]);
 
   const remove = useCallback(
-    (note: MemoryNote) => {
-      Alert.alert('Forget this note?', note.text, [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Forget',
-          style: 'destructive',
-          onPress: () => {
-            removeMemory(note.id)
-              .then(() => {
-                setNotes((previous) => previous.filter((item) => item.id !== note.id));
-                haptics.light();
-                toast('Forgotten');
-              })
-              .catch(() => toast('Could not remove that note'));
-          },
-        },
-      ]);
+    async (note: MemoryNote) => {
+      const ok = await confirm({
+        title: 'Forget this note?',
+        message: note.text,
+        confirmLabel: 'Forget',
+        destructive: true,
+      });
+      if (!ok) return;
+      removeMemory(note.id)
+        .then(() => {
+          setNotes((previous) => previous.filter((item) => item.id !== note.id));
+          haptics.light();
+          toast('Forgotten');
+        })
+        .catch(() => toast('Could not remove that note'));
     },
     [toast],
   );
 
-  const clearAll = useCallback(() => {
+  const clearAll = useCallback(async () => {
     if (notes.length === 0) return;
-    Alert.alert('Clear all memory?', 'The assistant will stop seeing these notes.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Clear all',
-        style: 'destructive',
-        onPress: () => {
-          clearMemory()
-            .then(() => {
-              setNotes([]);
-              haptics.medium();
-              toast('Memory cleared');
-            })
-            .catch(() => toast('Could not clear memory'));
-        },
-      },
-    ]);
+    const ok = await confirm({
+      title: 'Clear all memory?',
+      message: 'The assistant will stop seeing these notes.',
+      confirmLabel: 'Clear all',
+      destructive: true,
+    });
+    if (!ok) return;
+    clearMemory()
+      .then(() => {
+        setNotes([]);
+        haptics.medium();
+        toast('Memory cleared');
+      })
+      .catch(() => toast('Could not clear memory'));
   }, [notes.length, toast]);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <ScreenHeader title="Memory" backLabel="Back" />
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingBottom: spacing.xxl + bottomInset }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
         <Text style={styles.note}>
@@ -138,7 +145,11 @@ export default function MemoryScreen() {
 
         <View style={styles.listHeader}>
           <Text style={styles.listTitle}>
-            {loading ? 'Loading…' : `${notes.length} ${notes.length === 1 ? 'note' : 'notes'}`}
+            {loading
+              ? 'Loading…'
+              : loadError
+                ? 'Memory unavailable'
+                : `${notes.length} ${notes.length === 1 ? 'note' : 'notes'}`}
           </Text>
           {notes.length > 0 && (
             <PressableScale
@@ -151,7 +162,22 @@ export default function MemoryScreen() {
           )}
         </View>
 
-        {!loading && notes.length === 0 && (
+        {!loading && loadError && (
+          <EmptyBlock
+            tone="danger"
+            icon={{ ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' }}
+            title="Couldn't load memory"
+            body="Your saved notes could not be read. Try again."
+            actionLabel="Try again"
+            onAction={() => {
+              setLoading(true);
+              setLoadError(false);
+              setRetryToken((token) => token + 1);
+            }}
+          />
+        )}
+
+        {!loading && !loadError && notes.length === 0 && (
           <View style={styles.empty}>
             <Text style={styles.emptyTitle}>Nothing saved yet</Text>
             <Text style={styles.emptyBody}>
@@ -211,24 +237,23 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     backgroundColor: colors.surfaceRaised,
     color: colors.text,
-    fontFamily: fonts.body,
-    fontSize: 15,
-    lineHeight: 21,
+    ...type.bodyLg,
     textAlignVertical: 'top',
   },
   saveButton: {
     alignSelf: 'flex-end',
+    minHeight: control.md,
+    justifyContent: 'center',
     paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
     borderRadius: radius.pill,
     backgroundColor: colors.accent,
   },
   saveDisabled: {
-    opacity: 0.45,
+    opacity: opacity.disabled,
   },
   saveText: {
-    ...type.label,
-    color: colors.bg,
+    ...type.button,
+    color: colors.accentInk,
   },
   listHeader: {
     flexDirection: 'row',
@@ -238,19 +263,19 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
   },
   listTitle: {
-    ...type.label,
+    ...type.overline,
     color: colors.textSecondary,
   },
   clearText: {
-    ...type.label,
+    ...type.bodySemiBold,
     color: colors.danger,
   },
   empty: {
     padding: spacing.xl,
     borderRadius: radius.lg,
     backgroundColor: colors.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
     alignItems: 'center',
     gap: spacing.xs,
   },
@@ -271,8 +296,8 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
     borderRadius: radius.lg,
     backgroundColor: colors.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
   },
   cardText: {
     ...type.body,
@@ -280,6 +305,9 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
   deleteButton: {
-    padding: spacing.xs,
+    width: control.md,
+    height: control.md,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

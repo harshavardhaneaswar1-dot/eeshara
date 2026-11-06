@@ -66,3 +66,9 @@ node_modules/*/android/build/
 # re-create that secret. Deleting it is safe; losing it without the secret
 # would invalidate every published APK's signature.
 .secrets/
+
+# Agent and screenshot artifacts
+.agents/
+.shots/
+skills-lock.json
+

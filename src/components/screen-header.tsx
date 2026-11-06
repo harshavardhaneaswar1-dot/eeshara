@@ -10,7 +10,6 @@ type ScreenHeaderProps = {
   subtitle?: string;
   backLabel?: string;
   onBack?: () => void;
-  right?: React.ReactNode;
 };
 
 function defaultBack() {
@@ -18,8 +17,8 @@ function defaultBack() {
   else router.replace('/home');
 }
 
-/** Single header pattern for all pushed screens: back + title/subtitle + optional right slot. */
-export function ScreenHeader({ title, subtitle, backLabel = 'Back', onBack, right }: ScreenHeaderProps) {
+/** Single header pattern for all pushed screens: back + title/subtitle. */
+export function ScreenHeader({ title, subtitle, backLabel = 'Back', onBack }: ScreenHeaderProps) {
   return (
     <View style={styles.header}>
       <PressableScale
@@ -35,7 +34,7 @@ export function ScreenHeader({ title, subtitle, backLabel = 'Back', onBack, righ
         />
       </PressableScale>
       <View style={styles.headerText}>
-        <Text numberOfLines={1} style={styles.headerTitle}>
+        <Text numberOfLines={1} style={styles.headerTitle} accessibilityRole="header">
           {title}
         </Text>
         {subtitle ? (
@@ -44,7 +43,7 @@ export function ScreenHeader({ title, subtitle, backLabel = 'Back', onBack, righ
           </Text>
         ) : null}
       </View>
-      {right ?? <View style={styles.headerSpacer} />}
+      <View style={styles.headerSpacer} />
     </View>
   );
 }

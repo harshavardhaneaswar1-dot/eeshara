@@ -2,7 +2,7 @@ import CryptoJS from 'crypto-js';
 
 import { getCountry } from '@/state/preferences';
 
-import { IS_WEB, jiosaavnProxyUrl } from './web-proxy';
+import { IS_WEB, jiosaavnProxyUrl, pageProxyUrl } from './web-proxy';
 import { matchesLanguage } from '@/utils/language-rank';
 import { decodeEntities, dedupeTracks, createDeduper, normalizeText } from '@/utils/track-text';
 
@@ -22,6 +22,10 @@ export interface Album {
   artist: string;
   artwork: string;
   year: string;
+  /** JioSaavn's language tag (`hindi`, `telugu`, …). */
+  language: string;
+  /** Album page URL — the play/queue tools accept it as a whole-album link. */
+  permaUrl: string;
 }
 
 export interface Playlist {
@@ -132,6 +136,8 @@ function mapAlbum(raw: Record<string, any>): Album {
     artist: text(raw.primary_artists) || text(raw.music) || text(raw.subtitle) || 'Unknown artist',
     artwork: upscaleArtwork(text(raw.image)),
     year: String(raw.year ?? ''),
+    language: text(raw.language).toLowerCase(),
+    permaUrl: text(raw.perma_url),
   };
 }
 
@@ -161,35 +167,6 @@ export function decryptMediaUrl(
   }
 }
 
-/**
- * Full lyrics for one JioSaavn track. The search/album rows only carry a
- * snippet — the complete text lives behind `lyrics.getLyrics`, keyed by the
- * song id. Returns null when the track has no lyrics or the fetch fails.
- */
-export async function getTrackLyrics(track: Track): Promise<string | null> {
-  if (track.source !== 'jiosaavn' || !track.id) return null;
-  try {
-    const data = await callApi({
-      __call: 'lyrics.getLyrics',
-      lyrics_id: track.id,
-      ctx: 'web6dot0',
-      api_version: '4',
-    });
-    const raw = typeof data?.lyrics === 'string' ? data.lyrics : '';
-    if (!raw.trim()) return null;
-    return raw
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<[^>]+>/g, '')
-      .replace(/&amp;/g, '&')
-      .replace(/&quot;/g, '"')
-      .replace(/&#039;|&apos;/g, "'")
-      .replace(/&nbsp;/g, ' ')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
-  } catch {
-    return null;
-  }
-}
 /**
  * A single search page is heavy with duplicates — the same recording is
  * re-listed under every compilation album it appears on — so two pages are
@@ -801,6 +778,106 @@ export async function getAllTrendingSongs(force = false): Promise<Track[]> {
     },
     force,
   );
+}
+
+const LYRICS_TIMEOUT_MS = 12_000;
+/** A full song is 1–3k characters; the threshold only guards empty pages. */
+const MIN_LYRICS_CHARS = 80;
+/** Song pages embed the lyric sheet as an escaped JSON object. */
+const LYRICS_OBJECT_RE =
+  /"lyrics"\s*:\s*\{\s*"content"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
+
+/**
+ * Fetches one JioSaavn page and reads its body under a single deadline. A 404
+ * is a stale share link, not an outage, so it returns null.
+ */
+async function fetchSongPage(url: string, signal?: AbortSignal): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LYRICS_TIMEOUT_MS);
+  const forwardAbort = () => controller.abort();
+  if (signal?.aborted) controller.abort();
+  else signal?.addEventListener('abort', forwardAbort);
+  try {
+    // Web browsers block the direct page read (CORS), so it goes through the
+    // dev proxy; native keeps the JioSaavn referer/UA it expects.
+    const headers: Record<string, string> = { Accept: 'text/html,*/*' };
+    if (!IS_WEB) {
+      headers.Referer = `${REFERER}/`;
+      headers['User-Agent'] = USER_AGENT;
+    }
+    const response = await fetch(IS_WEB ? pageProxyUrl(url) : url, {
+      headers,
+      signal: controller.signal,
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) {
+      throw new Error(`JioSaavn page request failed (HTTP ${response.status})`);
+    }
+    return await response.text();
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', forwardAbort);
+  }
+}
+
+/**
+ * JioSaavn only exposes lyrics on the song page, embedded as
+ * `"lyrics":{"content":"…"}` inside the server-rendered state. The content is
+ * a JSON-escaped string, so each match is decoded before cleaning.
+ */
+function extractJiosaavnLyrics(html: string): string | null {
+  let best: string | null = null;
+  for (const match of html.matchAll(LYRICS_OBJECT_RE)) {
+    let content: string;
+    try {
+      content = JSON.parse(`"${match[1]}"`) as string;
+    } catch {
+      continue;
+    }
+    if (!content.trim()) continue;
+    const text = decodeEntities(
+      content
+        .replace(/<\s*br\s*\/?>/gi, '\n')
+        .replace(/<\s*\/\s*(?:p|div)\s*>/gi, '\n')
+        .replace(/<[^>]+>/g, ''),
+    )
+      .split('\n')
+      .map((line) => line.replace(/[ \t\u00a0]+/g, ' ').trim())
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    if (text && (!best || text.length > best.length)) best = text;
+  }
+  return best && best.length >= MIN_LYRICS_CHARS ? best : null;
+}
+
+/**
+ * Full, unsynced lyrics from the song's JioSaavn page, or null when the track
+ * has none. `permaUrl` carries a share token the API id does not, so it is
+ * used as-is; tracks built from links or the player always carry one, while a
+ * bare id is resolved through `getSongById` first.
+ */
+export async function getJiosaavnLyrics(
+  track: Track,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  if (track.source !== 'jiosaavn') return null;
+
+  let permaUrl = track.permaUrl?.trim() ?? '';
+  if (!permaUrl) {
+    const song = await getSongById(track.id);
+    permaUrl = song?.permaUrl?.trim() ?? '';
+  }
+  if (!permaUrl) return null;
+
+  const html = await fetchSongPage(permaUrl, signal);
+  if (!html || signal?.aborted) return null;
+  // Every real song page carries the playability flag; a challenge or error
+  // page does not. Throwing keeps a block from being cached as a miss.
+  if (!html.includes('"has_lyrics"')) {
+    throw new Error('JioSaavn returned an unexpected song page.');
+  }
+  return extractJiosaavnLyrics(html);
 }
 
 export function formatTime(seconds: number): string {

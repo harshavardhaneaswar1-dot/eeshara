@@ -1,4 +1,6 @@
+import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useEffect, useState } from 'react';
 import {
   ScrollView,
@@ -23,71 +25,87 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
-import { colors, fonts, motion, radius, spacing, type } from '@/constants/tokens';
+import { Button } from '@/components/ui';
+import {
+  colors,
+  fade,
+  motion,
+  radius,
+  spacing,
+  type,
+} from '@/constants/tokens';
+import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import { usePlayStats } from '@/state/play-stats';
-
-function formatMinutes(totalSeconds: number): string {
-  const minutes = Math.round(totalSeconds / 60);
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest > 0 ? `${hours}h ${rest}m` : `${hours}h`;
-}
+import {
+  formatListeningTime,
+  listeningSeconds as totalListeningSeconds,
+  rankTopArtists,
+} from '@/utils/stats-summary';
 
 /** Listening stats: totals, top artists and top tracks summary. */
 export default function StatsScreen() {
   const { topTracks, counts, distinctTracks, totalPlays } = usePlayStats();
+  const bottomInset = useMiniPlayerInset();
 
-  const byArtist = new Map<string, { plays: number; tracks: number }>();
-  for (const track of topTracks) {
-    const plays = counts[track.id] ?? 0;
-    const entry = byArtist.get(track.artist) ?? { plays: 0, tracks: 0 };
-    entry.plays += plays;
-    entry.tracks += 1;
-    byArtist.set(track.artist, entry);
-  }
-  const topArtists = [...byArtist.entries()]
-    .sort((a, b) => b[1].plays - a[1].plays)
-    .slice(0, 10);
-  const maxArtistPlays = topArtists[0]?.[1].plays ?? 1;
-
-  const listenedSeconds = topTracks.reduce(
-    (sum, track) => sum + (track.duration || 0) * (counts[track.id] ?? 0),
-    0,
-  );
+  const topArtists = rankTopArtists(topTracks, counts, 10);
+  const maxArtistPlays = topArtists[0]?.plays ?? 1;
+  const listenedSeconds = totalListeningSeconds(topTracks, counts);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-      <ScreenHeader title="Listening stats" backLabel="Back" />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={styles.grid}>
-          <Animated.View entering={FadeInDown.duration(motion.entrance)} style={styles.stat}>
-            <CountUp value={totalPlays} format={(value) => String(value)} style={styles.statValue} />
-            <Text style={styles.statLabel}>Plays</Text>
-          </Animated.View>
-          <Animated.View
-            entering={FadeInDown.duration(motion.entrance).delay(motion.stagger)}
-            style={styles.stat}>
-            <CountUp
-              value={distinctTracks}
-              format={(value) => String(value)}
-              style={styles.statValue}
-            />
-            <Text style={styles.statLabel}>Songs</Text>
-          </Animated.View>
-          <Animated.View
-            entering={FadeInDown.duration(motion.entrance).delay(motion.stagger * 2)}
-            style={styles.stat}>
-            <CountUp
-              value={listenedSeconds}
-              format={formatMinutes}
-              style={styles.statValue}
-            />
-            <Text style={styles.statLabel}>Top-50 time</Text>
-          </Animated.View>
+      <ScreenHeader title="Listening stats" subtitle="Your rotation" />
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingBottom: spacing.xxl + bottomInset }]}
+        showsVerticalScrollIndicator={false}>
+        {/* Hero: the total is the story. One gradient panel, two supporting
+            numbers, no third competing card. */}
+        <Animated.View entering={FadeInDown.duration(motion.entrance)} style={styles.hero}>
+          <LinearGradient
+            colors={[colors.ambientViolet, fade.violet]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={styles.heroSeam} />
+          <Text style={styles.heroOverline}>TOTAL TIME</Text>
+          <CountUp
+            value={listenedSeconds}
+            format={formatListeningTime}
+            style={styles.heroValue}
+          />
+          <Text style={styles.heroHint}>in your top 50</Text>
+
+          <View style={styles.heroStats}>
+            <View style={styles.heroStat}>
+              <CountUp value={totalPlays} format={(value) => String(value)} style={styles.heroStatValue} />
+              <Text style={styles.heroStatLabel}>Plays</Text>
+            </View>
+            <View style={styles.heroStatDivider} />
+            <View style={styles.heroStat}>
+              <CountUp
+                value={distinctTracks}
+                format={(value) => String(value)}
+                style={styles.heroStatValue}
+              />
+              <Text style={styles.heroStatLabel}>Songs</Text>
+            </View>
+            <View style={styles.heroStatDivider} />
+            <View style={styles.heroStat}>
+              <Text style={styles.heroStatValue}>{topArtists.length}</Text>
+              <Text style={styles.heroStatLabel}>Artists</Text>
+            </View>
+          </View>
+        </Animated.View>
+
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle} accessibilityRole="header">
+            Top artists
+          </Text>
+          {topArtists.length > 0 ? (
+            <Text style={styles.sectionCount}>{topArtists.length}</Text>
+          ) : null}
         </View>
 
-        <Text style={styles.heading}>Top artists</Text>
         {topArtists.length === 0 ? (
           <EmptyBlock
             icon={{ ios: 'chart.bar', android: 'insert_chart', web: 'insert_chart' }}
@@ -95,7 +113,7 @@ export default function StatsScreen() {
             body="Play a few songs and your listening stats will build up here."
           />
         ) : (
-          topArtists.map(([artist, info], index) => (
+          topArtists.map(({ artist, plays, tracks }, index) => (
             <Animated.View
               key={artist}
               entering={FadeInDown.duration(motion.entrance).delay(index * motion.stagger)}>
@@ -104,31 +122,41 @@ export default function StatsScreen() {
                 hitSlop={10}
                 style={styles.row}
                 accessibilityRole="button"
-                accessibilityLabel={`Open ${artist}`}>
-                <Text style={styles.rank}>{index + 1}</Text>
+                accessibilityLabel={`Open ${artist}, rank ${index + 1}, ${plays} plays`}>
+                <Text style={[styles.rank, index < 3 && styles.rankTop]}>
+                  {String(index + 1).padStart(2, '0')}
+                </Text>
                 <View style={styles.rowText}>
-                  <Text numberOfLines={1} style={styles.rowTitle}>
-                    {artist}
-                  </Text>
+                  <View style={styles.rowTop}>
+                    <Text numberOfLines={1} style={styles.rowTitle}>
+                      {artist}
+                    </Text>
+                    <Text style={styles.rowPlays}>{plays}</Text>
+                  </View>
                   <Text style={styles.rowSub}>
-                    {info.plays} plays · {info.tracks} tracks
+                    {tracks} {tracks === 1 ? 'track' : 'tracks'}
                   </Text>
-                  <ArtistBar ratio={info.plays / maxArtistPlays} />
+                  <ArtistBar ratio={plays / maxArtistPlays} />
                 </View>
+                <SymbolView
+                  name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                  size={16}
+                  tintColor={colors.textSecondary}
+                />
               </PressableScale>
             </Animated.View>
           ))
         )}
 
         {topTracks.length > 0 && (
-          <PressableScale
-            onPress={() => router.push({ pathname: '/playlist', params: { kind: 'top50', title: 'Your Top 50' } })}
-            hitSlop={10}
+          <Button
+            label="Open Your Top 50"
+            size="lg"
+            onPress={() =>
+              router.push({ pathname: '/playlist', params: { kind: 'top50', title: 'Your Top 50' } })
+            }
             style={styles.cta}
-            accessibilityRole="button"
-            accessibilityLabel="Open your Top 50">
-            <Text style={styles.ctaLabel}>Open Your Top 50</Text>
-          </PressableScale>
+          />
         )}
       </ScrollView>
     </SafeAreaView>
@@ -201,68 +229,130 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     paddingBottom: spacing.xxl,
   },
-  grid: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  stat: {
-    flex: 1,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
+  hero: {
+    borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    paddingVertical: spacing.lg,
+    borderColor: colors.accentBorder,
+    padding: spacing.xl,
+    overflow: 'hidden',
+  },
+  heroSeam: {
+    position: 'absolute',
+    top: 0,
+    left: spacing.xl,
+    right: spacing.xl,
+    height: 1.5,
+    borderBottomLeftRadius: radius.pill,
+    borderBottomRightRadius: radius.pill,
+    backgroundColor: colors.accentLine,
+  },
+  heroOverline: {
+    ...type.overline,
+    color: colors.accent,
+    letterSpacing: 1.6,
+  },
+  heroValue: {
+    ...type.hero,
+    color: colors.text,
+    marginTop: spacing.sm,
+  },
+  heroHint: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+    marginTop: -spacing.xs,
+  },
+  heroStats: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: spacing.xl,
+    paddingTop: spacing.lg,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.hairlineSoft,
+  },
+  heroStat: {
+    flex: 1,
     alignItems: 'center',
     gap: 2,
   },
-  statValue: {
-    ...type.display,
-    color: colors.text,
+  heroStatDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 28,
+    backgroundColor: colors.hairlineSoft,
   },
-  statLabel: {
-    ...type.bodySm,
+  heroStatValue: {
+    ...type.title,
+    color: colors.text,
+    fontVariant: ['tabular-nums'],
+  },
+  heroStatLabel: {
+    ...type.caption,
     color: colors.textSecondary,
   },
-  heading: {
-    ...type.display,
-    color: colors.text,
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
     marginTop: spacing.sm,
+    marginBottom: spacing.xs,
+  },
+  sectionTitle: {
+    ...type.heading,
+    color: colors.text,
+  },
+  sectionCount: {
+    ...type.caption,
+    color: colors.textSecondary,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    paddingVertical: spacing.sm,
+    minHeight: 64,
+    paddingVertical: spacing.md,
     paddingHorizontal: spacing.md,
-    borderRadius: radius.sm,
+    borderRadius: radius.md2,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.hairlineSoft,
   },
   rank: {
-    ...type.display,
+    ...type.timecode,
+    color: colors.textSecondary,
+    minWidth: 22,
+    fontVariant: ['tabular-nums'],
+  },
+  rankTop: {
     color: colors.accent,
-    minWidth: 28,
-    textAlign: 'center',
+    ...type.bodyBold,
   },
   rowText: {
     flex: 1,
     minWidth: 0,
   },
+  rowTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
   rowTitle: {
-    ...type.body,
-    fontFamily: fonts.bodySemiBold,
+    ...type.bodySemiBold,
+    flex: 1,
     color: colors.text,
   },
+  rowPlays: {
+    ...type.timecode,
+    color: colors.textSecondary,
+    fontVariant: ['tabular-nums'],
+  },
   rowSub: {
-    ...type.bodySm,
+    ...type.caption,
     color: colors.textSecondary,
   },
   barTrack: {
-    height: 3,
-    marginTop: 6,
+    height: 4,
+    marginTop: spacing.sm,
     borderRadius: radius.pill,
-    backgroundColor: colors.glass,
+    backgroundColor: colors.glassWeak,
     overflow: 'hidden',
   },
   barFill: {
@@ -271,16 +361,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
   },
   cta: {
-    height: 48,
-    borderRadius: radius.pill,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
     marginTop: spacing.sm,
-  },
-  ctaLabel: {
-    ...type.bodySm,
-    fontFamily: fonts.bodySemiBold,
-    color: colors.accentInk,
   },
 });

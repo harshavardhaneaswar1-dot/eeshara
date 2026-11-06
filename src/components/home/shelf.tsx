@@ -1,36 +1,9 @@
-import { FlatList, ScrollView, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import { FlatList, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 import { spacing } from '@/constants/tokens';
 import { useArtworkReporter } from '@/utils/visible-artwork';
 
-type ShelfProps = {
-  children: React.ReactNode;
-  contentStyle?: StyleProp<ViewStyle>;
-  /**
-   * Card width for card-aligned snapping. Every shelf renders children of
-   * one size, so passing it gives the row a premium "settle on a card" stop
-   * instead of a free-scrolling halt.
-   */
-  itemSize?: number;
-};
-
 const GAP = spacing.md;
-
-/** Horizontal card row with trailing padding so the last card isn't clipped. */
-export function Shelf({ children, contentStyle, itemSize }: ShelfProps) {
-  return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      decelerationRate="fast"
-      snapToInterval={itemSize ? itemSize + GAP : undefined}
-      disableIntervalMomentum={itemSize ? true : undefined}
-      contentContainerStyle={[styles.content, contentStyle]}
-      keyboardShouldPersistTaps="handled">
-      {children}
-    </ScrollView>
-  );
-}
 
 type ShelfListProps<Item> = {
   data: readonly Item[];
@@ -47,9 +20,8 @@ type ShelfListProps<Item> = {
 };
 
 /**
- * Windowed horizontal card row — the memory-safe Shelf. Only visible cells
- * (+ a small window) stay mounted and decoded; a 200-favorite shelf costs
- * ~8 images instead of 200. Same snap feel and trailing padding as Shelf.
+ * Windowed horizontal card row. Only visible cells (+ a small window) stay
+ * mounted and decoded; a 200-favorite shelf costs ~8 images instead of 200.
  */
 export function ShelfList<Item>({
   data,

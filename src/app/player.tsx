@@ -2,7 +2,14 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import {
+  ActivityIndicator,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
@@ -24,7 +31,19 @@ import { DownloadButton } from '@/components/download-button';
 import { SleepTimerSheet } from '@/components/home/sleep-timer-sheet';
 import { PlaylistPickerSheet } from '@/components/playlist-picker-sheet';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, motion, radius, spacing, springs, type } from '@/constants/tokens';
+import { Button } from '@/components/ui';
+import {
+  colors,
+  control,
+  fade,
+  motion,
+  overlay,
+  radius,
+  shadow,
+  spacing,
+  springs,
+  type,
+} from '@/constants/tokens';
 import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
 import { useFavorites } from '@/state/favorites';
 import { usePlayer } from '@/state/player';
@@ -34,16 +53,17 @@ import { haptics } from '@/utils/haptics';
 /**
  * Full-bleed player:
  *
- * - Background is the track artwork itself, blurred and scaled past its
- *   edges, washed with brand-only scrims. No artwork-color extraction. It
- *   renders at a third of screen size and scales back up, so the decoded
- *   bitmap stays thumbnail-sized on every track change.
- * - Scrubber is a 40-bar waveform (seeded per track, same family as the mini
+ * - Background is the track's own artwork, decoded at a third of screen size,
+ *   blurred, overscaled and washed with brand scrims — colour that belongs to
+ *   the song at a ninth of the bitmap cost.
+ * - Scrubber is a 52-bar waveform (seeded per track, same family as the mini
  *   player) with the same optimistic seek-hold as the mini player. The bar
  *   row is memoized so the 1s playback tick doesn't reconcile it.
  * - The whole page slides down to dismiss and up to open the queue; a pair of
  *   committed flags keeps the gesture's finalize from springing the page back
- *   over a transition it already committed to.
+ *   over a transition it already committed to. The console and queue bar also
+ *   accept a bare upward swipe, so the queue is reachable without aiming for
+ *   the handle.
  * - Bottom slim QUEUE bar is a second doorway to the same queue page (tap).
  */
 
@@ -67,12 +87,12 @@ const QUEUE_FADE_SPAN = 0.45;
 const QUEUE_EXIT_SPRING = { damping: 26, stiffness: 420, mass: 0.6 } as const;
 
 const DEFAULT_GRADIENT: Gradient = [colors.ambientViolet, colors.ambientFade, colors.bg];
-const BOTTOM_SCRIM: [string, string] = ['rgba(5, 8, 18, 0)', colors.scrim];
+const BOTTOM_SCRIM: [string, string] = [fade.scrim, colors.scrim];
 const ART_SWIPE_COMMIT = 64;
 const ART_SWIPE_FOLLOW = 0.35;
 const SPRING_BACK = { mass: 0.8, damping: 18, stiffness: 220 } as const;
 const DISMISS_COMMIT = 80;
-const WAVE_BARS = 40;
+const WAVE_BARS = 52;
 
 /**
  * iOS rubber-band constant for the swipe-up follow: the further the page is
@@ -167,6 +187,7 @@ export default function PlayerScreen() {
   } = usePlayer();
   // Songs after the current one — the badge counts these, not the whole order.
   const upcomingCount = Math.max(0, order.length - upNextIndex - 1);
+  const upNext = order[upNextIndex + 1] ?? null;
   useClearImagesOnBlur();
   const { isFavorite, toggleFavorite } = useFavorites();
   const { width, height } = useWindowDimensions();
@@ -233,10 +254,15 @@ export default function PlayerScreen() {
   const repeatPop = useSharedValue(1);
   const reducedMotion = useReducedMotion();
 
-  // Fixed-column layout (no ScrollView): width-bound artwork that also takes
-  // a share of viewport height so the transport keeps its place.
-  const artworkSize = Math.min(width - 48, 300, Math.max(180, height * 0.3));
+  // Width-bound artwork that also takes a share of viewport height so the
+  // transport keeps its place. The larger cap keeps a tall phone from leaving
+  // a dead band between the metadata and the controls.
+  const artworkSize = Math.min(width - 56, 340, Math.max(180, height * 0.34));
   const favorited = track ? isFavorite(track.id) : false;
+  // YouTube's `hqdefault`/`sddefault` thumbnails are 4:3 frames with a 16:9
+  // video letterboxed inside. Covering a square crops the bars off when the
+  // image is zoomed by 4/3; cropped rather than shown with black bands.
+  const artIsLetterboxed = /(?:hq|sd)default\.jpg/.test(track?.artwork ?? '');
 
   // YouTube likes/views
   const ytVideoId = track?.source === 'youtube' ? track.videoId : null;
@@ -456,6 +482,38 @@ export default function PlayerScreen() {
     [closePlayer, openQueuePage, height, buzzOpen, buzzCommit],
   );
 
+  // The deck lives inside the body ScrollView. Without a simultaneous
+  // relationship the native scroll wins every vertical drag before the queue
+  // pan can activate, so the swipe silently scrolls instead. Attaching a
+  // Native gesture to the ScrollView lets both recognise the same drag.
+  const scrollGesture = useMemo(() => Gesture.Native(), []);
+
+  // Bare upward swipe on the console or the queue bar. The deck lives inside
+  // a ScrollView, so this pan ignores downward travel (the scroll owner keeps
+  // it) and horizontal travel (the waveform's scrub gesture keeps it), and
+  // claims only the up direction. No page exit animation here: the queue
+  // modal covers the screen immediately, and animating the player underneath
+  // it would leave a blank frame if the push is slow.
+  const queueSwipeGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .simultaneousWithExternalGesture(scrollGesture)
+        .activeOffsetY(-14)
+        .failOffsetY(12)
+        .failOffsetX([-24, 24])
+        // openQueuePage touches queueNavRef, but only when the gesture fires.
+        // eslint-disable-next-line react-hooks/refs
+        .onEnd((e) => {
+          'worklet';
+          const up = -e.translationY;
+          if (up > QUEUE_COMMIT || e.velocityY < QUEUE_FLICK_VELOCITY) {
+            openQueuePage();
+          }
+        })
+        .runOnJS(true),
+    [openQueuePage, scrollGesture],
+  );
+
   // Re-arm the page gesture every time this screen regains focus. The queue is
   // opened with push(), so the player stays MOUNTED underneath it: without
   // this reset the committed flags stay true and every later swipe is ignored,
@@ -609,15 +667,34 @@ export default function PlayerScreen() {
           <View style={styles.headerButton} />
         </View>
         <View style={styles.emptyWrap}>
-          <View style={styles.emptyIconPill}>
-            <SymbolView
-              name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
-              size={36}
-              tintColor={colors.accent}
+          <View style={styles.emptyDisc}>
+            <LinearGradient
+              colors={['rgba(255, 255, 255, 0.10)', fade.white]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={StyleSheet.absoluteFill}
             />
+            <View style={[styles.vinylGroove, styles.emptyGrooveA]} />
+            <View style={[styles.vinylGroove, styles.emptyGrooveB]} />
+            <View style={[styles.vinylGroove, styles.emptyGrooveC]} />
+            <View style={styles.emptyDiscLabel}>
+              <SymbolView
+                name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
+                size={28}
+                tintColor={colors.accentInk}
+              />
+            </View>
           </View>
-          <Text style={styles.emptyText}>Nothing is playing right now.</Text>
-          <Text style={styles.emptySubText}>Pick a track from Home or Charts to start listening.</Text>
+          <Text style={styles.emptyText}>Nothing playing</Text>
+          <Text style={styles.emptySubText}>
+            Pick a track from Home or Charts and it will land here.
+          </Text>
+          <Button
+            label="Browse Home"
+            variant="secondary"
+            onPress={() => router.replace('/home')}
+            style={styles.emptyButton}
+          />
         </View>
       </SafeAreaView>
     );
@@ -626,11 +703,10 @@ export default function PlayerScreen() {
   return (
     <ArtworkVisibilityProvider>
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-        {/* Full-bleed artwork, blurred and overscaled past the blur's soft
-            edges, then washed with brand-only scrims. The image renders at a
-            third of screen size (expo-image decodes at view size) and the
-            transform scales it back up — ~9× less bitmap to decode, blur and
-            keep in memory on every track change. */}
+        {/* Blurred artwork backdrop. Rendered at a third of the screen and
+            scaled 3.6× past the blur's soft edges, so the wash costs a ninth
+            of the bitmap while still carrying the track's colour. The brand
+            scrims on top keep text contrast independent of the artwork. */}
         {track.artwork ? (
           <View style={styles.bgArtHost} pointerEvents="none">
             <VisibleArtworkImage
@@ -642,17 +718,26 @@ export default function PlayerScreen() {
             />
           </View>
         ) : null}
-      <LinearGradient colors={DEFAULT_GRADIENT} style={StyleSheet.absoluteFill} />
-      <LinearGradient colors={BOTTOM_SCRIM} style={StyleSheet.absoluteFill} />
+        <LinearGradient colors={DEFAULT_GRADIENT} style={StyleSheet.absoluteFill} />
+        <LinearGradient colors={BOTTOM_SCRIM} style={StyleSheet.absoluteFill} pointerEvents="none" />
 
-      <GestureDetector gesture={pageGesture}>
-        <Animated.View style={[styles.flex, pageStyle]}>
-          {/* Top Dismiss Grab Handle */}
-          <View style={styles.dragHandleZone} accessibilityLabel="Drag down to close player">
-            <View style={styles.dragHandle} />
-          </View>
+      <Animated.View style={[styles.flex, pageStyle]}>
+          {/* Top Dismiss Grab Handle — the ONLY surface that owns the page
+              gesture. Previously the gesture wrapped the whole page, so a
+              vertical drag anywhere (including a scrub attempt on the
+              waveform) dismissed the player or opened the queue. */}
+          <GestureDetector gesture={pageGesture}>
+            <View
+              style={styles.dragHandleZone}
+              accessibilityRole="adjustable"
+              accessibilityLabel="Player position"
+              accessibilityHint="Swipe down to close, swipe up to open the queue">
+              <View style={styles.dragHandle} />
+            </View>
+          </GestureDetector>
 
-          {/* Glass Header */}
+          {/* Header. Bare glyphs, no floating bubbles: the artwork is the only
+              loud object on screen. */}
           <View style={styles.header}>
             <PressableScale
               onPress={closePlayer}
@@ -662,7 +747,7 @@ export default function PlayerScreen() {
               accessibilityLabel="Close player">
               <SymbolView
                 name={{ ios: 'chevron.down', android: 'keyboard_arrow_down', web: 'expand_more' }}
-                size={22}
+                size={26}
                 tintColor={colors.text}
               />
             </PressableScale>
@@ -696,43 +781,52 @@ export default function PlayerScreen() {
                   </Text>
                 </PressableScale>
               ) : (
-                <View style={styles.headerBadge}>
+                <View style={styles.nowPlaying}>
+                  <View style={styles.liveDot} />
                   <Text style={styles.headerLabel}>NOW PLAYING</Text>
                 </View>
               )}
             </View>
 
-            <View style={styles.headerRight}>
-              <PressableScale
-                onPress={sleepActive ? clearSleepTimer : () => setSleepSheetVisible(true)}
-                hitSlop={10}
-                style={[styles.headerButton, sleepActive && styles.headerButtonActive]}
-                accessibilityRole="button"
-                accessibilityLabel={sleepActive ? 'Cancel sleep timer' : 'Set sleep timer'}>
-                <SymbolView
-                  name={
-                    sleepActive
-                      ? { ios: 'moon.fill', android: 'dark_mode', web: 'dark_mode' }
-                      : { ios: 'moon', android: 'dark_mode', web: 'dark_mode' }
-                  }
-                  size={18}
-                  tintColor={sleepActive ? colors.accent : colors.textSecondary}
-                />
-              </PressableScale>
-            </View>
+            <PressableScale
+              onPress={sleepActive ? clearSleepTimer : () => setSleepSheetVisible(true)}
+              hitSlop={10}
+              style={styles.headerButton}
+              accessibilityRole="button"
+              accessibilityLabel={sleepActive ? 'Cancel sleep timer' : 'Set sleep timer'}>
+              <SymbolView
+                name={
+                  sleepActive
+                    ? { ios: 'moon.fill', android: 'dark_mode', web: 'dark_mode' }
+                    : { ios: 'moon', android: 'dark_mode', web: 'dark_mode' }
+                }
+                size={20}
+                tintColor={sleepActive ? colors.accent : colors.textSecondary}
+              />
+            </PressableScale>
           </View>
+
+          {/* Scrollable body. The old fixed column clipped the transport and
+              queue bar on short screens and at large text sizes. */}
+          <GestureDetector gesture={scrollGesture}>
+          <ScrollView
+            style={styles.flex}
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator={false}
+            bounces={false}>
 
           {/* Crisp artwork card + metadata */}
           <View style={styles.content}>
             <GestureDetector gesture={artPanGesture}>
               <Animated.View entering={ZoomIn.springify().damping(16).mass(0.7)}>
+                <View style={styles.artStack}>
                 <Animated.View
                   style={[styles.artWrap, { width: artworkSize, height: artworkSize }, artStyle]}>
                   <Animated.View style={styles.artFill}>
                     {track.artwork ? (
                       <VisibleArtworkImage
                         uri={track.artwork}
-                        style={styles.art}
+                        style={[styles.art, artIsLetterboxed && styles.artCrop]}
                         contentFit="cover"
                         transition={200}
                         cachePolicy="disk"
@@ -747,6 +841,22 @@ export default function PlayerScreen() {
                       </View>
                     )}
                   </Animated.View>
+
+                  {/* Diagonal sheen: a single translucent gradient over the
+                      top half, the way a printed sleeve catches light. */}
+                  <LinearGradient
+                    colors={['rgba(255, 255, 255, 0.16)', fade.white]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 0.7, y: 1 }}
+                    style={styles.artSheen}
+                    pointerEvents="none"
+                  />
+
+                  <View style={styles.artSourceChip} pointerEvents="none">
+                    <Text style={styles.artSourceText}>
+                      {track.source === 'youtube' ? 'YOUTUBE' : 'JIOSAAVN'}
+                    </Text>
+                  </View>
 
                   {/* Frosted Floating Favorite Heart Button */}
                   <PressableScale
@@ -773,6 +883,7 @@ export default function PlayerScreen() {
                     </Animated.View>
                   </PressableScale>
                 </Animated.View>
+                </View>
               </Animated.View>
             </GestureDetector>
 
@@ -780,8 +891,9 @@ export default function PlayerScreen() {
             <Animated.View
               key={track.id}
               entering={FadeInDown.delay(80).duration(motion.entrance)}
-              style={styles.meta}>
-              <Text numberOfLines={2} style={styles.title}>
+              style={styles.meta}
+              accessibilityLiveRegion="polite">
+              <Text numberOfLines={2} style={styles.title} accessibilityRole="header">
                 {track.title}
               </Text>
               <Text numberOfLines={1} style={[styles.artist, error && styles.errorText]}>
@@ -809,6 +921,19 @@ export default function PlayerScreen() {
             </Animated.View>
           </View>
 
+          {/* Control deck. Anchored to the bottom of the viewport so the
+              artwork floats above and the transport never leaves a dead band
+              under the actions. Scrolls as one unit on short screens. An
+              upward swipe anywhere on the console opens the queue. */}
+          <GestureDetector gesture={queueSwipeGesture}>
+          <View style={styles.deck}>
+          <LinearGradient
+            colors={[fade.accent, 'rgba(51, 217, 232, 0.55)', fade.accent]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={styles.deckSeam}
+            pointerEvents="none"
+          />
           {/* Waveform scrubber — tap or drag to seek. Vertical drags here fail out of
               the scrub gesture (failOffsetY) and fall through to the page
               gesture, so a swipe up from the waveform opens the queue too. */}
@@ -825,6 +950,22 @@ export default function PlayerScreen() {
                   max: Math.round(duration),
                   now: Math.round(elapsed),
                   text: `${formatTime(Math.max(elapsed, 0))} of ${formatTime(duration)}`,
+                }}
+                // An adjustable control without these forces VoiceOver users to
+                // "swipe up/down" — which on iOS maps to a 1-unit change on a
+                // 0–200 scale. Explicit ±10 s actions are the only usable path.
+                accessibilityActions={[
+                  { name: 'increment', label: 'Forward 10 seconds' },
+                  { name: 'decrement', label: 'Back 10 seconds' },
+                ]}
+                onAccessibilityAction={(event) => {
+                  const step = 10;
+                  const action = event.nativeEvent.actionName;
+                  if (action === 'increment') {
+                    seek(Math.max(0, Math.min(duration, elapsed + step)));
+                  } else if (action === 'decrement') {
+                    seek(Math.max(0, Math.min(duration, elapsed - step)));
+                  }
                 }}>
                 <WaveBars bars={bars} />
                 <Animated.View style={[styles.waveFillLayer, fillStyle]} pointerEvents="none">
@@ -838,32 +979,47 @@ export default function PlayerScreen() {
             </View>
           </View>
 
-          {/* Primary Transport Controls */}
+          {/* Transport — one row, seven controls. The ±10s actions live here
+              instead of in a second pill row, so the deck reads as one
+              instrument rather than a stack of unrelated buttons. */}
           <Animated.View
             entering={FadeInDown.delay(140).duration(motion.entrance)}
             style={styles.controls}>
-            {/* Shuffle Toggle */}
             <PressableScale
               onPress={() => {
                 haptics.select();
                 toggleShuffle();
               }}
               haptic={false}
-              hitSlop={12}
-              style={[styles.controlButton, shuffle && styles.controlButtonActive]}
+              hitSlop={10}
+              style={[styles.controlGhost, shuffle && styles.controlGhostActive]}
               accessibilityRole="button"
               accessibilityLabel={shuffle ? 'Shuffle on' : 'Shuffle off'}
               accessibilityHint="Double tap to toggle shuffle">
               <Animated.View style={shufflePopStyle}>
                 <SymbolView
                   name={{ ios: 'shuffle', android: 'shuffle', web: 'shuffle' }}
-                  size={20}
+                  size={18}
                   tintColor={shuffle ? colors.accent : colors.textSecondary}
                 />
               </Animated.View>
             </PressableScale>
 
-            {/* Previous */}
+            <PressableScale
+              onPress={() => skipBy(-10)}
+              haptic={false}
+              hitSlop={8}
+              style={styles.controlGhost}
+              accessibilityRole="button"
+              accessibilityLabel="Back 10 seconds"
+              accessibilityHint="Double tap to skip back 10 seconds">
+              <SymbolView
+                name={{ ios: 'gobackward.10', android: 'replay_10', web: 'replay_10' }}
+                size={22}
+                tintColor={colors.textSecondary}
+              />
+            </PressableScale>
+
             <PressableScale
               onPress={() => {
                 haptics.light();
@@ -871,48 +1027,48 @@ export default function PlayerScreen() {
               }}
               haptic={false}
               hitSlop={10}
-              style={styles.controlButton}
+              style={styles.controlSide}
               accessibilityRole="button"
               accessibilityLabel="Previous song">
               <SymbolView
                 name={{ ios: 'backward.fill', android: 'skip_previous', web: 'skip_previous' }}
-                size={24}
+                size={28}
                 tintColor={colors.text}
               />
             </PressableScale>
 
-            {/* Central Play/Pause Button */}
-            <PressableScale
-              onPress={() => {
-                haptics.medium();
-                togglePlay();
-              }}
-              haptic={false}
-              style={styles.playButton}
-              accessibilityRole="button"
-              accessibilityLabel={playing ? 'Pause' : error ? 'Retry' : 'Play'}>
-              {showSpinner ? (
-                <ActivityIndicator size="large" color={colors.accentInk} />
-              ) : (
-                <Animated.View
-                  key={error ? 'retry' : playing ? 'pause' : 'play'}
-                  entering={ZoomIn.springify().damping(14).mass(0.6)}>
-                  <SymbolView
-                    name={
-                      error
-                        ? { ios: 'arrow.clockwise', android: 'replay', web: 'replay' }
-                        : playing
-                          ? { ios: 'pause.fill', android: 'pause', web: 'pause' }
-                          : { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }
-                    }
-                    size={30}
-                    tintColor={colors.accentInk}
-                  />
-                </Animated.View>
-              )}
-            </PressableScale>
+            <View style={styles.playHalo}>
+              <PressableScale
+                onPress={() => {
+                  haptics.medium();
+                  togglePlay();
+                }}
+                haptic={false}
+                style={styles.playButton}
+                accessibilityRole="button"
+                accessibilityLabel={playing ? 'Pause' : error ? 'Retry' : 'Play'}>
+                {showSpinner ? (
+                  <ActivityIndicator size="large" color={colors.accentInk} />
+                ) : (
+                  <Animated.View
+                    key={error ? 'retry' : playing ? 'pause' : 'play'}
+                    entering={ZoomIn.springify().damping(14).mass(0.6)}>
+                    <SymbolView
+                      name={
+                        error
+                          ? { ios: 'arrow.clockwise', android: 'replay', web: 'replay' }
+                          : playing
+                            ? { ios: 'pause.fill', android: 'pause', web: 'pause' }
+                            : { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }
+                      }
+                      size={32}
+                      tintColor={colors.accentInk}
+                    />
+                  </Animated.View>
+                )}
+              </PressableScale>
+            </View>
 
-            {/* Skip Next */}
             <PressableScale
               onPress={() => {
                 haptics.light();
@@ -920,25 +1076,39 @@ export default function PlayerScreen() {
               }}
               haptic={false}
               hitSlop={10}
-              style={styles.controlButton}
+              style={styles.controlSide}
               accessibilityRole="button"
               accessibilityLabel="Next song">
               <SymbolView
                 name={{ ios: 'forward.fill', android: 'skip_next', web: 'skip_next' }}
-                size={24}
+                size={28}
                 tintColor={colors.text}
               />
             </PressableScale>
 
-            {/* Cycle Repeat */}
+            <PressableScale
+              onPress={() => skipBy(10)}
+              haptic={false}
+              hitSlop={8}
+              style={styles.controlGhost}
+              accessibilityRole="button"
+              accessibilityLabel="Forward 10 seconds"
+              accessibilityHint="Double tap to skip forward 10 seconds">
+              <SymbolView
+                name={{ ios: 'goforward.10', android: 'forward_10', web: 'forward_10' }}
+                size={22}
+                tintColor={colors.textSecondary}
+              />
+            </PressableScale>
+
             <PressableScale
               onPress={() => {
                 haptics.select();
                 cycleRepeat();
               }}
               haptic={false}
-              hitSlop={12}
-              style={[styles.controlButton, repeat !== 'off' && styles.controlButtonActive]}
+              hitSlop={10}
+              style={[styles.controlGhost, repeat !== 'off' && styles.controlGhostActive]}
               accessibilityRole="button"
               accessibilityLabel={
                 repeat === 'off' ? 'Repeat off' : repeat === 'all' ? 'Repeat all' : 'Repeat one'
@@ -951,56 +1121,20 @@ export default function PlayerScreen() {
                       ? { ios: 'repeat.1', android: 'repeat_one', web: 'repeat_one' }
                       : { ios: 'repeat', android: 'repeat', web: 'repeat' }
                   }
-                  size={20}
+                  size={18}
                   tintColor={repeat === 'off' ? colors.textSecondary : colors.accent}
                 />
               </Animated.View>
             </PressableScale>
           </Animated.View>
 
-          {/* ±10s ghost pills */}
-          <Animated.View
-            entering={FadeInDown.delay(180).duration(motion.entrance)}
-            style={styles.skipRow}>
-            <PressableScale
-              onPress={() => skipBy(-10)}
-              haptic={false}
-              hitSlop={8}
-              style={styles.skipButton}
-              accessibilityRole="button"
-              accessibilityLabel="Back 10 seconds"
-              accessibilityHint="Double tap to skip back 10 seconds">
-              <SymbolView
-                name={{ ios: 'gobackward.10', android: 'replay_10', web: 'replay_10' }}
-                size={17}
-                tintColor={colors.textSecondary}
-              />
-            </PressableScale>
-
-            <PressableScale
-              onPress={() => skipBy(10)}
-              haptic={false}
-              hitSlop={8}
-              style={styles.skipButton}
-              accessibilityRole="button"
-              accessibilityLabel="Forward 10 seconds"
-              accessibilityHint="Double tap to skip forward 10 seconds">
-              <SymbolView
-                name={{ ios: 'goforward.10', android: 'forward_10', web: 'forward_10' }}
-                size={17}
-                tintColor={colors.textSecondary}
-              />
-            </PressableScale>
-          </Animated.View>
-
-          {/* Glass Secondary Action Pill */}
+          {/* Floating action pill — the old glass bar, kept because it groups
+              the three secondary actions into one tactile object instead of
+              another full-width row competing with the transport. */}
           <Animated.View
             entering={FadeInDown.delay(40).duration(motion.entrance)}
             style={styles.actionsBar}>
-            <View style={styles.actionPillItem}>
-              <DownloadButton track={track} size={36} />
-              <Text style={styles.actionPillText}>Save</Text>
-            </View>
+            <DownloadButton track={track} size={36} label="Save" />
 
             <View style={styles.actionPillDivider} />
 
@@ -1015,7 +1149,7 @@ export default function PlayerScreen() {
               accessibilityLabel={`Add ${track.title} to a playlist`}>
               <SymbolView
                 name={{ ios: 'plus.circle', android: 'add_circle', web: 'add_circle' }}
-                size={20}
+                size={22}
                 tintColor={colors.textSecondary}
               />
               <Text style={styles.actionPillText}>Playlist</Text>
@@ -1034,16 +1168,21 @@ export default function PlayerScreen() {
               accessibilityLabel={`Lyrics for ${track.title}`}>
               <SymbolView
                 name={{ ios: 'text.quote', android: 'lyrics', web: 'lyrics' }}
-                size={20}
+                size={22}
                 tintColor={colors.textSecondary}
               />
               <Text style={styles.actionPillText}>Lyrics</Text>
             </PressableScale>
           </Animated.View>
+          </View>
+          </GestureDetector>
 
-          {/* Slim queue doorway — the existing queue page, untouched. Tap the bar,
-              or swipe up anywhere else on the page; the page gesture owns
-              upward travel and still dismisses on the way down. */}
+          </ScrollView>
+          </GestureDetector>
+
+          {/* Slim queue doorway — fixed below the scroll area so it is always
+              reachable, even when the body overflows. Tap or swipe up. */}
+          <GestureDetector gesture={queueSwipeGesture}>
           <PressableScale
             onPress={openQueuePage}
             haptic={false}
@@ -1056,22 +1195,44 @@ export default function PlayerScreen() {
                 : 'Open queue'
             }>
             <View style={styles.queueHead}>
-              <Text style={styles.queueTitle}>QUEUE</Text>
+              {upNext?.artwork ? (
+                <VisibleArtworkImage
+                  uri={upNext.artwork}
+                  style={styles.queueArt}
+                  contentFit="cover"
+                  cachePolicy="disk"
+                />
+              ) : (
+                <View style={[styles.queueArt, styles.queueArtFallback]}>
+                  <SymbolView
+                    name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
+                    size={16}
+                    tintColor={colors.textSecondary}
+                  />
+                </View>
+              )}
+              <View style={styles.queueInfo}>
+                <Text style={styles.queueTitle}>UP NEXT</Text>
+                <Text numberOfLines={1} style={styles.queueTrack}>
+                  {upNext ? upNext.title : 'Queue is empty'}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.queueEnd}>
               {upcomingCount > 0 && (
                 <View style={styles.queueCountBadge}>
                   <Text style={styles.queueCount}>{upcomingCount}</Text>
                 </View>
               )}
+              <SymbolView
+                name={{ ios: 'chevron.up', android: 'expand_less', web: 'expand_less' }}
+                size={16}
+                tintColor={colors.textSecondary}
+              />
             </View>
-            <SymbolView
-              name={{ ios: 'chevron.up', android: 'keyboard_arrow_up', web: 'expand_less' }}
-              size={14}
-              tintColor={colors.textSecondary}
-            />
           </PressableScale>
+          </GestureDetector>
         </Animated.View>
-      </GestureDetector>
-
       <SleepTimerSheet visible={sleepSheetVisible} onClose={() => setSleepSheetVisible(false)} />
       <PlaylistPickerSheet
         track={track}
@@ -1126,18 +1287,11 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   headerButton: {
-    width: 40,
-    height: 40,
+    width: control.md,
+    height: control.md,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.pill,
-    backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-  },
-  headerButtonActive: {
-    backgroundColor: colors.accentSoft,
-    borderColor: colors.accent,
   },
   headerCenter: {
     position: 'absolute',
@@ -1149,22 +1303,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     pointerEvents: 'box-none',
   },
-  headerRight: {
+  nowPlaying: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: spacing.sm,
   },
-  headerBadge: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: 5,
-    borderRadius: radius.pill,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.06)',
+  liveDot: {
+    width: 5,
+    height: 5,
+    borderRadius: radius.dot,
+    backgroundColor: colors.accent,
   },
   headerLabel: {
-    ...type.label,
-    color: colors.text,
-    letterSpacing: 1.6,
+    ...type.overline,
+    color: colors.textSecondary,
+    letterSpacing: 1.8,
   },
   sleepChip: {
     flexDirection: 'row',
@@ -1184,18 +1337,78 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   content: {
-    flex: 1,
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    gap: spacing.md,
+  },
+  scrollContent: {
+    flexGrow: 1,
+    paddingBottom: 0,
+  },
+  deck: {
+    // Pushed to the floor of the viewport by the hero above it, so the
+    // transport reads as a console instead of a column with dead air under it.
+    paddingTop: spacing.xl,
+    paddingBottom: spacing.lg,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    borderTopWidth: 1,
+    borderColor: colors.hairlineSoft,
+    backgroundColor: colors.glass,
+  },
+  deckSeam: {
+    position: 'absolute',
+    top: 0,
+    left: spacing.xl,
+    right: spacing.xl,
+    height: 1.5,
+    borderTopLeftRadius: radius.pill,
+    borderTopRightRadius: radius.pill,
+  },
+  artStack: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
-    gap: spacing.md,
-    minHeight: 0,
+    ...shadow.art,
+  },
+  vinylGroove: {
+    position: 'absolute',
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.glassWeak,
   },
   artWrap: {
     borderRadius: radius.lg,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    borderColor: colors.hairlineSoft,
+  },
+  artSheen: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    height: '42%',
+    borderTopLeftRadius: radius.lg,
+    borderTopRightRadius: radius.lg,
+  },
+  artSourceChip: {
+    position: 'absolute',
+    top: spacing.md,
+    left: spacing.md,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+    backgroundColor: overlay.media,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  artSourceText: {
+    ...type.overline,
+    color: colors.text,
+    letterSpacing: 1,
   },
   artFill: {
     width: '100%',
@@ -1205,6 +1418,10 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     backgroundColor: colors.surface,
+  },
+  /** Trims the 12.5% black bars baked into YouTube's 4:3 thumbnails. */
+  artCrop: {
+    transform: [{ scale: 1.35 }],
   },
   artFallback: {
     alignItems: 'center',
@@ -1216,18 +1433,18 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: spacing.md,
     bottom: spacing.md,
-    width: 42,
-    height: 42,
+    width: control.md,
+    height: control.md,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(12, 14, 28, 0.72)',
+    backgroundColor: overlay.sheet,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.18)',
+    borderColor: colors.hairlineSoft,
   },
   likeButtonFavorited: {
     borderColor: colors.accent,
-    backgroundColor: 'rgba(6, 39, 46, 0.85)',
+    backgroundColor: colors.accentInk,
   },
   meta: {
     alignItems: 'center',
@@ -1237,7 +1454,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
   },
   title: {
-    ...type.display,
+    ...type.displayLg,
     color: colors.text,
     textAlign: 'center',
   },
@@ -1248,10 +1465,7 @@ const styles = StyleSheet.create({
   },
   album: {
     ...type.bodySm,
-    // Dimmed via opacity rather than a new palette role: hairline (#312E81)
-    // on bg (#0F0F23) is only ~2.3:1, too low to read as text.
     color: colors.textSecondary,
-    opacity: 0.7,
     textAlign: 'center',
   },
   statsRow: {
@@ -1262,9 +1476,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 5,
     borderRadius: radius.pill,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: colors.glass,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: colors.hairlineSoft,
   },
   statsText: {
     ...type.micro,
@@ -1277,9 +1491,9 @@ const styles = StyleSheet.create({
   waveArea: {
     width: '100%',
     paddingHorizontal: spacing.lg,
-    // Lifts the waveform (and its time labels) well clear of the transport
-    // row, which itself keeps its 8px top margin.
-    marginBottom: spacing.xxl,
+    // Lifts the waveform (and its time labels) clear of the transport row,
+    // which itself keeps its 8px top margin.
+    marginBottom: spacing.lg,
   },
   waveHit: {
     height: 40,
@@ -1288,7 +1502,7 @@ const styles = StyleSheet.create({
   waveRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    gap: 1.5,
     height: '100%',
   },
   waveBar: {
@@ -1322,45 +1536,40 @@ const styles = StyleSheet.create({
   controls: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
+    gap: spacing.md,
     width: '100%',
     paddingHorizontal: spacing.lg,
-    marginTop: spacing.sm,
-    // Kept tight: the ±10s pill row below now sits close under the
-    // transport (total gap 12 + 4 = 16px).
-    marginBottom: spacing.md,
+    marginTop: spacing.md,
+    marginBottom: spacing.sm,
   },
-  controlButton: {
+  controlGhost: {
+    width: 36,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.pill,
+  },
+  controlGhostActive: {
+    backgroundColor: colors.accentSoft,
+  },
+  controlSide: {
     width: 46,
     height: 52,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  playHalo: {
+    padding: 5,
     borderRadius: radius.pill,
-  },
-  controlButtonActive: {
-    backgroundColor: colors.accentSoft,
-  },
-  skipRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xl,
-    marginTop: spacing.xs,
-  },
-  skipButton: {
-    minWidth: 72,
-    height: 38,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'transparent',
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: colors.accentBorder,
+    backgroundColor: colors.accentFaint,
   },
   playButton: {
     width: 68,
     height: 68,
-    borderRadius: 34,
+    borderRadius: radius.pill,
     backgroundColor: colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1369,17 +1578,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-around',
-    // No width here: with marginHorizontal set, width 100% overflowed the
-    // screen and clipped the bar's right edge. Stretch fills between margins.
-    // Gap above the ±10s pills — this joint had no margin and the two bars touched.
     marginTop: spacing.sm,
     marginHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
     borderRadius: radius.lg,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: colors.glassWeak,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: colors.hairlineSoft,
   },
   actionPillItem: {
     flexDirection: 'row',
@@ -1391,7 +1597,7 @@ const styles = StyleSheet.create({
   actionPillDivider: {
     width: 1,
     height: 18,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    backgroundColor: colors.hairlineSoft,
   },
   actionPillText: {
     ...type.label,
@@ -1399,30 +1605,52 @@ const styles = StyleSheet.create({
   },
   queueBar: {
     width: '100%',
-    minHeight: 68,
-    // Floor of the stack: lifts the section above (waveform, transport,
-    // ±10s pills, action pill) a small step off the queue band, which
-    // itself stays pinned to the bottom edge.
-    marginTop: spacing.md,
+    minHeight: 72,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    // Continues the deck's material to the screen edge, under a hairline, so
+    // the two read as one console.
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.hairlineSoft,
-    backgroundColor: 'rgba(5, 8, 18, 0.35)',
+    backgroundColor: colors.glass,
   },
   queueHead: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    minWidth: 0,
+  },
+  queueArt: {
+    width: 42,
+    height: 42,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
+  },
+  queueArtFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  queueInfo: {
+    flex: 1,
+    gap: 1,
+    minWidth: 0,
+  },
+  queueTrack: {
+    ...type.bodySemiBold,
+    color: colors.text,
+  },
+  queueEnd: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
   },
   queueTitle: {
-    ...type.micro,
-    fontFamily: fonts.bodyBold,
+    ...type.overline,
     color: colors.textSecondary,
-    letterSpacing: 1.4,
   },
   queueCountBadge: {
     paddingHorizontal: 7,
@@ -1443,20 +1671,34 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.sm,
     paddingHorizontal: spacing.xl,
+    paddingBottom: spacing.xxl,
   },
-  emptyIconPill: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
+  emptyDisc: {
+    width: 176,
+    height: 176,
+    borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accentSoft,
+    backgroundColor: colors.bg,
     borderWidth: 1,
-    borderColor: colors.accentBorder,
-    marginBottom: spacing.sm,
+    borderColor: colors.hairlineSoft,
+    overflow: 'hidden',
+    marginBottom: spacing.lg,
+    ...shadow.art,
+  },
+  emptyGrooveA: { top: '14%', left: '14%', right: '14%', bottom: '14%' },
+  emptyGrooveB: { top: '26%', left: '26%', right: '26%', bottom: '26%' },
+  emptyGrooveC: { top: '38%', left: '38%', right: '38%', bottom: '38%' },
+  emptyDiscLabel: {
+    width: 64,
+    height: 64,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.accent,
   },
   emptyText: {
-    ...type.display,
+    ...type.displayLg,
     color: colors.text,
     textAlign: 'center',
   },
@@ -1464,5 +1706,10 @@ const styles = StyleSheet.create({
     ...type.body,
     color: colors.textSecondary,
     textAlign: 'center',
+    maxWidth: 300,
+  },
+  emptyButton: {
+    marginTop: spacing.lg,
+    minWidth: 180,
   },
 });

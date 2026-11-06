@@ -74,7 +74,11 @@ export function AnimatedSheet({
     if (!mounted) return;
     translateY.value = withTiming(
       windowHeight,
-      { duration: motion.standard, easing: Easing.in(Easing.cubic) },
+      {
+        // A reduced-motion user gets the same state change without the slide.
+        duration: reduceMotion ? 0 : motion.standard,
+        easing: Easing.in(Easing.cubic),
+      },
       (finished) => {
         if (finished) runOnJS(setMounted)(false);
       },
@@ -115,6 +119,14 @@ export function AnimatedSheet({
             // eslint-disable-next-line react-hooks/immutability
             translateY.value = withSpring(0, springs.gentle);
           }
+        })
+        // Cancelled gestures never reach onEnd. Without this the sheet could
+        // stay parked halfway up the screen until the next open/close.
+        .onFinalize(() => {
+          if (translateY.value > 0) {
+            // eslint-disable-next-line react-hooks/immutability
+            translateY.value = withSpring(0, springs.gentle);
+          }
         }),
     // Shared value is a stable ref; the gesture only needs to rebuild when
     // dismissal is disabled or the close callback changes.
@@ -128,14 +140,24 @@ export function AnimatedSheet({
       transparent
       animationType="none"
       statusBarTranslucent
-      onRequestClose={onClose}>
+      // Android's back button. Must respect `dismissible`, otherwise a sheet
+      // that intentionally blocks closing during a request (add-playlist)
+      // still disappears when the user presses back.
+      onRequestClose={() => {
+        if (dismissible) onClose();
+      }}>
       <GestureHandlerRootView style={styles.root}>
         <Animated.View style={[styles.backdrop, backdropStyle]}>
           <Pressable
             style={StyleSheet.absoluteFill}
             onPress={dismissible ? onClose : undefined}
-            accessibilityRole="button"
-            accessibilityLabel="Dismiss"
+            accessibilityRole={dismissible ? 'button' : undefined}
+            accessibilityLabel={dismissible ? 'Dismiss' : undefined}
+            // When the sheet cannot be dismissed the backdrop is inert — it
+            // must also disappear from the accessibility tree, or VoiceOver
+            // lands on a "Dismiss" button that does nothing.
+            accessibilityElementsHidden={!dismissible}
+            importantForAccessibility={dismissible ? 'auto' : 'no-hide-descendants'}
           />
         </Animated.View>
 
@@ -149,9 +171,21 @@ export function AnimatedSheet({
               { maxHeight, marginBottom: Math.max(insets.bottom, spacing.lg) },
               sheetStyle,
             ]}
-            accessibilityRole="menu">
+            // Traps VoiceOver focus inside the sheet. The role is deliberately
+            // absent: these sheets contain forms and pickers, so "menu" was
+            // both wrong and misleading to screen readers.
+            accessibilityViewIsModal
+            importantForAccessibility="yes">
             <GestureDetector gesture={dragGesture}>
-              <View style={styles.handleArea}>
+              <View
+                style={styles.handleArea}
+                accessible={dismissible}
+                accessibilityRole={dismissible ? 'button' : undefined}
+                accessibilityLabel={dismissible ? 'Dismiss sheet' : undefined}
+                accessibilityHint={
+                  dismissible ? 'Drag down, or double tap to close' : undefined
+                }
+                onAccessibilityTap={dismissible ? onClose : undefined}>
                 <View style={styles.handle} />
               </View>
             </GestureDetector>

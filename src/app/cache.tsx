@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { useCallback, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { JS_CACHES } from '@/api/cache-inventory';
@@ -8,7 +8,9 @@ import { PressableScale } from '@/components/pressable-scale';
 import { RamTag, ResourceStats } from '@/components/ram-tag';
 import { ScreenHeader } from '@/components/screen-header';
 import { useToast } from '@/components/toast';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { colors, control, radius, spacing, type } from '@/constants/tokens';
+import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
+import { confirm } from '@/utils/confirm';
 import { haptics } from '@/utils/haptics';
 
 function formatBytes(bytes: number): string {
@@ -24,6 +26,7 @@ function formatBytes(bytes: number): string {
  */
 export default function CacheScreen() {
   const toast = useToast();
+  const bottomInset = useMiniPlayerInset();
   const [, setTick] = useState(0);
   const refresh = useCallback(() => setTick((t) => t + 1), []);
 
@@ -40,22 +43,20 @@ export default function CacheScreen() {
     refresh();
   };
 
-  const clearAll = () => {
-    Alert.alert('Clear all caches?', 'Feeds, stats and suggestions reload from the network.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Clear all',
-        style: 'destructive',
-        onPress: () => {
-          for (const item of JS_CACHES) item.clear();
-          Image.clearMemoryCache().catch(() => {});
-          Image.clearDiskCache().catch(() => {});
-          haptics.medium();
-          toast('All caches cleared');
-          refresh();
-        },
-      },
-    ]);
+  const clearAll = async () => {
+    const ok = await confirm({
+      title: 'Clear all caches?',
+      message: 'Feeds, stats and suggestions reload from the network.',
+      confirmLabel: 'Clear all',
+      destructive: true,
+    });
+    if (!ok) return;
+    for (const item of JS_CACHES) item.clear();
+    Image.clearMemoryCache().catch(() => {});
+    Image.clearDiskCache().catch(() => {});
+    haptics.medium();
+    toast('All caches cleared');
+    refresh();
   };
 
   const clearImages = (disk: boolean) => {
@@ -70,7 +71,9 @@ export default function CacheScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <ScreenHeader title="Caches" backLabel="Back" />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingBottom: spacing.xxl + bottomInset }]}
+        showsVerticalScrollIndicator={false}>
         <Text style={styles.note}>
           JS caches below are tiny by design (capped). If RAM climbs, the native image memory
           cache is the usual owner — clear it here and watch the number drop.
@@ -159,7 +162,6 @@ const styles = StyleSheet.create({
   note: {
     ...type.bodySm,
     color: colors.textSecondary,
-    lineHeight: 18,
     marginBottom: spacing.sm,
   },
   row: {
@@ -178,8 +180,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   rowTitle: {
-    ...type.body,
-    fontFamily: fonts.bodySemiBold,
+    ...type.bodySemiBold,
     color: colors.text,
   },
   rowSub: {
@@ -192,8 +193,8 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   clearButton: {
-    height: 36,
-    paddingHorizontal: 18,
+    minHeight: control.md,
+    paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
     backgroundColor: colors.surfaceRaised,
     borderWidth: 1,
@@ -202,12 +203,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   clearLabel: {
-    ...type.bodySm,
-    fontFamily: fonts.bodySemiBold,
+    ...type.bodySemiBold,
     color: colors.text,
   },
   clearAll: {
-    height: 48,
+    minHeight: control.md,
     borderRadius: radius.pill,
     backgroundColor: colors.dangerSoft,
     borderWidth: 1,
@@ -217,8 +217,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   clearAllLabel: {
-    ...type.bodySm,
-    fontFamily: fonts.bodySemiBold,
+    ...type.button,
     color: colors.danger,
   },
 });

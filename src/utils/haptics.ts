@@ -37,4 +37,14 @@ export const haptics = {
     if (live())
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
   },
+  /** Warning notification — quota limit, soft alerts. */
+  warning(): void {
+    if (live())
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+  },
+  /** Error notification — invalid API key, failure. */
+  error(): void {
+    if (live())
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+  },
 } as const;

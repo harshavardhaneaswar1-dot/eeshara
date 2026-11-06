@@ -10,14 +10,15 @@
     "android": {
       "package": "com.harsha.music",
       "adaptiveIcon": {
-        "backgroundColor": "#000C26",
+        "backgroundColor": "#0F0F23",
         "foregroundImage": "./assets/images/android-icon-foreground.png"
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.MANAGE_EXTERNAL_STORAGE"
       ]
     },
     "web": {
@@ -29,9 +30,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#05101B",
-          "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "backgroundColor": "#0F0F23",
+          "image": "./assets/images/brand-mark.png",
+          "imageWidth": 120
         }
       ],
       [

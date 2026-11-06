@@ -84,7 +84,6 @@ export function ModelPicker({
         accessibilityLabel={`Model: ${current.label}. Tap to change.`}>
         <Text
           numberOfLines={1}
-          allowFontScaling={false}
           style={[styles.chipText, value !== 'auto' && styles.chipTextActive]}>
           {chipLabel}
         </Text>
@@ -121,6 +120,9 @@ export function ModelPicker({
               <PressableScale
                 key={option.id}
                 onPress={available ? () => choose(option) : undefined}
+                // `onPress={undefined}` alone still scales and focuses the row,
+                // so an unavailable model looked and felt selectable.
+                disabled={!available}
                 haptic={available}
                 style={[
                   styles.row,
@@ -213,7 +215,10 @@ const styles = StyleSheet.create({
     borderColor: colors.accentLine,
   },
   rowDisabled: {
-    opacity: 0.45,
+    // No group opacity: it dropped the "add a key" hint to 2.72:1. The row is
+    // inert via `disabled`, and the hint text already explains why.
+    backgroundColor: colors.surface,
+    borderColor: colors.hairlineSoft,
   },
   rowBody: {
     flex: 1,
@@ -228,13 +233,11 @@ const styles = StyleSheet.create({
     color: colors.accent,
   },
   rowHint: {
-    ...type.bodySm,
-    fontSize: 11,
+    ...type.caption,
     color: colors.textSecondary,
   },
   foot: {
-    ...type.bodySm,
-    fontSize: 11,
+    ...type.caption,
     color: colors.textSecondary,
   },
 });

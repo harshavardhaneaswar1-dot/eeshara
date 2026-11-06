@@ -38,6 +38,8 @@ export function PressableScale({
   haptic = true,
   onPressIn,
   onPressOut,
+  disabled,
+  accessibilityState,
   ...rest
 }: PressableScaleProps) {
   const reduceMotion = useReducedMotion();
@@ -57,6 +59,10 @@ export function PressableScale({
   return (
     <AnimatedPressable
       {...rest}
+      disabled={disabled}
+      accessibilityState={
+        disabled ? { ...accessibilityState, disabled: true } : accessibilityState
+      }
       style={[style, { transform: [{ scale }] }]}
       onPressIn={(event) => {
         if (!reduceMotion && scaleTo !== 1) springTo(scaleTo);

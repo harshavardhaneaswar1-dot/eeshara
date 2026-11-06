@@ -15,8 +15,8 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
-import { usePlayer } from '@/state/player';
+import { colors, layers, motion, opacity, radius, spacing, type } from '@/constants/tokens';
+import { usePlayerActions, usePlayerPlayback, usePlayerTransport } from '@/state/player';
 import { haptics } from '@/utils/haptics';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
@@ -35,6 +35,11 @@ import { rowArtwork } from '@/utils/thumb-artwork';
 
 type NowPlayingBubbleProps = {
   style?: object;
+  /**
+   * Render as a normal in-flow card instead of a floating dock. The Assistant
+   * tab places the mini-player directly above its composer.
+   */
+  inline?: boolean;
 };
 
 /** Upward travel (px) on the bubble that commits to the full player. */
@@ -48,36 +53,53 @@ const EXPAND_RESIST_DISTANCE = 160;
 
 const EXPAND_SPRING = { damping: 26, stiffness: 300, mass: 0.7 } as const;
 
-export function NowPlayingBubble({ style }: NowPlayingBubbleProps) {
-  const {
-    track,
-    phase,
-    error,
-    playing,
-    buffering,
-    currentTime,
-    duration,
-    togglePlay,
-    next,
-    previous,
-    stop,
-  } = usePlayer();
-  // Expand drag: 0 at rest, negative while the bubble is pulled toward the
-  // full player.
-  const dragY = useSharedValue(0);
-  // Playback fill, animated on the UI thread between the 1 Hz native ticks.
-  const progressSV = useSharedValue(0);
+/**
+ * The 2 px playback strip.
+ *
+ * Isolated on purpose: this is the only part of the mini-player that needs the
+ * 1 Hz transport tick. Keeping the subscription in this leaf means the
+ * artwork, titles and gesture tree above it stay untouched while audio plays —
+ * the card only re-renders when playback actually changes state.
+ */
+function ProgressTrack({ playing }: { playing: boolean }) {
+  const { currentTime, duration } = usePlayerTransport();
+  const progress = useSharedValue(0);
+  const percent = duration > 0 ? Math.min(Math.round((currentTime / duration) * 100), 100) : 0;
 
   useEffect(() => {
     const frac = duration > 0 ? Math.min(currentTime / duration, 1) : 0;
-    progressSV.value = withTiming(frac, { duration: 320, easing: Easing.linear });
-    // progressSV is a stable shared value — intentionally not a dependency.
+    // Shared values are mutable by design.
+    progress.value = withTiming(frac, { duration: motion.progress, easing: Easing.linear });
+    // progress is a stable shared value — intentionally not a dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentTime, duration]);
 
   const fillStyle = useAnimatedStyle(() => ({
-    width: `${progressSV.value * 100}%`,
+    width: `${progress.value * 100}%`,
   }));
+
+  return (
+    <View
+      style={styles.progressTrack}
+      pointerEvents="none"
+      accessibilityRole="progressbar"
+      accessibilityLabel="Playback progress"
+      accessibilityValue={{ min: 0, max: 100, now: percent }}>
+      <Animated.View
+        style={[styles.progressFill, fillStyle, !playing && styles.progressPaused]}
+      />
+    </View>
+  );
+}
+
+export function NowPlayingBubble({ style, inline = false }: NowPlayingBubbleProps) {
+  // Narrow slices on purpose: the transport ticks at 1 Hz, so only the
+  // ProgressDriver below subscribes to it. The card itself must not.
+  const { track, phase, error, playing, buffering } = usePlayerPlayback();
+  const { togglePlay, next, previous, stop } = usePlayerActions();
+  // Expand drag: 0 at rest, negative while the bubble is pulled toward the
+  // full player.
+  const dragY = useSharedValue(0);
 
   const expandStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: dragY.value }],
@@ -166,13 +188,9 @@ export function NowPlayingBubble({ style }: NowPlayingBubbleProps) {
     <Animated.View
       entering={ZoomIn.springify().damping(14).mass(0.6)}
       exiting={ZoomOut.duration(150)}
-      style={[styles.bubble, style]}>
+      style={[styles.bubble, inline && styles.inline, style]}>
       <Animated.View style={[styles.card, expandStyle]}>
-        <View style={styles.progressTrack} pointerEvents="none">
-          <Animated.View
-            style={[styles.progressFill, fillStyle, !playing && styles.progressPaused]}
-          />
-        </View>
+        <ProgressTrack playing={playing} />
         <GestureDetector gesture={swipeGesture}>
           <View
             style={styles.row}
@@ -257,7 +275,14 @@ const styles = StyleSheet.create({
     right: 12,
     bottom: '100%',
     marginBottom: 8,
-    zIndex: 20,
+    zIndex: layers.dock,
+  },
+  inline: {
+    position: 'relative',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    marginBottom: spacing.sm,
   },
   card: {
     borderRadius: radius.md,
@@ -279,7 +304,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
   },
   progressPaused: {
-    opacity: 0.55,
+    opacity: opacity.muted,
   },
   row: {
     flexDirection: 'row',
@@ -309,13 +334,11 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   title: {
-    ...type.body,
-    fontFamily: fonts.bodySemiBold,
+    ...type.bodySemiBold,
     color: colors.text,
   },
   artist: {
     ...type.bodySm,
-    fontFamily: fonts.body,
     color: colors.textSecondary,
   },
   errorText: {

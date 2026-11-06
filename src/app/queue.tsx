@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   FadeInDown,
@@ -21,6 +22,7 @@ import { QueueEmpty } from '@/components/queue/queue-empty';
 import { QUEUE_ROW_HEIGHT, QueueRow } from '@/components/queue/queue-row';
 import { colors, radius, shadow, spacing, type } from '@/constants/tokens';
 import { usePlayerActions, usePlayerQueue } from '@/state/player';
+import { confirm } from '@/utils/confirm';
 import { haptics } from '@/utils/haptics';
 import { rowArtwork } from '@/utils/thumb-artwork';
 import { prefetchArtwork } from '@/utils/visible-artwork';
@@ -52,8 +54,21 @@ const REVEAL_DURATION = 200;
  * to create 2,000 live rows on open. Render a chunk first and let the user
  * expand; the absolute indexes stay intact because the window always starts
  * at zero and moveOrder receives the same positions.
+ *
+ * Kept deliberately small: every mounted row is a view tree plus a text
+ * layout, and 250 of them cost measurable memory before a single image loads.
  */
-const QUEUE_RENDER_CHUNK = 250;
+const QUEUE_RENDER_CHUNK = 100;
+
+/** Row pitch used to turn a scroll offset into a row index. */
+const ROW_STRIDE = QUEUE_ROW_HEIGHT + QUEUE_ROW_GAP;
+
+/**
+ * Rows above and below the viewport that may hold real artwork. Without a cap
+ * the queue flipped all 250 mounted images on at once — 250 decoded bitmaps is
+ * the single largest allocation this app makes.
+ */
+const ART_BUFFER_ROWS = 3;
 
 /**
  * Delete exit: fade only, fast. The library default (300ms scale+fade)
@@ -99,6 +114,9 @@ export default function QueueScreen() {
   // replacement for the deprecated InteractionManager.)
   const [artworkReady, setArtworkReady] = useState(false);
   const [renderLimit, setRenderLimit] = useState(QUEUE_RENDER_CHUNK);
+  // Row range allowed to hold a decoded image. Starts at the reveal window and
+  // follows the scroll position; everything outside renders its note glyph.
+  const [artWindow, setArtWindow] = useState({ start: 0, end: REVEAL_COUNT });
   const visibleOrder = useMemo(
     () => order.slice(0, Math.min(order.length, renderLimit)),
     [order, renderLimit],
@@ -134,7 +152,7 @@ export default function QueueScreen() {
   const dragY = useSharedValue(0);
   // Sortable auto-scroll drives our scroll view, so it needs an animated ref.
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   // Sortable.Flex measures each child and lays it out at its measured width
   // (default alignItems is flex-start, not stretch). A percentage width
   // resolves against the content-sized measuring parent, so rows came out at
@@ -149,6 +167,22 @@ export default function QueueScreen() {
     [rowWidth],
   );
 
+  // Turning a scroll offset into a row range is cheap arithmetic; the state
+  // update bails out (same object) unless the range actually moved a row, so
+  // scrolling does not re-render the list. Only the handful of rows that enter
+  // or leave the buffer re-render, and only those rows mount an <Image>.
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const first = Math.max(
+        0,
+        Math.floor(event.nativeEvent.contentOffset.y / ROW_STRIDE) - ART_BUFFER_ROWS,
+      );
+      const end = first + Math.ceil(windowHeight / ROW_STRIDE) + ART_BUFFER_ROWS * 2;
+      setArtWindow((prev) => (prev.start === first && prev.end === end ? prev : { start: first, end }));
+    },
+    [windowHeight],
+  );
+
   const close = useCallback(() => {
     if (router.canGoBack()) {
       router.back();
@@ -156,6 +190,21 @@ export default function QueueScreen() {
       router.replace('/player');
     }
   }, []);
+
+  // `Alert.alert` is a no-op on web, so the shared helper picks window.confirm
+  // there. Playback is stopped by clearQueue, which is why this confirms first.
+  const handleClear = useCallback(async () => {
+    if (order.length === 0) return;
+    const ok = await confirm({
+      title: 'Clear queue?',
+      message: 'This removes every song from the queue. Playback stops.',
+      confirmLabel: 'Clear',
+      destructive: true,
+    });
+    if (!ok) return;
+    haptics.medium();
+    clearQueue();
+  }, [clearQueue, order.length]);
 
   const dismissGesture = useMemo(
     () =>
@@ -228,7 +277,9 @@ export default function QueueScreen() {
 
         <GestureDetector gesture={headerDismissGesture}>
           <View style={styles.header}>
-          <Text style={styles.title}>UP NEXT</Text>
+          <Text style={styles.title} accessibilityRole="header">
+            UP NEXT
+          </Text>
           {upcomingCount > 0 && (
             <View style={styles.countBadge}>
               <Text style={styles.count}>{upcomingCount}</Text>
@@ -257,6 +308,7 @@ export default function QueueScreen() {
         ) : (
           <Animated.ScrollView
             ref={scrollRef}
+            onScroll={handleScroll}
             showsVerticalScrollIndicator={false}
             scrollEventThrottle={16}
             contentContainerStyle={styles.listContent}>
@@ -318,7 +370,9 @@ export default function QueueScreen() {
                       <QueueRow
                         track={item}
                         swipeable={isUpcoming}
-                        artEnabled={artworkReady}
+                        artEnabled={
+                          artworkReady && index >= artWindow.start && index < artWindow.end
+                        }
                         // Both callbacks and `track` stay identical through
                         // queue mutations (positions resolve by id inside the
                         // player), so memo skips every row a delete didn't
@@ -353,13 +407,13 @@ export default function QueueScreen() {
               )}
               <PressableScale
                 onPress={() => {
-                  haptics.medium();
-                  clearQueue();
+                  void handleClear();
                 }}
                 hitSlop={8}
                 style={styles.clearButton}
                 accessibilityRole="button"
-                accessibilityLabel="Clear queue">
+                accessibilityLabel="Clear queue"
+                accessibilityHint="Asks for confirmation before removing all songs">
                 <SymbolView
                   name={{ ios: 'trash', android: 'delete_outline', web: 'delete_outline' }}
                   size={15}

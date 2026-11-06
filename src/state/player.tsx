@@ -284,7 +284,7 @@ const LOCK_SCREEN_OPTIONS = {
 } as const;
 
 /**
- * The player is split across four contexts rather than one.
+ * The player is split across focused contexts rather than one.
  *
  * `useAudioPlayerStatus` ticks once a second, so anything holding `currentTime`
  * changes identity every second. With a single context that forced all twelve
@@ -294,12 +294,13 @@ const LOCK_SCREEN_OPTIONS = {
  * Callers now take the narrowest slice they need:
  * - `usePlayerActions`  — callbacks only; identity never changes
  * - `usePlayerQueue`    — order/upNext/history/shuffle/repeat
+ * - `usePlayerTrack`    — the current song only; no per-second progress
  * - `usePlayerTransport`— track/phase/playing/currentTime (the 1 Hz slice)
  * - `usePlayerPrefs`    — volume and sleep timer
  *
- * `usePlayer()` still returns everything, but it subscribes to all four and so
- * re-renders on every tick. It is meant for the three screens that genuinely
- * display playback progress.
+ * `usePlayer()` still returns everything, but it subscribes to the transport
+ * slice and so re-renders on every tick. It is meant for the screens that
+ * genuinely display playback progress.
  */
 
 /** One-shot live read for chat tools. Reading refs keeps Home off the 1 Hz
@@ -382,6 +383,17 @@ type PlayerTransportState = {
   duration: number;
 };
 
+/**
+ * Everything in the transport EXCEPT the 1 Hz clock.
+ *
+ * The mini-player draws the artwork, title and play glyph, so it needs the
+ * play/pause/buffering flags — but not the timeline. Subscribing to the full
+ * transport made the entire floating card reconcile once a second, including
+ * its image and gesture tree. This slice changes only when playback actually
+ * changes state.
+ */
+type PlayerPlaybackState = Omit<PlayerTransportState, 'currentTime' | 'duration'>;
+
 /** User preferences that gate playback rather than describe it. */
 type PlayerPrefsState = {
   sleepUntil: number | null;
@@ -396,7 +408,9 @@ type PlayerContextValue = PlayerTransportState &
 
 const PlayerActionsContext = createContext<PlayerActions | null>(null);
 const PlayerQueueContext = createContext<PlayerQueueState | null>(null);
+const PlayerTrackContext = createContext<Track | null | undefined>(undefined);
 const PlayerTransportContext = createContext<PlayerTransportState | null>(null);
+const PlayerPlaybackContext = createContext<PlayerPlaybackState | null>(null);
 const PlayerPrefsContext = createContext<PlayerPrefsState | null>(null);
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
@@ -1767,14 +1781,30 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     () => ({ sleepUntil, sleepEndOfTrack, volume }),
     [sleepUntil, sleepEndOfTrack, volume],
   );
+  // Deliberately excludes currentTime/duration: this value must survive every
+  // 1 Hz status tick so mini-player consumers do not re-render with it.
+  const playbackValue = useMemo<PlayerPlaybackState>(
+    () => ({
+      track,
+      phase,
+      error,
+      playing: status.playing,
+      buffering: status.isBuffering,
+    }),
+    [track, phase, error, status.playing, status.isBuffering],
+  );
 
   return (
     <PlayerActionsContext.Provider value={actionsValue}>
       <PlayerQueueContext.Provider value={queueValue}>
         <PlayerPrefsContext.Provider value={prefsValue}>
-          <PlayerTransportContext.Provider value={transportValue}>
-            {children}
-          </PlayerTransportContext.Provider>
+          <PlayerTrackContext.Provider value={track}>
+            <PlayerPlaybackContext.Provider value={playbackValue}>
+              <PlayerTransportContext.Provider value={transportValue}>
+                {children}
+              </PlayerTransportContext.Provider>
+            </PlayerPlaybackContext.Provider>
+          </PlayerTrackContext.Provider>
         </PlayerPrefsContext.Provider>
       </PlayerQueueContext.Provider>
     </PlayerActionsContext.Provider>
@@ -1802,6 +1832,29 @@ export function usePlayerQueue(): PlayerQueueState {
 /** Playback transport — re-renders once per second while audio plays. */
 export function usePlayerTransport(): PlayerTransportState {
   return useRequiredContext(PlayerTransportContext, 'usePlayerTransport');
+}
+
+/**
+ * Playback state without the clock: track, phase, error, playing, buffering.
+ *
+ * Use this anywhere that draws the song but not its timeline (the mini-player,
+ * docked bars, badges). It never re-renders on the 1 Hz tick.
+ */
+export function usePlayerPlayback(): PlayerPlaybackState {
+  return useRequiredContext(PlayerPlaybackContext, 'usePlayerPlayback');
+}
+
+/**
+ * The current track only. Unlike `usePlayerTransport`, this does not wake on
+ * the 1 Hz progress tick, so screens that show the song but not its timeline
+ * stay still while audio plays.
+ */
+export function usePlayerTrack(): Track | null {
+  const value = useContext(PlayerTrackContext);
+  if (value === undefined) {
+    throw new Error('usePlayerTrack must be used within PlayerProvider');
+  }
+  return value;
 }
 
 /** Volume and sleep-timer state. */

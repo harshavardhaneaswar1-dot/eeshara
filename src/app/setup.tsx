@@ -1,7 +1,5 @@
-import { Image } from 'expo-image';
 import { getLocales } from 'expo-localization';
 import { router } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useState } from 'react';
 import {
@@ -19,13 +17,15 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withDelay,
-  withRepeat,
   withTiming,
 } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AmbientBackdrop } from '@/components/backdrops/ambient-backdrop';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { Button } from '@/components/ui';
+import { colors, control, radius, spacing, type } from '@/constants/tokens';
+import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import {
   COUNTRIES,
   DEFAULT_COUNTRY,
@@ -52,13 +52,14 @@ function deviceLanguage(): LanguageCode | null {
 }
 
 export default function SetupScreen() {
+  const bottomInset = useMiniPlayerInset();
   const [name, setName] = useState('');
   const [language, setLanguage] = useState<LanguageCode | null>(deviceLanguage);
   const [country, setCountry] = useState<CountryCode>(deviceCountry);
   const [focused, setFocused] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(false);
 
-  const bgScale = useSharedValue(1);
   const heroOpacity = useSharedValue(0);
   const heroY = useSharedValue(20);
   const formOpacity = useSharedValue(0);
@@ -69,7 +70,6 @@ export default function SetupScreen() {
 
   useEffect(() => {
     if (reduceMotion) {
-      bgScale.value = withTiming(1, { duration: 0 });
       heroOpacity.value = withTiming(1, { duration: 0 });
       heroY.value = withTiming(0, { duration: 0 });
       formOpacity.value = withTiming(1, { duration: 0 });
@@ -78,11 +78,6 @@ export default function SetupScreen() {
       actionsY.value = withTiming(0, { duration: 0 });
       return;
     }
-    bgScale.value = withRepeat(
-      withTiming(1.05, { duration: 7000, easing: Easing.inOut(Easing.quad) }),
-      -1,
-      true,
-    );
     heroOpacity.value = withDelay(150, withTiming(1, { duration: 650 }));
     heroY.value = withDelay(
       150,
@@ -101,7 +96,6 @@ export default function SetupScreen() {
   }, [
     actionsOpacity,
     actionsY,
-    bgScale,
     formOpacity,
     formY,
     heroOpacity,
@@ -109,9 +103,6 @@ export default function SetupScreen() {
     reduceMotion,
   ]);
 
-  const bgStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: bgScale.value }],
-  }));
   const heroStyle = useAnimatedStyle(() => ({
     opacity: heroOpacity.value,
     transform: [{ translateY: heroY.value }],
@@ -131,26 +122,22 @@ export default function SetupScreen() {
     if (!language || name.trim().length === 0 || saving) return;
     haptics.medium();
     setSaving(true);
+    setSaveError(false);
     try {
       await savePreferences(name.trim(), language, country);
     } catch {
-      // storage unavailable — continue anyway
+      // Storage refused the write. Staying here lets the user retry instead of
+      // landing on Home with a profile that was never saved.
+      setSaveError(true);
+      setSaving(false);
+      return;
     }
     router.replace('/home');
   };
 
   return (
     <View style={styles.root}>
-      <StatusBar style="light" />
-      <Animated.View style={[StyleSheet.absoluteFill, bgStyle]}>
-        <Image
-          source={require('../../assets/images/welcome-bg.jpeg')}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          accessibilityIgnoresInvertColors
-        />
-      </Animated.View>
-      <View style={styles.tint} pointerEvents="none" />
+      <AmbientBackdrop palette="neon" dim />
 
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <KeyboardAvoidingView
@@ -158,13 +145,18 @@ export default function SetupScreen() {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <ScrollView
-            contentContainerStyle={styles.scroll}
+            contentContainerStyle={[styles.scroll, { paddingBottom: spacing.xxl + bottomInset }]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
             <Animated.View style={[styles.header, heroStyle]}>
               <PressableScale
-                onPress={() => router.back()}
+                onPress={() => {
+                  // Setup is pushed from the welcome screen; falling back keeps
+                  // a deep link straight into /setup from dead-ending.
+                  if (router.canGoBack()) router.back();
+                  else router.replace('/');
+                }}
                 hitSlop={10}
                 style={styles.back}
                 accessibilityRole="button"
@@ -182,7 +174,9 @@ export default function SetupScreen() {
             </Animated.View>
 
             <Animated.View style={[styles.hero, heroStyle]}>
-              <Text style={styles.title}>Tell us about you</Text>
+              <Text style={styles.title} accessibilityRole="header">
+                Tell us about you
+              </Text>
               <Text style={styles.subtitle}>Three quick things</Text>
             </Animated.View>
 
@@ -202,7 +196,10 @@ export default function SetupScreen() {
                 accessibilityLabel="Your name"
               />
               <Text style={[styles.label, styles.labelLanguage]}>Your language</Text>
-              <View style={styles.grid}>
+              <View
+                style={styles.grid}
+                accessibilityRole="radiogroup"
+                accessibilityLabel="Your language">
                 {LANGUAGES.map((lang) => (
                   <PressableScale
                     key={lang.code}
@@ -212,7 +209,7 @@ export default function SetupScreen() {
                       language === lang.code && styles.cardSelected,
                     ]}
                     accessibilityRole="radio"
-                    accessibilityState={{ selected: language === lang.code }}
+                    accessibilityState={{ checked: language === lang.code }}
                   >
                     <Text style={styles.cardLabel}>{lang.label}</Text>
                     <Text style={styles.cardNative}>{lang.native}</Text>
@@ -220,7 +217,10 @@ export default function SetupScreen() {
                 ))}
               </View>
               <Text style={[styles.label, styles.labelRegion]}>Your region</Text>
-              <View style={styles.grid}>
+              <View
+                style={styles.grid}
+                accessibilityRole="radiogroup"
+                accessibilityLabel="Your region">
                 {COUNTRIES.map((item) => (
                   <PressableScale
                     key={item.code}
@@ -230,7 +230,7 @@ export default function SetupScreen() {
                       country === item.code && styles.cardSelected,
                     ]}
                     accessibilityRole="radio"
-                    accessibilityState={{ selected: country === item.code }}
+                    accessibilityState={{ checked: country === item.code }}
                   >
                     <Text style={styles.cardLabel}>{item.label}</Text>
                     <Text style={styles.cardNative}>{item.native}</Text>
@@ -240,17 +240,21 @@ export default function SetupScreen() {
             </Animated.View>
 
             <Animated.View style={[styles.actions, actionsStyle]}>
-              <PressableScale
-                onPress={onContinue}
+              <Button
+                label={saving ? 'Starting…' : 'Start listening'}
+                size="lg"
+                fullWidth
+                loading={saving}
                 disabled={!canContinue}
-                haptic={false}
-                style={[styles.cta, !canContinue && styles.ctaDisabled]}
-                accessibilityRole="button"
-                accessibilityLabel="Start listening"
-                accessibilityState={{ disabled: !canContinue }}
-              >
-                <Text style={styles.ctaLabel}>Start Listening</Text>
-              </PressableScale>
+                onPress={onContinue}
+                accessibilityHint="Saves your name, language and region, then opens Home"
+                style={styles.cta}
+              />
+              {saveError ? (
+                <Text style={styles.saveError} accessibilityLiveRegion="polite">
+                  Couldn&apos;t save your profile. Please try again.
+                </Text>
+              ) : null}
             </Animated.View>
           </ScrollView>
         </KeyboardAvoidingView>
@@ -264,14 +268,6 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.bg,
     overflow: 'hidden',
-  },
-  tint: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: colors.scrimSoft,
   },
   safe: {
     flex: 1,
@@ -290,8 +286,8 @@ const styles = StyleSheet.create({
     paddingTop: spacing.sm,
   },
   back: {
-    width: 40,
-    height: 40,
+    width: control.md,
+    height: control.md,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -316,13 +312,11 @@ const styles = StyleSheet.create({
   hero: {
     alignItems: 'center',
     paddingHorizontal: spacing.xl,
-    marginTop: 36,
+    marginTop: spacing.xxl,
   },
   title: {
-    fontFamily: fonts.display,
-    fontSize: 34,
+    ...type.displayLg,
     color: colors.text,
-    letterSpacing: -1,
     textAlign: 'center',
     textShadowColor: colors.accentSoft,
     textShadowOffset: { width: 0, height: 0 },
@@ -330,31 +324,25 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     ...type.body,
-    fontSize: 15,
     color: colors.textSecondary,
     marginTop: spacing.sm,
-    letterSpacing: 0.3,
     textAlign: 'center',
   },
   form: {
     flexGrow: 1,
     paddingHorizontal: spacing.xl,
-    marginTop: 40,
+    marginTop: spacing.xxl,
   },
   label: {
-    ...type.body,
-    fontSize: 14,
-    fontFamily: fonts.bodySemiBold,
+    ...type.bodySemiBold,
     color: colors.text,
-    opacity: 0.75,
     marginBottom: spacing.sm,
-    letterSpacing: 0.3,
   },
   labelLanguage: {
-    marginTop: 26,
+    marginTop: spacing.xl,
   },
   labelRegion: {
-    marginTop: 26,
+    marginTop: spacing.xl,
   },
   input: {
     height: 54,
@@ -363,8 +351,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.hairlineSoft,
     color: colors.text,
-    fontSize: 16,
-    fontFamily: fonts.body,
+    ...type.bodyLg,
     paddingHorizontal: spacing.lg,
   },
   inputFocused: {
@@ -393,16 +380,13 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accentSoft,
   },
   cardLabel: {
-    ...type.body,
-    fontSize: 16,
-    fontFamily: fonts.bodyBold,
+    ...type.bodySemiBold,
     color: colors.text,
   },
   cardNative: {
-    ...type.body,
-    fontSize: 15,
+    ...type.bodySm,
     color: colors.textSecondary,
-    marginTop: 4,
+    marginTop: spacing.xs,
   },
   actions: {
     alignItems: 'center',
@@ -411,21 +395,12 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.lg,
   },
   cta: {
-    width: '100%',
     maxWidth: 420,
-    height: 56,
-    borderRadius: radius.pill,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
-  ctaDisabled: {
-    opacity: 0.4,
-  },
-  ctaLabel: {
-    fontSize: 16,
-    fontFamily: fonts.bodyBold,
-    color: colors.accentInk,
-    letterSpacing: 0.2,
+  saveError: {
+    ...type.bodySm,
+    color: colors.danger,
+    textAlign: 'center',
+    marginTop: spacing.sm,
   },
 });

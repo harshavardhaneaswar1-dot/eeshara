@@ -1,108 +1,169 @@
-import React, { useState, useEffect } from 'react';
-import {
-  StyleSheet,
-  View,
-  Text,
-  TextInput,
-  ScrollView,
-  Alert,
-} from 'react-native';
-import { StatusBar } from 'expo-status-bar';
-import { SymbolView } from 'expo-symbols';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
+import { useEffect, useState } from 'react';
+import {
+    ActivityIndicator,
+    KeyboardAvoidingView,
+    Platform,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { PressableScale } from '@/components/pressable-scale';
-import { colors, spacing, radius, type } from '@/constants/tokens';
-import { loadPersona, savePersona, Persona } from '@/state/persona';
+import { ScreenHeader } from '@/components/screen-header';
+import { useToast } from '@/components/toast';
+import { Button } from '@/components/ui';
+import { colors, radius, spacing, type } from '@/constants/tokens';
+import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
+import { loadPersona, savePersona, type Persona } from '@/state/persona';
+import { haptics } from '@/utils/haptics';
 
-export default function PersonaPage() {
+/**
+ * The assistant's voice lives here: a name and a short brief. Kept deliberately
+ * plain — this is a form, not a stage — with one explanation of what the text
+ * actually changes.
+ */
+export default function PersonaScreen() {
+  const toast = useToast();
+  const bottomInset = useMiniPlayerInset();
   const [persona, setPersona] = useState<Persona>({ name: '', description: '' });
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    async function init() {
-      const data = await loadPersona();
-      setPersona(data);
-      setLoading(false);
-    }
-    init();
+    let cancelled = false;
+    loadPersona()
+      .then((data) => {
+        if (!cancelled) setPersona(data);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleSave = async () => {
+    if (saving) return;
+    setSaving(true);
     try {
-      await savePersona(persona);
-      Alert.alert('Saved', 'Persona updated successfully');
+      await savePersona({ name: persona.name.trim(), description: persona.description.trim() });
+      haptics.success();
+      toast('Persona saved');
     } catch {
-      Alert.alert('Error', 'Failed to save persona');
+      toast('Could not save persona');
+    } finally {
+      setSaving(false);
     }
   };
 
-  if (loading) {
-    return (
-      <View style={styles.root}>
-        <StatusBar style="light" />
-        <View style={styles.centered}>
-          <Text style={[type.body, { color: colors.textSecondary }]}>Loading...</Text>
-        </View>
-      </View>
-    );
-  }
-
   return (
     <View style={styles.root}>
-      <StatusBar style="light" />
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-        <View style={styles.header}>
-          <PressableScale
-            onPress={() => router.back()}
-            hitSlop={10}
-            style={styles.backButton}
-            accessibilityRole="button"
-            accessibilityLabel="Go back">
-            <SymbolView
-              name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
-              size={22}
-              tintColor={colors.text}
-            />
-          </PressableScale>
-          <Text style={styles.title}>AI Persona</Text>
-        </View>
-
-        <ScrollView contentContainerStyle={styles.content}>
-          <View style={styles.field}>
-            <Text style={styles.label}>Assistant Name</Text>
-            <TextInput
-              style={styles.input}
-              value={persona.name}
-              onChangeText={(text) => setPersona({ ...persona, name: text })}
-              placeholder="e.g. Music Maestro"
-              placeholderTextColor={colors.textSecondary}
-              maxLength={50}
-            />
+        <ScreenHeader title="AI persona" subtitle="How your assistant talks" />
+        {loading ? (
+          <View style={styles.centered}>
+            <ActivityIndicator color={colors.accent} />
           </View>
+        ) : (
+          <KeyboardAvoidingView
+            style={styles.flex}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <ScrollView
+              contentContainerStyle={[
+                styles.content,
+                { paddingBottom: spacing.xxl + bottomInset },
+              ]}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled">
+              <View style={styles.intro}>
+                <View style={styles.introIcon}>
+                  <SymbolView
+                    name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
+                    size={20}
+                    tintColor={colors.accent}
+                  />
+                </View>
+                <View style={styles.introText}>
+                  <Text style={styles.introTitle}>Give the assistant a character</Text>
+                  <Text style={styles.introBody}>
+                    The name and description are sent with every chat turn. Keep the brief short and
+                    concrete: tone, taste, and how opinionated it should be.
+                  </Text>
+                </View>
+              </View>
 
-          <View style={styles.field}>
-            <Text style={styles.label}>Personality Description</Text>
-            <TextInput
-              style={[styles.input, styles.textArea]}
-              value={persona.description}
-              onChangeText={(text) => setPersona({ ...persona, description: text })}
-              placeholder="Describe how the AI should behave..."
-              placeholderTextColor={colors.textSecondary}
-              multiline
-              numberOfLines={6}
-              textAlignVertical="top"
-              maxLength={2000}
-            />
-          </View>
+              <View style={styles.card}>
+                <View style={styles.field}>
+                  <View style={styles.labelRow}>
+                    <Text style={styles.label}>NAME</Text>
+                    <Text style={styles.counter}>{persona.name.length}/50</Text>
+                  </View>
+                  <TextInput
+                    style={styles.input}
+                    value={persona.name}
+                    onChangeText={(text) => setPersona((current) => ({ ...current, name: text }))}
+                    placeholder="Music Maestro"
+                    placeholderTextColor={colors.textSecondary}
+                    maxLength={50}
+                    returnKeyType="next"
+                    accessibilityLabel="Assistant name"
+                  />
+                </View>
 
-          <PressableScale
-            onPress={handleSave}
-            style={styles.saveButton}>
-            <Text style={styles.saveButtonText}>Save Persona</Text>
-          </PressableScale>
-        </ScrollView>
+                <View style={styles.divider} />
+
+                <View style={styles.field}>
+                  <View style={styles.labelRow}>
+                    <Text style={styles.label}>PERSONALITY BRIEF</Text>
+                    <Text style={styles.counter}>{persona.description.length}/2000</Text>
+                  </View>
+                  <TextInput
+                    style={[styles.input, styles.textArea]}
+                    value={persona.description}
+                    onChangeText={(text) =>
+                      setPersona((current) => ({ ...current, description: text }))
+                    }
+                    placeholder="Warm, concise, and honest about what it doesn't know. Recommends by mood rather than genre."
+                    placeholderTextColor={colors.textSecondary}
+                    multiline
+                    textAlignVertical="top"
+                    maxLength={2000}
+                    accessibilityLabel="Personality description"
+                  />
+                </View>
+              </View>
+
+              <Button
+                label={saving ? 'Saving…' : 'Save persona'}
+                size="lg"
+                loading={saving}
+                disabled={saving}
+                onPress={handleSave}
+                icon={
+                  <SymbolView
+                    name={{ ios: 'checkmark', android: 'check', web: 'check' }}
+                    size={18}
+                    tintColor={colors.accentInk}
+                  />
+                }
+              />
+
+              <Button
+                label="Back to settings"
+                variant="ghost"
+                onPress={() => {
+                  if (router.canGoBack()) router.back();
+                  else router.replace('/settings');
+                }}
+              />
+            </ScrollView>
+          </KeyboardAvoidingView>
+        )}
       </SafeAreaView>
     </View>
   );
@@ -113,66 +174,97 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.bg,
   },
-  centered: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
   safe: {
     flex: 1,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-    gap: spacing.md,
+  flex: {
+    flex: 1,
   },
-  backButton: {
-    width: 40,
-    height: 40,
+  centered: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: {
-    ...type.display,
+  content: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xxl,
+    gap: spacing.lg,
+  },
+  intro: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.md,
+    padding: spacing.lg,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  introIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: radius.md2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.accentFaint,
+    borderWidth: 1,
+    borderColor: colors.accentBorder,
+  },
+  introText: {
+    flex: 1,
+    gap: spacing.xs,
+  },
+  introTitle: {
+    ...type.heading,
     color: colors.text,
   },
-  content: {
-    padding: spacing.xl,
-    gap: spacing.xl,
+  introBody: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+  },
+  card: {
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+    padding: spacing.lg,
+    gap: spacing.lg,
   },
   field: {
     gap: spacing.sm,
   },
+  labelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   label: {
-    ...type.label,
+    ...type.overline,
     color: colors.textSecondary,
-    textTransform: 'uppercase',
-    letterSpacing: 1,
+    letterSpacing: 1.2,
+  },
+  counter: {
+    ...type.timecode,
+    color: colors.textSecondary,
+    fontVariant: ['tabular-nums'],
   },
   input: {
-    backgroundColor: colors.surface,
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md2,
+    backgroundColor: colors.surfaceRaised,
     borderWidth: 1,
-    borderColor: colors.hairline,
-    borderRadius: radius.md,
-    padding: spacing.md,
+    borderColor: colors.hairlineSoft,
     color: colors.text,
     ...type.body,
   },
   textArea: {
-    minHeight: 120,
+    minHeight: 148,
   },
-  saveButton: {
-    backgroundColor: colors.accent,
-    padding: spacing.lg,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    marginTop: spacing.md,
-  },
-  saveButtonText: {
-    ...type.heading,
-    color: colors.accentInk,
-    fontSize: 16,
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: colors.hairlineSoft,
   },
 });

@@ -1,11 +1,11 @@
-import { BlurView, BlurTargetView } from 'expo-blur';
+import { BlurTargetView, BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Dimensions,
   Keyboard,
   ScrollView,
@@ -17,16 +17,20 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
+import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { verifyKey } from '@/api/key-verify';
 import { PressableScale } from '@/components/pressable-scale';
 import { ProviderCard } from '@/components/provider-card';
-import { colors, fonts, radius, shadow, spacing, type } from '@/constants/tokens';
+import { useToast } from '@/components/toast';
+import { colors, fade, radius, shadow, spacing, type } from '@/constants/tokens';
+import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import {
   BACKUP_KEY_PROVIDERS,
-  PROVIDERS,
   getAllApiKeys,
   getBackupKeys,
+  PROVIDERS,
   saveApiKey,
   saveBackupKey,
   supportsBackupKeys,
@@ -34,21 +38,39 @@ import {
   type Provider,
   type ProviderId,
 } from '@/state/api-keys';
+import { haptics } from '@/utils/haptics';
 
 type ProviderValues = Record<ProviderId, string>;
 type ProviderFlags = Record<ProviderId, boolean>;
+type ProviderErrors = Record<ProviderId, string | null>;
 type BackupValues = Record<BackupProviderId, string[]>;
 type BackupFlags = Record<BackupProviderId, boolean[]>;
+type BackupErrors = Record<BackupProviderId, (string | null)[]>;
 
-const EMPTY_VALUES: ProviderValues = { gemini: '', nvidia: '' };
-const EMPTY_FLAGS: ProviderFlags = { gemini: false, nvidia: false };
+type PopupState = {
+  type: 'testing' | 'success' | 'error';
+  title: string;
+  message?: string;
+} | null;
+
+const EMPTY_VALUES: ProviderValues = { gemini: '', nvidia: '', tavily: '' };
+const EMPTY_FLAGS: ProviderFlags = { gemini: false, nvidia: false, tavily: false };
+const EMPTY_TESTING: ProviderFlags = { gemini: false, nvidia: false, tavily: false };
+const EMPTY_ERRORS: ProviderErrors = { gemini: null, nvidia: null, tavily: null };
 const EMPTY_BACKUP_VALUES: BackupValues = {
   gemini: ['', '', '', ''],
   nvidia: ['', '', '', ''],
+  tavily: ['', '', '', ''],
 };
 const EMPTY_BACKUP_REVEALED: BackupFlags = {
   gemini: [false, false, false, false],
   nvidia: [false, false, false, false],
+  tavily: [false, false, false, false],
+};
+const EMPTY_BACKUP_ERRORS: BackupErrors = {
+  gemini: [null, null, null, null],
+  nvidia: [null, null, null, null],
+  tavily: [null, null, null, null],
 };
 
 const PROVIDER_ICONS: Record<
@@ -57,6 +79,7 @@ const PROVIDER_ICONS: Record<
 > = {
   gemini: { ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' },
   nvidia: { ios: 'cpu', android: 'memory', web: 'memory' },
+  tavily: { ios: 'globe', android: 'public', web: 'public' },
 };
 
 /** One short paragraph per card: what it is for and how to get the key. */
@@ -65,9 +88,11 @@ const PROVIDER_SUMMARIES: Record<ProviderId, string> = {
     'Fast free replies with music + web tools. Create a key in Google AI Studio → API Keys; it starts with AIza.',
   nvidia:
     'Text-only free tier with Nemotron 3.5 Lightning. Create a key on NVIDIA Build → API Keys; it starts with nvapi-.',
+  tavily:
+    'Real-time web search and answer generation built for AI agents. Free 1,000 requests/month at app.tavily.com; key starts with tvly-.',
 };
 
-/** Sign-up wording differs between the two providers. */
+/** Sign-up wording differs between providers. */
 const PROVIDER_STEPS: Record<ProviderId, { signup: string; create: string }> = {
   gemini: {
     signup: 'Sign up with your Google account',
@@ -76,6 +101,10 @@ const PROVIDER_STEPS: Record<ProviderId, { signup: string; create: string }> = {
   nvidia: {
     signup: 'Sign in with your NVIDIA account',
     create: 'Create an API key and copy it (it starts with nvapi-)',
+  },
+  tavily: {
+    signup: 'Sign up for a free account at app.tavily.com',
+    create: 'Copy your API key from the dashboard (starts with tvly-)',
   },
 };
 
@@ -94,6 +123,7 @@ const SAVE_DELAY_MS = 700;
  */
 export default function ApiKeysScreen() {
   const blurTargetRef = useRef<View | null>(null);
+  const bottomInset = useMiniPlayerInset();
   const [keys, setKeys] = useState<ProviderValues>(EMPTY_VALUES);
   const [saved, setSaved] = useState<ProviderFlags>(EMPTY_FLAGS);
   const [revealed, setRevealed] = useState<ProviderFlags>(EMPTY_FLAGS);
@@ -122,6 +152,7 @@ export default function ApiKeysScreen() {
   const extraKeysLoadedRef = useRef<Record<BackupProviderId, boolean>>({
     gemini: false,
     nvidia: false,
+    tavily: false,
   });
 
   useEffect(() => {
@@ -164,6 +195,7 @@ export default function ApiKeysScreen() {
         const loaded: Record<BackupProviderId, boolean> = {
           gemini: false,
           nvidia: false,
+          tavily: false,
         };
         for (const [id, stored] of entries) {
           next[id] = stored.map((value) => value ?? '');
@@ -245,10 +277,156 @@ export default function ApiKeysScreen() {
     };
   }, []);
 
-  const persist = (id: ProviderId, value: string) => {
-    saveApiKey(id, value)
-      .then(() => setSaved((previous) => ({ ...previous, [id]: value.trim().length > 0 })))
-      .catch(() => setSaved((previous) => ({ ...previous, [id]: false })));
+  const toast = useToast();
+  const [testing, setTesting] = useState<ProviderFlags>(EMPTY_TESTING);
+  const [errors, setErrors] = useState<ProviderErrors>(EMPTY_ERRORS);
+  const [extraTesting, setExtraTesting] = useState<Record<string, boolean>>({});
+  const [extraErrors, setExtraErrors] = useState<BackupErrors>(EMPTY_BACKUP_ERRORS);
+  const [popup, setPopup] = useState<PopupState>(null);
+
+  useEffect(() => {
+    if (!popup || popup.type === 'testing') return;
+    const timer = setTimeout(
+      () => setPopup(null),
+      popup.type === 'error' ? 5000 : 3500,
+    );
+    return () => clearTimeout(timer);
+  }, [popup]);
+
+  const testAndSaveKey = async (id: ProviderId, value: string, isManual = false) => {
+    const trimmed = value.trim();
+    const provider = PROVIDERS.find((p) => p.id === id);
+    const providerName = provider?.name ?? id;
+
+    if (!trimmed) {
+      await saveApiKey(id, '').catch(() => undefined);
+      setSaved((previous) => ({ ...previous, [id]: false }));
+      setErrors((previous) => ({ ...previous, [id]: null }));
+      if (isManual) {
+        toast(`${providerName} key removed`, 'warning');
+      }
+      return;
+    }
+
+    setTesting((previous) => ({ ...previous, [id]: true }));
+    setPopup({
+      type: 'testing',
+      title: `Testing ${providerName} key...`,
+      message: 'Connecting to provider to verify access',
+    });
+
+    const result = await verifyKey(id, trimmed);
+    setTesting((previous) => ({ ...previous, [id]: false }));
+
+    if (result.ok) {
+      try {
+        await saveApiKey(id, trimmed);
+        setSaved((previous) => ({ ...previous, [id]: true }));
+        setErrors((previous) => ({ ...previous, [id]: null }));
+        haptics.success();
+        setPopup({
+          type: 'success',
+          title: 'API key is saved',
+          message: `${providerName} key verified and encrypted on device.`,
+        });
+        toast(`${providerName} API key is saved`, 'success');
+      } catch {
+        haptics.error();
+        setSaved((previous) => ({ ...previous, [id]: false }));
+        setPopup({
+          type: 'error',
+          title: 'API key error',
+          message: 'Failed to write key to secure storage.',
+        });
+        toast('Failed to save API key to secure store', 'error');
+      }
+    } else {
+      haptics.error();
+      setSaved((previous) => ({ ...previous, [id]: false }));
+      setErrors((previous) => ({ ...previous, [id]: result.reason }));
+      setPopup({
+        type: 'error',
+        title: 'API key error',
+        message: `${providerName}: ${result.reason}`,
+      });
+      toast(`API key error: ${result.reason}`, 'error');
+    }
+  };
+
+  const extraTimerKey = (provider: BackupProviderId, index: number) =>
+    `${provider}:${index}`;
+
+  const testAndSaveBackupKey = async (
+    provider: BackupProviderId,
+    index: number,
+    value: string,
+    isManual = false,
+  ) => {
+    const trimmed = value.trim();
+    const slot = index + 2;
+
+    if (!trimmed) {
+      await saveBackupKey(provider, slot, '').catch(() => undefined);
+      setExtraErrors((previous) => {
+        const next = [...previous[provider]];
+        next[index] = null;
+        return { ...previous, [provider]: next };
+      });
+      if (isManual) {
+        toast(`Backup key ${slot} removed`, 'warning');
+      }
+      return;
+    }
+
+    const timerKey = extraTimerKey(provider, index);
+    setExtraTesting((previous) => ({ ...previous, [timerKey]: true }));
+    setPopup({
+      type: 'testing',
+      title: `Testing Backup key ${slot}...`,
+      message: 'Connecting to provider to verify access',
+    });
+
+    const result = await verifyKey(provider, trimmed);
+    setExtraTesting((previous) => ({ ...previous, [timerKey]: false }));
+
+    if (result.ok) {
+      try {
+        await saveBackupKey(provider, slot, trimmed);
+        setExtraErrors((previous) => {
+          const next = [...previous[provider]];
+          next[index] = null;
+          return { ...previous, [provider]: next };
+        });
+        haptics.success();
+        setPopup({
+          type: 'success',
+          title: 'API key is saved',
+          message: `Backup key ${slot} verified and saved.`,
+        });
+        toast(`API key ${slot} is saved`, 'success');
+      } catch {
+        haptics.error();
+        setPopup({
+          type: 'error',
+          title: 'API key error',
+          message: 'Failed to write backup key to storage.',
+        });
+        toast(`Failed to save backup key ${slot}`, 'error');
+      }
+    } else {
+      haptics.error();
+      setExtraErrors((previous) => {
+        const next = [...previous[provider]];
+        next[index] = result.reason;
+        return { ...previous, [provider]: next };
+      });
+      setPopup({
+        type: 'error',
+        title: 'API key error',
+        message: `Backup key ${slot}: ${result.reason}`,
+      });
+      toast(`API key ${slot} error: ${result.reason}`, 'error');
+    }
   };
 
   const flushSave = (id: ProviderId) => {
@@ -257,32 +435,26 @@ export default function ApiKeysScreen() {
       clearTimeout(pending);
       saveTimers.current.delete(id);
     }
-    persist(id, keys[id]);
+    void testAndSaveKey(id, keysRef.current[id], true);
   };
 
   const handleKeyChange = (id: ProviderId, value: string) => {
     setKeys((previous) => ({ ...previous, [id]: value }));
     setSaved((previous) => ({ ...previous, [id]: false }));
+    setErrors((previous) => ({ ...previous, [id]: null }));
     const pending = saveTimers.current.get(id);
     if (pending) clearTimeout(pending);
     saveTimers.current.set(
       id,
       setTimeout(() => {
         saveTimers.current.delete(id);
-        persist(id, value);
+        void testAndSaveKey(id, value);
       }, SAVE_DELAY_MS),
     );
   };
 
   const toggleReveal = (id: ProviderId) => {
     setRevealed((previous) => ({ ...previous, [id]: !previous[id] }));
-  };
-
-  const extraTimerKey = (provider: BackupProviderId, index: number) =>
-    `${provider}:${index}`;
-
-  const persistExtra = (provider: BackupProviderId, index: number, value: string) => {
-    saveBackupKey(provider, index + 2, value).catch(() => undefined);
   };
 
   const flushExtraSave = (provider: BackupProviderId, index: number) => {
@@ -292,7 +464,12 @@ export default function ApiKeysScreen() {
       clearTimeout(pending);
       extraSaveTimers.current.delete(timerKey);
     }
-    persistExtra(provider, index, extraKeysRef.current[provider][index] ?? '');
+    void testAndSaveBackupKey(
+      provider,
+      index,
+      extraKeysRef.current[provider][index] ?? '',
+      true,
+    );
   };
 
   const handleExtraKeyChange = (
@@ -305,10 +482,13 @@ export default function ApiKeysScreen() {
       [provider]: [...extraKeysRef.current[provider]],
     };
     next[provider][index] = value;
-    // Keep the ref ahead of the render so a blur in the same tick flushes the
-    // value that was just typed.
     extraKeysRef.current = next;
     setExtraKeys(next);
+    setExtraErrors((previous) => {
+      const updated = [...previous[provider]];
+      updated[index] = null;
+      return { ...previous, [provider]: updated };
+    });
     const timerKey = extraTimerKey(provider, index);
     const pending = extraSaveTimers.current.get(timerKey);
     if (pending) clearTimeout(pending);
@@ -316,7 +496,7 @@ export default function ApiKeysScreen() {
       timerKey,
       setTimeout(() => {
         extraSaveTimers.current.delete(timerKey);
-        persistExtra(provider, index, value);
+        void testAndSaveBackupKey(provider, index, value);
       }, SAVE_DELAY_MS),
     );
   };
@@ -343,13 +523,16 @@ export default function ApiKeysScreen() {
   };
 
   /** Keep every card as tall as the tallest so the pager stays attached to
-   *  the bottom of the box on every provider. */
+   *  the bottom of the box on every provider. Recomputed on every layout —
+   *  a ratchet that only ever grew would strand the page below the fold once
+   *  a card expanded. */
   const handleCardLayout = (id: ProviderId, height: number) => {
     cardHeightsRef.current[id] = height;
-    const tallest = Math.max(
-      ...PROVIDERS.map((provider) => cardHeightsRef.current[provider.id] ?? 0),
+    const tallest = PROVIDERS.reduce(
+      (max, provider) => Math.max(max, cardHeightsRef.current[provider.id] ?? 0),
+      0,
     );
-    setTallestCard((current) => (tallest > current ? tallest : current));
+    setTallestCard((current) => (Math.abs(current - tallest) < 1 ? current : tallest));
   };
 
   const openKeyPage = (url: string) => {
@@ -366,22 +549,35 @@ export default function ApiKeysScreen() {
       if (pending) {
         clearTimeout(pending);
         saveTimers.current.delete(provider.id);
+        void testAndSaveKey(provider.id, keysRef.current[provider.id]);
       }
-      persist(provider.id, keys[provider.id]);
     }
     for (const provider of BACKUP_KEY_PROVIDERS) {
       if (!extraKeysLoadedRef.current[provider]) continue;
-      extraKeysRef.current[provider].forEach((_, index) =>
-        flushExtraSave(provider, index),
-      );
+      extraKeysRef.current[provider].forEach((key, index) => {
+        const timerKey = extraTimerKey(provider, index);
+        const pending = extraSaveTimers.current.get(timerKey);
+        if (pending) {
+          clearTimeout(pending);
+          extraSaveTimers.current.delete(timerKey);
+          void testAndSaveBackupKey(provider, index, key);
+        }
+      });
     }
-    router.back();
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/home');
+    }
   };
+
+
 
   /** A provider is ready when any of its saved keys is filled. */
   const providerReady = (provider: Provider): boolean =>
     (saved[provider.id] && keys[provider.id].trim().length > 0) ||
-    extraKeys[provider.id].some((key) => key.trim().length > 0);
+    (supportsBackupKeys(provider.id) &&
+      extraKeys[provider.id].some((key) => key.trim().length > 0));
 
   const readyCount = PROVIDERS.filter(providerReady).length;
   const cardMinHeight = Math.max(carouselHeight, tallestCard);
@@ -402,57 +598,101 @@ export default function ApiKeysScreen() {
           </Text>
         </View>
         <View style={styles.extraKeys}>
-          {backupKeys.map((extraKey, index) => (
-            <View key={index}>
-              <Text style={styles.extraKeyTitle}>API key {index + 2}</Text>
-              <View style={[styles.keyRow, styles.extraKeyRow]}>
-                <TextInput
-                  style={[styles.keyInput, styles.extraKeyInput]}
-                  value={extraKey}
-                  onChangeText={(next) => handleExtraKeyChange(provider, index, next)}
-                  onBlur={() => flushExtraSave(provider, index)}
-                  onSubmitEditing={() => flushExtraSave(provider, index)}
-                  placeholder="Paste here"
-                  placeholderTextColor={colors.textSecondary}
-                  secureTextEntry={!backupRevealed[index]}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  autoComplete="off"
-                  spellCheck={false}
-                  accessibilityLabel={`API key ${index + 2}`}
-                />
-                <PressableScale
-                  onPress={() => toggleExtraReveal(provider, index)}
-                  haptic={false}
-                  hitSlop={8}
-                  style={styles.revealButton}
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    backupRevealed[index]
-                      ? `Hide API key ${index + 2}`
-                      : `Show API key ${index + 2}`
-                  }>
-                  <SymbolView
-                    name={
-                      backupRevealed[index]
-                        ? {
-                            ios: 'eye.slash.fill',
-                            android: 'visibility_off',
-                            web: 'visibility_off',
-                          }
-                        : {
-                            ios: 'eye.fill',
-                            android: 'visibility',
-                            web: 'visibility',
-                          }
-                    }
-                    size={17}
-                    tintColor={colors.textSecondary}
+          {backupKeys.map((extraKey, index) => {
+            const timerKey = extraTimerKey(provider, index);
+            const isTestingSlot = Boolean(extraTesting[timerKey]);
+            const errorReason = extraErrors[provider]?.[index];
+            const isFilled = extraKey.trim().length > 0;
+
+            return (
+              <View key={index}>
+                <View style={styles.extraKeyHeaderRow}>
+                  <Text style={styles.extraKeyTitle}>API key {index + 2}</Text>
+                  {isTestingSlot ? (
+                    <View style={styles.extraBadgeTesting}>
+                      <ActivityIndicator
+                        size="small"
+                        color={colors.accent}
+                        style={styles.extraBadgeSpinner}
+                      />
+                      <Text style={styles.extraBadgeTestingText}>Testing...</Text>
+                    </View>
+                  ) : errorReason ? (
+                    <Text style={styles.extraBadgeErrorText}>Error</Text>
+                  ) : isFilled ? (
+                    <Text style={styles.extraBadgeSavedText}>Saved</Text>
+                  ) : null}
+                </View>
+                <View
+                  style={[
+                    styles.keyRow,
+                    styles.extraKeyRow,
+                    Boolean(errorReason) && styles.keyRowError,
+                  ]}>
+                  <TextInput
+                    style={[styles.keyInput, styles.extraKeyInput]}
+                    value={extraKey}
+                    onChangeText={(next) => handleExtraKeyChange(provider, index, next)}
+                    onBlur={() => flushExtraSave(provider, index)}
+                    onSubmitEditing={() => flushExtraSave(provider, index)}
+                    placeholder="Paste here"
+                    placeholderTextColor={colors.textSecondary}
+                    secureTextEntry={!backupRevealed[index]}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="off"
+                    spellCheck={false}
+                    accessibilityLabel={`API key ${index + 2}`}
                   />
-                </PressableScale>
+                  <PressableScale
+                    onPress={() => toggleExtraReveal(provider, index)}
+                    haptic={false}
+                    hitSlop={8}
+                    style={styles.revealButton}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      backupRevealed[index]
+                        ? `Hide API key ${index + 2}`
+                        : `Show API key ${index + 2}`
+                    }>
+                    <SymbolView
+                      name={
+                        backupRevealed[index]
+                          ? {
+                              ios: 'eye.slash.fill',
+                              android: 'visibility_off',
+                              web: 'visibility_off',
+                            }
+                          : {
+                              ios: 'eye.fill',
+                              android: 'visibility',
+                              web: 'visibility',
+                            }
+                      }
+                      size={17}
+                      tintColor={colors.textSecondary}
+                    />
+                  </PressableScale>
+                </View>
+                {errorReason ? (
+                  <View style={styles.inlineErrorRow}>
+                    <SymbolView
+                      name={{
+                        ios: 'exclamationmark.circle.fill',
+                        android: 'error',
+                        web: 'error',
+                      }}
+                      size={12}
+                      tintColor={colors.danger}
+                    />
+                    <Text style={styles.inlineErrorText} numberOfLines={1}>
+                      {errorReason}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
-            </View>
-          ))}
+            );
+          })}
         </View>
       </>
     );
@@ -465,6 +705,8 @@ export default function ApiKeysScreen() {
     const link = providerKeyUrl(provider);
     const steps = PROVIDER_STEPS[provider.id];
     const backupProvider = supportsBackupKeys(provider.id) ? provider.id : null;
+    const errorReason = errors[provider.id];
+
     return (
       <>
         <Text style={styles.stepsHeading}>Steps to get API key</Text>
@@ -527,7 +769,7 @@ export default function ApiKeysScreen() {
         </View>
 
         <View style={styles.stepInputWrap}>
-          <View style={styles.keyRow}>
+          <View style={[styles.keyRow, Boolean(errorReason) && styles.keyRowError]}>
             <TextInput
               style={[styles.keyInput, styles.compactKeyInput]}
               value={value}
@@ -573,6 +815,22 @@ export default function ApiKeysScreen() {
               />
             </PressableScale>
           </View>
+          {errorReason ? (
+            <View style={styles.inlineErrorRow}>
+              <SymbolView
+                name={{
+                  ios: 'exclamationmark.circle.fill',
+                  android: 'error',
+                  web: 'error',
+                }}
+                size={12}
+                tintColor={colors.danger}
+              />
+              <Text style={styles.inlineErrorText} numberOfLines={2}>
+                {errorReason}
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         {backupProvider && renderBackupSection(backupProvider)}
@@ -582,20 +840,19 @@ export default function ApiKeysScreen() {
 
   return (
     <View style={styles.root}>
-      <StatusBar style="light" />
       <BlurTargetView
         ref={blurTargetRef}
         style={StyleSheet.absoluteFill}
         pointerEvents="none">
         <View style={[StyleSheet.absoluteFill, styles.backdrop]}>
           <LinearGradient
-            colors={[colors.ambientVioletSoft, 'rgba(67, 56, 202, 0)']}
+            colors={[colors.ambientVioletSoft, fade.violet]}
             start={{ x: 0.5, y: 0 }}
             end={{ x: 0.5, y: 1 }}
             style={[styles.glowBand, styles.violetBand]}
           />
           <LinearGradient
-            colors={['rgba(51, 217, 232, 0)', colors.accentFaint]}
+            colors={[fade.accent, colors.accentFaint]}
             start={{ x: 0.5, y: 0 }}
             end={{ x: 0.5, y: 1 }}
             style={[styles.glowBand, styles.cyanBand]}
@@ -618,26 +875,91 @@ export default function ApiKeysScreen() {
             />
           </PressableScale>
           <View style={styles.headerText}>
-            <Text style={styles.title}>API keys</Text>
-            <Text style={styles.subtitle}>Two providers. Keys never leave this device.</Text>
+            <Text style={styles.title} accessibilityRole="header">
+              API keys
+            </Text>
+            <Text style={styles.subtitle}>AI & search providers. Keys never leave this device.</Text>
           </View>
         </View>
+
+        {popup ? (
+          <Animated.View
+            entering={FadeInUp.duration(240)}
+            exiting={FadeOutUp.duration(180)}
+            style={styles.popupAnchor}>
+            <PressableScale
+              onPress={() => setPopup(null)}
+              haptic={false}
+              style={[
+                styles.popupCard,
+                popup.type === 'success' && styles.popupCardSuccess,
+                popup.type === 'error' && styles.popupCardError,
+                popup.type === 'testing' && styles.popupCardTesting,
+              ]}
+              accessibilityRole="alert"
+              accessibilityLabel={`${popup.title}: ${popup.message || ''}`}>
+              <View style={styles.popupLeft}>
+                {popup.type === 'testing' ? (
+                  <ActivityIndicator size="small" color={colors.accent} />
+                ) : (
+                  <SymbolView
+                    name={
+                      popup.type === 'success'
+                        ? {
+                            ios: 'checkmark.circle.fill',
+                            android: 'check_circle',
+                            web: 'check_circle',
+                          }
+                        : {
+                            ios: 'exclamationmark.circle.fill',
+                            android: 'error',
+                            web: 'error',
+                          }
+                    }
+                    size={20}
+                    tintColor={popup.type === 'success' ? colors.success : colors.danger}
+                  />
+                )}
+              </View>
+              <View style={styles.popupBody}>
+                <Text
+                  style={[
+                    styles.popupTitle,
+                    popup.type === 'success' && styles.popupTitleSuccess,
+                    popup.type === 'error' && styles.popupTitleError,
+                  ]}>
+                  {popup.title}
+                </Text>
+                {popup.message ? (
+                  <Text style={styles.popupMessage} numberOfLines={2}>
+                    {popup.message}
+                  </Text>
+                ) : null}
+              </View>
+              <SymbolView
+                name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                size={13}
+                tintColor={colors.textSecondary}
+              />
+            </PressableScale>
+          </Animated.View>
+        ) : null}
 
         <ScrollView
           ref={pageScrollRef}
           style={styles.scroll}
           contentContainerStyle={[
             styles.content,
-            { paddingBottom: spacing.sm + keyboardHeight },
+            { paddingBottom: spacing.sm + Math.max(keyboardHeight, bottomInset) },
           ]}
-          scrollEnabled={keyboardHeight > 0}
+          scrollEnabled
           bounces={false}
           overScrollMode="never"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}>
           <View style={styles.readinessRow}>
-            <Text style={styles.sectionLabel}>AI providers</Text>
+            <Text style={styles.sectionLabel}>Providers</Text>
             <View style={styles.readinessRight}>
               <View style={styles.readinessDots}>
                 {PROVIDERS.map((provider) => (
@@ -669,7 +991,6 @@ export default function ApiKeysScreen() {
               const backupProvider = supportsBackupKeys(provider.id) ? provider.id : null;
               const isRevealed = revealed[provider.id];
               const ready = providerReady(provider);
-              const status = ready ? 'Saved' : value.trim() ? 'Unsaved' : 'Not set';
               const link = providerKeyUrl(provider);
 
               return (
@@ -691,7 +1012,7 @@ export default function ApiKeysScreen() {
                       />
                       <LinearGradient
                         pointerEvents="none"
-                        colors={[colors.glass, 'rgba(255, 255, 255, 0)']}
+                        colors={[colors.glass, fade.white]}
                         start={{ x: 0.5, y: 0 }}
                         end={{ x: 0.5, y: 1 }}
                         style={styles.cardSheen}
@@ -711,14 +1032,46 @@ export default function ApiKeysScreen() {
                             />
                           </View>
                           <Text style={styles.providerName}>{provider.name}</Text>
-                          {backupProvider ? (
+                          <View style={styles.headerRightControls}>
+                            <View
+                              style={[
+                                styles.statusPill,
+                                testing[provider.id] && styles.statusPillTesting,
+                                Boolean(errors[provider.id]) && styles.statusPillError,
+                                ready && !errors[provider.id] && styles.statusPillOn,
+                              ]}>
+                              {testing[provider.id] ? (
+                                <ActivityIndicator
+                                  size="small"
+                                  color={colors.accent}
+                                  style={styles.pillSpinner}
+                                />
+                              ) : (
+                                <Text
+                                  style={[
+                                    styles.providerStatus,
+                                    Boolean(errors[provider.id]) && styles.providerStatusError,
+                                    ready && !errors[provider.id] && styles.providerStatusOn,
+                                  ]}>
+                                  {errors[provider.id]
+                                    ? 'Error'
+                                    : ready
+                                      ? 'Saved'
+                                      : value.trim()
+                                        ? 'Unsaved'
+                                        : 'Not set'}
+                                </Text>
+                              )}
+                            </View>
                             <PressableScale
                               onPress={() => {
                                 flushSave(provider.id);
-                                if (extraKeysLoadedRef.current[backupProvider]) {
-                                  extraKeysRef.current[backupProvider].forEach((_, index) =>
-                                    flushExtraSave(backupProvider, index),
-                                  );
+                                if (backupProvider && extraKeysLoadedRef.current[backupProvider]) {
+                                  extraKeysRef.current[backupProvider].forEach((k, idx) => {
+                                    if (k.trim().length > 0) {
+                                      flushExtraSave(backupProvider, idx);
+                                    }
+                                  });
                                 }
                               }}
                               hitSlop={6}
@@ -727,17 +1080,7 @@ export default function ApiKeysScreen() {
                               accessibilityLabel={`Save ${provider.name} API key`}>
                               <Text style={styles.headerSaveLabel}>Save</Text>
                             </PressableScale>
-                          ) : (
-                            <View style={[styles.statusPill, ready && styles.statusPillOn]}>
-                              <Text
-                                style={[
-                                  styles.providerStatus,
-                                  ready && styles.providerStatusOn,
-                                ]}>
-                                {status}
-                              </Text>
-                            </View>
-                          )}
+                          </View>
                         </View>
 
                         {supportsBackupKeys(provider.id) && renderStepsSection(provider)}
@@ -765,7 +1108,11 @@ export default function ApiKeysScreen() {
                             </PressableScale>
 
                             <Text style={styles.fieldLabel}>API key</Text>
-                            <View style={styles.keyRow}>
+                            <View
+                              style={[
+                                styles.keyRow,
+                                Boolean(errors[provider.id]) && styles.keyRowError,
+                              ]}>
                               <TextInput
                                 style={styles.keyInput}
                                 value={value}
@@ -807,6 +1154,22 @@ export default function ApiKeysScreen() {
                                 />
                               </PressableScale>
                             </View>
+                            {errors[provider.id] ? (
+                              <View style={styles.inlineErrorRow}>
+                                <SymbolView
+                                  name={{
+                                    ios: 'exclamationmark.circle.fill',
+                                    android: 'error',
+                                    web: 'error',
+                                  }}
+                                  size={12}
+                                  tintColor={colors.danger}
+                                />
+                                <Text style={styles.inlineErrorText} numberOfLines={2}>
+                                  {errors[provider.id]}
+                                </Text>
+                              </View>
+                            ) : null}
                           </>
                         )}
                       </View>
@@ -817,22 +1180,24 @@ export default function ApiKeysScreen() {
             })}
           </ScrollView>
 
-          <View style={styles.pager}>
-            {PROVIDERS.map((provider, index) => (
-              <PressableScale
-                key={provider.id}
-                onPress={() => scrollToProvider(index)}
-                haptic={false}
-                hitSlop={8}
-                style={styles.pagerButton}
-                accessibilityRole="button"
-                accessibilityLabel={`Show ${provider.name} settings`}
-                accessibilityState={{ selected: index === activeProvider }}>
-                <View
-                  style={[styles.pagerDot, index === activeProvider && styles.pagerDotActive]}
-                />
-              </PressableScale>
-            ))}
+          <View style={styles.pager} accessibilityRole="tablist" accessibilityLabel="AI providers">
+            {PROVIDERS.map((provider, index) => {
+              const active = index === activeProvider;
+              return (
+                <PressableScale
+                  key={provider.id}
+                  onPress={() => scrollToProvider(index)}
+                  haptic={false}
+                  style={[styles.pagerButton, active && styles.pagerButtonActive]}
+                  accessibilityRole="tab"
+                  accessibilityLabel={`${provider.name} settings`}
+                  accessibilityState={{ selected: active }}>
+                  <Text style={[styles.pagerLabel, active && styles.pagerLabelActive]}>
+                    {provider.name}
+                  </Text>
+                </PressableScale>
+              );
+            })}
           </View>
 
           <Text style={styles.caption}>
@@ -947,25 +1312,34 @@ const styles = StyleSheet.create({
   },
   pager: {
     flexDirection: 'row',
+    alignSelf: 'center',
     alignItems: 'center',
-    justifyContent: 'center',
     marginTop: spacing.lg,
+    padding: 3,
+    borderRadius: radius.pill,
+    backgroundColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
   },
   pagerButton: {
-    width: 18,
-    height: 32,
+    minWidth: 96,
+    minHeight: 44,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  pagerDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: colors.hairlineSoft,
+  pagerButtonActive: {
+    backgroundColor: colors.accentSoft,
+    borderWidth: 1,
+    borderColor: colors.accentLine,
   },
-  pagerDotActive: {
-    width: 14,
-    backgroundColor: colors.accent,
+  pagerLabel: {
+    ...type.bodySemiBold,
+    color: colors.textSecondary,
+  },
+  pagerLabelActive: {
+    color: colors.accent,
   },
   cardGlow: {
     borderRadius: radius.xl,
@@ -1010,8 +1384,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   stepsHeading: {
-    ...type.body,
-    fontFamily: fonts.bodySemiBold,
+    ...type.bodySemiBold,
     color: colors.text,
     marginTop: spacing.xs,
   },
@@ -1045,7 +1418,6 @@ const styles = StyleSheet.create({
   },
   stepBadgeText: {
     ...type.label,
-    fontSize: 10,
     color: colors.accent,
   },
   stepContent: {
@@ -1091,17 +1463,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   backupHeading: {
-    ...type.body,
-    fontFamily: fonts.bodySemiBold,
+    ...type.bodySemiBold,
     color: colors.text,
     textAlign: 'center',
   },
   backupDescription: {
-    ...type.bodySm,
-    fontSize: 11,
+    ...type.caption,
     color: colors.textSecondary,
     textAlign: 'center',
-    lineHeight: 15,
     marginTop: 2,
   },
   extraKeys: {
@@ -1109,9 +1478,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   extraKeyTitle: {
-    ...type.label,
-    fontSize: 10,
-    letterSpacing: 0.6,
+    ...type.overline,
     textTransform: 'uppercase',
     color: colors.textSecondary,
     marginBottom: 0,
@@ -1121,7 +1488,7 @@ const styles = StyleSheet.create({
   },
   extraKeyInput: {
     height: 34,
-    fontSize: 12,
+    ...type.caption,
   },
   headerSave: {
     paddingHorizontal: spacing.md,
@@ -1130,8 +1497,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
   },
   headerSaveLabel: {
-    ...type.label,
-    fontSize: 10,
+    ...type.micro,
     color: colors.accentInk,
   },
   statusPill: {
@@ -1148,7 +1514,6 @@ const styles = StyleSheet.create({
   },
   providerStatus: {
     ...type.label,
-    fontSize: 10,
     color: colors.textSecondary,
   },
   providerStatusOn: {
@@ -1174,9 +1539,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   fieldLabel: {
-    ...type.label,
-    fontSize: 10,
-    letterSpacing: 0.8,
+    ...type.overline,
     textTransform: 'uppercase',
     color: colors.textSecondary,
     marginTop: spacing.md,
@@ -1196,8 +1559,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 44,
     paddingVertical: 0,
-    fontFamily: fonts.body,
-    fontSize: 13,
+    ...type.body,
     color: colors.text,
   },
   revealButton: {
@@ -1206,9 +1568,123 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  popupAnchor: {
+    position: 'absolute',
+    top: 76,
+    left: spacing.lg,
+    right: spacing.lg,
+    zIndex: 999,
+  },
+  popupCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm + 2,
+    borderRadius: radius.md,
+    backgroundColor: colors.glassStrong,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+    ...shadow.bubble,
+  },
+  popupCardSuccess: {
+    borderColor: colors.successBorder,
+    backgroundColor: 'rgba(16, 32, 28, 0.95)',
+  },
+  popupCardError: {
+    borderColor: colors.dangerBorder,
+    backgroundColor: 'rgba(40, 16, 24, 0.95)',
+  },
+  popupCardTesting: {
+    borderColor: colors.accentLine,
+    backgroundColor: 'rgba(15, 24, 40, 0.95)',
+  },
+  popupLeft: {
+    width: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  popupBody: {
+    flex: 1,
+    minWidth: 0,
+  },
+  popupTitle: {
+    ...type.bodySemiBold,
+    color: colors.text,
+  },
+  popupTitleSuccess: {
+    color: colors.success,
+  },
+  popupTitleError: {
+    color: colors.danger,
+  },
+  popupMessage: {
+    ...type.caption,
+    color: colors.textSecondary,
+    marginTop: 1,
+  },
+  headerRightControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  pillSpinner: {
+    transform: [{ scale: 0.7 }],
+  },
+  statusPillTesting: {
+    borderColor: colors.accentLine,
+    backgroundColor: colors.accentSoft,
+  },
+  statusPillError: {
+    borderColor: colors.dangerBorder,
+    backgroundColor: colors.dangerSoft,
+  },
+  providerStatusError: {
+    color: colors.danger,
+  },
+  keyRowError: {
+    borderColor: colors.dangerBorder,
+  },
+  inlineErrorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+    marginLeft: 4,
+  },
+  inlineErrorText: {
+    ...type.caption,
+    color: colors.danger,
+    flex: 1,
+  },
+  extraKeyHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 2,
+  },
+  extraBadgeTesting: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  extraBadgeSpinner: {
+    transform: [{ scale: 0.6 }],
+  },
+  extraBadgeTestingText: {
+    ...type.micro,
+    color: colors.accent,
+  },
+  extraBadgeSavedText: {
+    ...type.micro,
+    color: colors.success,
+  },
+  extraBadgeErrorText: {
+    ...type.micro,
+    color: colors.danger,
+  },
   caption: {
-    ...type.bodySm,
-    fontSize: 11,
+    ...type.caption,
     color: colors.textSecondary,
     textAlign: 'center',
     paddingTop: spacing.lg,

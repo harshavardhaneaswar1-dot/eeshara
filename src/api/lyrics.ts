@@ -1,133 +1,126 @@
-import { getTrackLyrics } from './jiosaavn';
-import { getLrcLibLyrics } from './lrclib';
+import { getGaanaLyrics } from './gaana';
+import { getGeniusLyrics } from './genius';
+import { getJiosaavnLyrics } from './jiosaavn';
 import type { Track } from './types';
 
 /**
- * One lyrics lookup for the whole app: LRCLIB first (it carries synced lines
- * and covers YouTube tracks too), JioSaavn's own lyrics as the fallback
- * (LRCLIB is thin on Bollywood, so most Hindi tracks land here, unsynced).
+ * One lyrics lookup for the whole app. Genius is tried first because it has
+ * the deepest catalogue; JioSaavn and Gaana fill the regional gaps Genius
+ * misses. None of the sources return timings — the lyrics screen is a plain
+ * reader, not a karaoke view.
  *
- * DEMAND-ONLY. The cache below is written by exactly one caller path — the
- * lyrics page's mount effect, which only runs because a user opened it. There
- * is deliberately no prefetch, no queue-adjacent warm-up and no module-level
- * timer here: reopening a song is fast because the user asked for it before,
- * never because something fetched in the background.
+ * DEMAND-ONLY. The cache below is written only when a user opens the lyrics
+ * page or asks the chat for words. There is deliberately no prefetch, no
+ * queue-adjacent warm-up and no module-level timer here: reopening a song is
+ * fast because the user asked for it before, never because something fetched
+ * in the background.
  */
 
+export type LyricsSource = 'genius' | 'jiosaavn' | 'gaana';
+
+/** Display names for the lyrics footer and the chat tool result. */
+export const LYRICS_SOURCE_LABELS: Record<LyricsSource, string> = {
+  genius: 'Genius',
+  jiosaavn: 'JioSaavn',
+  gaana: 'Gaana',
+};
+
 export type LyricsPayload = {
-  /** Line-per-line text, preferred for display. */
+  /** One lyric line per row, with stanza breaks preserved. */
   text: string | null;
-  /** Raw LRC when the source had timings; null when unsynced. */
-  synced: string | null;
-  instrumental: boolean;
   /** Where the words came from — surfaced in the UI footer. */
-  source: 'lrclib' | 'jiosaavn' | 'none';
+  source: LyricsSource | 'none';
 };
 
 export const EMPTY_LYRICS: LyricsPayload = {
   text: null,
-  synced: null,
-  instrumental: false,
   source: 'none',
 };
+
+type LyricsProvider = {
+  source: LyricsSource;
+  fetch: (track: Track, signal?: AbortSignal) => Promise<string | null>;
+};
+
+/** First non-empty sheet wins; a provider that throws does not stop the rest. */
+const PROVIDERS: LyricsProvider[] = [
+  { source: 'genius', fetch: getGeniusLyrics },
+  { source: 'jiosaavn', fetch: getJiosaavnLyrics },
+  { source: 'gaana', fetch: getGaanaLyrics },
+];
 
 /** Bounded so a long session can't grow the cache without limit. */
 const MAX_CACHE_ENTRIES = 20;
 const cache = new Map<string, { payload: LyricsPayload; bytes: number }>();
 
 function payloadBytes(payload: LyricsPayload): number {
-  return (payload.text?.length ?? 0) + (payload.synced?.length ?? 0);
+  return payload.text?.length ?? 0;
 }
 
 function cacheKey(track: Track): string {
-  // YouTube rows already carry the `yt:` prefix on their id (see youtube.ts),
-  // so prefixing again would key them as `yt:yt:<videoId>`.
-  return track.source === 'youtube' ? track.id : `jio:${track.id}`;
+  return `${track.source}:${track.id}`;
 }
 
-/** LRC timestamps stripped down to readable words, one line per lyric line. */
-function stripLrc(lrc: string): string {
-  return lrc
-    .split('\n')
-    .map((line) => line.replace(/\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/g, '').trim())
-    .filter((line) => line.length > 0)
-    .join('\n');
-}
-
-/** Metadata-only lookups match badly on titles carrying "(Remix)", "- Live" etc. */
-function baseTitle(title: string): string {
-  return title
-    .replace(/\s*[\(\[][^\)\]]*(remix|live|cover|version|edit|mix|acoustic)[^\)\]]*[\)\]]/gi, '')
-    .replace(/\s+-\s+(remix|live|cover|version|edit|mix|acoustic).*$/i, '')
-    .trim();
+function store(key: string, payload: LyricsPayload): void {
+  // A hit moves to the back so the bound evicts true least-recently-used.
+  cache.delete(key);
+  cache.set(key, { payload, bytes: payloadBytes(payload) });
+  while (cache.size > MAX_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
 }
 
 export async function getLyrics(track: Track, signal?: AbortSignal): Promise<LyricsPayload> {
   const key = cacheKey(track);
   const hit = cache.get(key);
   if (hit) {
-    // Re-seen moves to the back so the bound evicts true least-recently-used.
-    cache.delete(key);
-    cache.set(key, hit);
+    store(key, hit.payload);
     return hit.payload;
   }
 
-  let payload: LyricsPayload = EMPTY_LYRICS;
+  let found = EMPTY_LYRICS;
+  let failed = false;
+  let answered = false;
+  let lastError: unknown = null;
 
-  // Stripping qualifiers can empty the title entirely ("(Acoustic)" alone);
-  // LRCLIB misses on an empty title, so fall back to the raw title.
-  const title = baseTitle(track.title) || track.title.trim();
-  let lrclib: Awaited<ReturnType<typeof getLrcLibLyrics>>;
-  try {
-    lrclib = await getLrcLibLyrics(
-      {
-        title,
-        artist: track.artist,
-        album: track.album,
-        duration: track.duration,
-      },
-      signal,
-    );
-  } catch {
-    // Nothing reaching here is a miss: lrclib.ts throws on its own timeout and
-    // on any non-404 status, and rethrows those rather than reporting "no
-    // lyrics". A caller abort returns null instead of throwing and is caught by
-    // the signal checks below. Either way the answer is unknown, so return
-    // without caching — recording EMPTY_LYRICS here would turn a 503 into a
-    // permanent miss for the rest of the session.
-    return EMPTY_LYRICS;
-  }
-  if (signal?.aborted) return EMPTY_LYRICS;
-
-  if (lrclib?.syncedLyrics) {
-    payload = {
-      text: stripLrc(lrclib.syncedLyrics),
-      synced: lrclib.syncedLyrics,
-      instrumental: lrclib.instrumental,
-      source: 'lrclib',
-    };
-  } else if (lrclib?.plainLyrics) {
-    payload = {
-      text: lrclib.plainLyrics,
-      synced: null,
-      instrumental: lrclib.instrumental,
-      source: 'lrclib',
-    };
-  } else if (track.source === 'jiosaavn' && !signal?.aborted) {
-    const text = await getTrackLyrics(track);
+  for (const provider of PROVIDERS) {
+    // JioSaavn's sheet lives on its own song page, so it only applies to
+    // tracks that came from its catalogue; skipping keeps a "not applicable"
+    // answer from hiding a real Genius/Gaana outage.
+    if (provider.source === 'jiosaavn' && track.source !== 'jiosaavn') continue;
     if (signal?.aborted) return EMPTY_LYRICS;
-    payload = text ? { text, synced: null, instrumental: false, source: 'jiosaavn' } : EMPTY_LYRICS;
+    try {
+      const text = await provider.fetch(track, signal);
+      answered = true;
+      if (signal?.aborted) return EMPTY_LYRICS;
+      if (text) {
+        found = { text, source: provider.source };
+        break;
+      }
+    } catch (error) {
+      // A timeout, dead network, HTTP error or challenge from one source says
+      // nothing about whether the song has lyrics, nor about the next source.
+      failed = true;
+      lastError = error;
+    }
   }
 
   // Aborted lookups are never cached — a navigation-away isn't a miss.
   if (signal?.aborted) return EMPTY_LYRICS;
-  // A miss is cached too — reopening a lyric-less track shouldn't re-ask.
-  if (cache.size >= MAX_CACHE_ENTRIES) {
-    const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
+  if (!found.text) {
+    // Every source failed (network, timeout, block) — let the caller show its
+    // retry state instead of claiming the song has no words.
+    if (!answered && lastError) throw lastError;
+    // No sheet found but a source was down: unknown, not a miss, so a later
+    // retry can still fill the gap. A success is always safe to cache.
+    if (failed) return EMPTY_LYRICS;
   }
-  cache.set(key, { payload, bytes: payloadBytes(payload) });
-  return payload;
+
+  // A clean miss is cached too — reopening a lyric-less track shouldn't re-ask.
+  store(key, found);
+  return found;
 }
 
 /** JS-cache inventory for the cache inspector screen. */

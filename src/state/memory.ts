@@ -12,6 +12,7 @@ export type MemoryNote = {
 
 let cache: MemoryNote[] = [];
 let loaded = false;
+let loadFailed = false;
 let loadPromise: Promise<MemoryNote[]> | null = null;
 
 function isMemoryNote(value: unknown): value is MemoryNote {
@@ -53,14 +54,23 @@ export async function loadMemory(): Promise<MemoryNote[]> {
     try {
       const raw = await AsyncStorage.getItem(KEY);
       cache = cleanNotes(raw ? JSON.parse(raw) : []);
+      loadFailed = false;
+      loaded = true;
     } catch {
+      // Distinguish a storage failure from "no notes": leave `loaded` false so
+      // a retry re-reads, and flag it for callers that show empty states.
       cache = [];
+      loadFailed = true;
     }
-    loaded = true;
     loadPromise = null;
     return cache;
   })();
   return loadPromise;
+}
+
+/** True when the most recent `loadMemory` attempt failed to read storage. */
+export function isMemoryLoadFailed(): boolean {
+  return loadFailed;
 }
 
 /** Synchronous snapshot for callers that already hydrated the store. */
@@ -102,5 +112,6 @@ export async function clearMemory(): Promise<void> {
 export function resetMemorySnapshot(): void {
   cache = [];
   loaded = false;
+  loadFailed = false;
   loadPromise = null;
 }

@@ -2,7 +2,7 @@ import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { colors, control, radius, spacing, type } from '@/constants/tokens';
 
 type BlockIcon = { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
 
@@ -21,7 +21,9 @@ export function EmptyBlock({ icon, title, body, actionLabel, onAction, tone }: E
       <View style={styles.icon}>
         <SymbolView name={icon} size={26} tintColor={tone === 'danger' ? colors.danger : colors.textSecondary} />
       </View>
-      <Text style={styles.title}>{title}</Text>
+      <Text style={styles.title} accessibilityRole="header">
+        {title}
+      </Text>
       <Text style={styles.body}>{body}</Text>
       {actionLabel && onAction && (
         <PressableScale
@@ -74,16 +76,15 @@ const styles = StyleSheet.create({
   },
   action: {
     marginTop: spacing.sm,
-    height: 40,
-    paddingHorizontal: 24,
+    height: control.md,
+    paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
     backgroundColor: colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
   actionLabel: {
-    ...type.bodySm,
-    fontFamily: fonts.bodySemiBold,
+    ...type.button,
     color: colors.accentInk,
   },
 });

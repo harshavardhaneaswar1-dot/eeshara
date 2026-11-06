@@ -1,6 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 
-export type ProviderId = 'gemini' | 'nvidia';
+export type ProviderId = 'gemini' | 'nvidia' | 'tavily';
 
 export type Provider = {
   id: ProviderId;
@@ -14,8 +14,8 @@ export type Provider = {
 };
 
 /**
- * The BYOK providers, in card order: Gemini Auto for files, music and web
- * tools, plus NVIDIA's text-only Nemotron route.
+ * The BYOK providers, in card order: Gemini and NVIDIA for model completions,
+ * plus Tavily for agentic real-time web search.
  */
 export const PROVIDERS: readonly Provider[] = [
   {
@@ -32,6 +32,13 @@ export const PROVIDERS: readonly Provider[] = [
     keyUrl: 'https://build.nvidia.com/settings/api-keys',
     placeholder: 'nvapi-…',
   },
+  {
+    id: 'tavily',
+    name: 'Tavily',
+    hint: 'Real-time AI search & answers',
+    keyUrl: 'https://app.tavily.com/home',
+    placeholder: 'tvly-…',
+  },
 ] as const;
 
 export type ProviderKeys = Record<ProviderId, string | null>;
@@ -40,7 +47,7 @@ export type ProviderKeys = Record<ProviderId, string | null>;
 export const KEY_SLOTS = 5;
 
 /** Providers whose cards show the four backup key boxes. */
-export const BACKUP_KEY_PROVIDERS = ['gemini', 'nvidia'] as const;
+export const BACKUP_KEY_PROVIDERS = ['gemini', 'nvidia', 'tavily'] as const;
 export type BackupProviderId = (typeof BACKUP_KEY_PROVIDERS)[number];
 
 export function supportsBackupKeys(id: ProviderId): id is BackupProviderId {
@@ -83,9 +90,9 @@ export async function getApiKey(id: ProviderId): Promise<string | null> {
 }
 
 export async function getAllApiKeys(): Promise<ProviderKeys> {
-  // Groq was removed from the app; drop any credentials left by older builds
-  // the first time keys are read.
-  await clearLegacyGroqKeys();
+  // Groq and Exa were removed from the app; drop any credentials left behind
+  // by older builds the first time keys are read.
+  await clearLegacyKeys();
   const entries = await Promise.all(
     PROVIDERS.map(async (provider) => [provider.id, await getApiKey(provider.id)] as const),
   );
@@ -199,31 +206,38 @@ export async function saveApiKey(id: ProviderId, key: string): Promise<void> {
   await SecureStore.setItemAsync(storageKey(id), trimmed);
 }
 
-const GROQ_STORAGE_KEYS = [
+/**
+ * Providers this build no longer offers (Groq, then Exa). Deleting their keys
+ * once keeps old credentials from surviving on the device forever.
+ */
+const REMOVED_PROVIDER_KEYS = [
   'music.apiKey.groq',
   'music.apiKey.groq.backups',
   'music.apiKey.groq.slot',
+  'music.apiKey.exa',
+  'music.apiKey.exa.backups',
+  'music.apiKey.exa.slot',
 ];
 
-let legacyGroqCleanup: Promise<void> | null = null;
+let legacyCleanup: Promise<void> | null = null;
 
-/** One-time removal of Groq credentials saved by builds that still offered it. */
-function clearLegacyGroqKeys(): Promise<void> {
-  legacyGroqCleanup ??= Promise.all(
-    GROQ_STORAGE_KEYS.map((key) =>
+/** One-time removal of credentials saved by builds that still offered them. */
+function clearLegacyKeys(): Promise<void> {
+  legacyCleanup ??= Promise.all(
+    REMOVED_PROVIDER_KEYS.map((key) =>
       SecureStore.deleteItemAsync(key).catch(() => undefined),
     ),
   ).then(() => undefined);
-  return legacyGroqCleanup;
+  return legacyCleanup;
 }
 
 /**
  * Keys for providers this build no longer offers. Deleting them on reset keeps
- * old OpenRouter, Z.AI, Mistral and Cloudflare credentials from surviving on
- * the device forever.
+ * old OpenRouter, Z.AI, Mistral, Cloudflare and Exa credentials from surviving
+ * on the device forever.
  */
 const LEGACY_STORAGE_KEYS = [
-  ...GROQ_STORAGE_KEYS,
+  ...REMOVED_PROVIDER_KEYS,
   'music.apiKey.cloudflare',
   'music.apiKey.cloudflare.account',
   'music.apiKey.openrouter',

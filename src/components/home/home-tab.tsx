@@ -20,7 +20,7 @@ import { SavedPlaylistsShelf } from '@/components/home/saved-playlists-shelf';
 import { SectionHeader } from '@/components/home/section-header';
 import { ShelfList } from '@/components/home/shelf';
 import { SkeletonShelf } from '@/components/home/skeleton-shelf';
-import { colors, motion, spacing, type } from '@/constants/tokens';
+import { colors, layout, motion, spacing, type } from '@/constants/tokens';
 import { getPlaylistTracks } from '@/api/jiosaavn';
 import { getYouTubePlaylist } from '@/api/youtube';
 import type { Track } from '@/api/types';
@@ -30,11 +30,13 @@ import { useLanguageTrendingSongs } from '@/hooks/use-language-trending';
 import type { MoodCard } from '@/hooks/use-mood-playlists';
 import { useMoodPlaylists } from '@/hooks/use-mood-playlists';
 import { LANGUAGES, type LanguageCode } from '@/state/preferences';
+import { useDownloadsShelf } from '@/state/downloads';
 import { useFavorites } from '@/state/favorites';
 import { MIN_TRACKS_FOR_TOP, usePlayStats } from '@/state/play-stats';
 import { usePlayerActions, usePlayerQueue } from '@/state/player';
 import { useSavedPlaylists, type SavedPlaylist } from '@/state/playlists';
 import { haptics } from '@/utils/haptics';
+import { openSavedPlaylist } from '@/utils/open-saved-playlist';
 import { dedupeTracks } from '@/utils/track-text';
 
 /** Sections fade up one after another, 60 ms apart — runs once per mount. */
@@ -47,6 +49,22 @@ const WIFI_ICON = {
   android: 'signal_wifi_statusbar_connected_no_internet_4',
   web: 'cloud_off',
 } as const;
+
+const DOWNLOADS_ICON = {
+  ios: 'arrow.down.circle.fill',
+  android: 'download_for_offline',
+  web: 'download_for_offline',
+} as const;
+
+/** "3 songs · 1 downloading" — same wording as the Library Downloads row. */
+function downloadsCaption(done: number, active: number): string {
+  if (active > 0) {
+    return done > 0
+      ? `${done} ${done === 1 ? 'song' : 'songs'} · ${active} downloading`
+      : `${active} downloading`;
+  }
+  return `${done} ${done === 1 ? 'song' : 'songs'} available offline`;
+}
 
 /** The one "connection failed" block every home feed section shares. */
 function ConnectionError({
@@ -74,30 +92,6 @@ function ConnectionError({
   );
 }
 
-/** Opens a saved playlist on the shared playlist screen — JioSaavn and
- *  YouTube links take different params, exactly as the Library tab does. */
-function openSavedPlaylist(playlist: SavedPlaylist) {
-  if (playlist.kind === 'custom') {
-    router.push({
-      pathname: '/playlist',
-      params: { kind: 'custom', id: playlist.id, title: playlist.title },
-    });
-    return;
-  }
-  const shared = {
-    title: playlist.title,
-    subtitle: playlist.count > 0 ? `${playlist.count} songs` : undefined,
-    artwork: playlist.artwork || undefined,
-  };
-  router.push({
-    pathname: '/playlist',
-    params:
-      playlist.source === 'youtube'
-        ? { ...shared, yt: playlist.refId }
-        : { ...shared, id: playlist.refId },
-  });
-}
-
 type HomeSection = {
   key: string;
   /** Stagger slot: keeps the original section order even when one is hidden. */
@@ -114,13 +108,14 @@ type HomeTabProps = {
 };
 
 function HomeTabImpl({ language }: HomeTabProps) {
-  // Home's busiest screen: it renders nine shelves. Reading only the action and
-  // queue slices keeps the 1 Hz transport tick from re-rendering every card.
+  // Home's busiest screen: it renders up to ten shelves. Reading only the action
+  // and queue slices keeps the 1 Hz transport tick from re-rendering every card.
   const player = usePlayerActions();
   const toast = useToast();
   const { history } = usePlayerQueue();
   const { topTracks, distinctTracks } = usePlayStats();
   const { favorites } = useFavorites();
+  const { downloadedTracks, activeTracks } = useDownloadsShelf();
   const { playlists: savedPlaylists } = useSavedPlaylists();
 
   const languageCode = (
@@ -201,7 +196,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
           {history.length > 0 ? (
             <HistoryShelf
               tracks={history.slice(0, 12)}
-              onPlay={(track) => player.playTrack(track, { withRecommendations: false })}
+              onPlayIndex={(index) => player.playFromList(history, index)}
             />
           ) : (
             <EmptyBlock
@@ -213,42 +208,74 @@ function HomeTabImpl({ language }: HomeTabProps) {
         </>
       ),
     },
-    {
-      key: 'top50',
+  ];
+
+  // Sits directly below History and stays hidden until the first download, so
+  // a fresh install never gets another hollow shelf.
+  if (downloadedTracks.length > 0 || activeTracks.length > 0) {
+    const downloadQueue = [...activeTracks, ...downloadedTracks];
+    sections.push({
+      key: 'downloads',
       index: 2,
       content: (
         <>
           <SectionHeader
-            title="Your Top 50"
-            caption="Your all-time rotation"
-            icon={{ ios: 'trophy.fill', android: 'emoji_events', web: 'emoji_events' }}
+            title="Downloads"
+            caption={downloadsCaption(downloadedTracks.length, activeTracks.length)}
+            icon={DOWNLOADS_ICON}
+            onSeeAll={() =>
+              router.push({ pathname: '/playlist', params: { kind: 'downloads', title: 'Downloads' } })
+            }
           />
-          {distinctTracks >= MIN_TRACKS_FOR_TOP && topTracks.length > 0 ? (
-            <ShelfList
-              data={topTracks}
-              keyExtractor={(track) => track.id}
-              artworkOf={(track) => track.artwork}
-              renderItem={({ item }) => (
-                <TrackCard track={item} onPress={() => player.playTrack(item, { withRecommendations: false })} />
-              )}
-              itemSize={SQUARE_CARD_WIDTH}
-            />
-          ) : (
-            <EmptyBlock
-              icon={{ ios: 'trophy.fill', android: 'emoji_events', web: 'emoji_events' }}
-              title="Your Top 50 is warming up"
-              body="Keep listening — your most-played songs will collect here."
-            />
-          )}
+          <ShelfList
+            data={downloadQueue.slice(0, 12)}
+            keyExtractor={(track) => track.id}
+            artworkOf={(track) => track.artwork}
+            renderItem={({ item, index }) => (
+              <TrackCard track={item} onPress={() => player.playFromList(downloadQueue, index)} />
+            )}
+            itemSize={SQUARE_CARD_WIDTH}
+          />
         </>
       ),
-    },
-  ];
+    });
+  }
+
+  sections.push({
+    key: 'top50',
+    index: 3,
+    content: (
+      <>
+        <SectionHeader
+          title="Your Top 50"
+          caption="Your all-time rotation"
+          icon={{ ios: 'trophy.fill', android: 'emoji_events', web: 'emoji_events' }}
+        />
+        {distinctTracks >= MIN_TRACKS_FOR_TOP && topTracks.length > 0 ? (
+          <ShelfList
+            data={topTracks}
+            keyExtractor={(track) => track.id}
+            artworkOf={(track) => track.artwork}
+            renderItem={({ item, index }) => (
+              <TrackCard track={item} onPress={() => player.playFromList(topTracks, index)} />
+            )}
+            itemSize={SQUARE_CARD_WIDTH}
+          />
+        ) : (
+          <EmptyBlock
+            icon={{ ios: 'trophy.fill', android: 'emoji_events', web: 'emoji_events' }}
+            title="Your Top 50 is warming up"
+            body="Keep listening — your most-played songs will collect here."
+          />
+        )}
+      </>
+    ),
+  });
 
   if (trending.status !== 'ready' || trending.songs.length > 0) {
     sections.push({
       key: 'trending',
-      index: 3,
+      index: 4,
       content: (
         <>
           {trending.status !== 'error' && (
@@ -266,8 +293,8 @@ function HomeTabImpl({ language }: HomeTabProps) {
               data={trending.songs}
               keyExtractor={(track) => track.id}
               artworkOf={(track) => track.artwork}
-              renderItem={({ item }) => (
-                <TrackCard track={item} onPress={() => player.playTrack(item, { withRecommendations: false })} />
+              renderItem={({ item, index }) => (
+                <TrackCard track={item} onPress={() => player.playFromList(trending.songs, index)} />
               )}
               itemSize={SQUARE_CARD_WIDTH}
             />
@@ -279,7 +306,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
 
   sections.push({
     key: 'artists',
-    index: 4,
+    index: 5,
     content: (
       <>
         <SectionHeader
@@ -297,7 +324,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
 
   sections.push({
     key: 'favorites',
-    index: 5,
+    index: 6,
     content: (
       <>
         <SectionHeader
@@ -310,8 +337,8 @@ function HomeTabImpl({ language }: HomeTabProps) {
             data={favorites}
             keyExtractor={(track) => track.id}
             artworkOf={(track) => track.artwork}
-            renderItem={({ item }) => (
-              <TrackCard track={item} onPress={() => player.playTrack(item, { withRecommendations: false })} />
+            renderItem={({ item, index }) => (
+              <TrackCard track={item} onPress={() => player.playFromList(favorites, index)} />
             )}
             itemSize={SQUARE_CARD_WIDTH}
           />
@@ -331,7 +358,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
   if (moods.hasMoods) {
     sections.push({
       key: 'moods',
-      index: 6,
+      index: 7,
       content: (
         <>
           <SectionHeader
@@ -361,7 +388,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
   // chart can surface here regardless of the chosen base language.
   sections.push({
     key: 'allTrending',
-    index: 7,
+    index: 8,
     content: (
       <>
         <SectionHeader
@@ -379,8 +406,8 @@ function HomeTabImpl({ language }: HomeTabProps) {
             data={allTrending.songs}
             keyExtractor={(track) => track.id}
             artworkOf={(track) => track.artwork}
-            renderItem={({ item }) => (
-              <TrackCard track={item} onPress={() => player.playTrack(item, { withRecommendations: false })} />
+            renderItem={({ item, index }) => (
+              <TrackCard track={item} onPress={() => player.playFromList(allTrending.songs, index)} />
             )}
             itemSize={SQUARE_CARD_WIDTH}
           />
@@ -394,7 +421,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
   if (savedPlaylists.length > 0) {
     sections.push({
       key: 'saved',
-      index: 8,
+      index: 9,
       content: (
         <>
           <SectionHeader
@@ -477,8 +504,9 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingTop: spacing.xs,
-    // Clears the floating mini-player (56 px + 8 px inset) with a little air.
-    paddingBottom: 96,
+    // Clears the floating mini-player (64 px) plus one gutter of air, so the
+    // last shelf never ends underneath the dock.
+    paddingBottom: layout.miniPlayer + spacing.xxl,
   },
   header: {
     gap: spacing.xl,

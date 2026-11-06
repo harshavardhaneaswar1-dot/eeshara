@@ -2,7 +2,6 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   FlatList,
   RefreshControl,
   Share,
@@ -16,26 +15,29 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { getAlbumTracks, getFeaturedPlaylists, getLanguagePlaylists, getPlaylistTracks, getTrending, type MediaCard } from '@/api/jiosaavn';
-import { getYouTubePlaylist } from '@/api/youtube';
 import type { Track } from '@/api/types';
-import { MediaSquareCard } from '@/components/home/cards';
+import { getYouTubePlaylist } from '@/api/youtube';
 import { ArtworkVisibilityProvider, VisibleArtworkImage } from '@/components/artwork-visibility';
+import { MediaSquareCard } from '@/components/home/cards';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { SkeletonGrid, SkeletonRows } from '@/components/home/skeleton-shelf';
+import { DownloadRow } from '@/components/library/download-row';
 import { PlaylistPickerSheet } from '@/components/playlist-picker-sheet';
-import { useToast } from '@/components/toast';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
+import { useToast } from '@/components/toast';
 import { TrackRow } from '@/components/track-row';
-import { colors, fonts, motion, radius, spacing, type } from '@/constants/tokens';
-import { usePicks } from '@/hooks/use-picks';
+import { colors, motion, radius, spacing, type } from '@/constants/tokens';
 import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
-import { useFavorites } from '@/state/favorites';
-import { languageLabel, loadPreferences } from '@/state/preferences';
-import { usePlayerActions, usePlayerQueue } from '@/state/player';
+import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
+import { usePicks } from '@/hooks/use-picks';
 import { useDownloads } from '@/state/downloads';
+import { useFavorites } from '@/state/favorites';
 import { usePlayStats } from '@/state/play-stats';
+import { usePlayerActions, usePlayerQueue } from '@/state/player';
 import { useSavedPlaylists } from '@/state/playlists';
+import { languageLabel, loadPreferences } from '@/state/preferences';
+import { confirm } from '@/utils/confirm';
 import { haptics } from '@/utils/haptics';
 import { rowArtwork } from '@/utils/thumb-artwork';
 import { useArtworkReporter } from '@/utils/visible-artwork';
@@ -75,6 +77,14 @@ function shuffle<T>(items: T[]): T[] {
     [next[i], next[j]] = [next[j], next[i]];
   }
   return next;
+}
+
+/** "3 songs · 1 downloading" — shared by the hero and header. */
+function downloadSummary(done: number, active: number): string {
+  const parts: string[] = [];
+  if (done > 0 || active === 0) parts.push(`${done} ${done === 1 ? 'song' : 'songs'}`);
+  if (active > 0) parts.push(`${active} downloading`);
+  return parts.join(' · ');
 }
 
 export default function PlaylistScreen() {
@@ -121,42 +131,53 @@ type RemoteState = {
 function CardListScreen({ kind, title }: { kind: CardKind; title: string }) {
   const player = usePlayerActions();
   useClearImagesOnBlur();
+  const bottomInset = useMiniPlayerInset();
   const cardArt = useArtworkReporter<MediaCard>((item) => item.artwork);
   const [state, setState] = useState<CardListState>({ key: '', cards: [], error: null });
   const [cardWidth, setCardWidth] = useState(0);
   const [retryToken, setRetryToken] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const key = `${kind}|${retryToken}`;
   const seqRef = useRef(0);
 
+  // Reused by the initial load and by pull-to-refresh. Both write against the
+  // same `key`, so a refresh updates the mounted grid in place rather than
+  // remounting the skeleton — which is what lets the native spinner show.
+  const runFetch = useCallback(
+    (force: boolean) => {
+      const seq = ++seqRef.current;
+      const load = async (): Promise<MediaCard[]> => {
+        if (kind === 'trending') return getTrending(force);
+        if (kind === 'featured') return getFeaturedPlaylists(force);
+        const prefs = await loadPreferences();
+        return getLanguagePlaylists(languageLabel(prefs?.language ?? 'en'), force);
+      };
+      return load()
+        .then((items) => {
+          if (seq === seqRef.current) setState({ key, cards: items, error: null });
+        })
+        .catch((err: unknown) => {
+          if (seq === seqRef.current) {
+            setState({
+              key,
+              cards: [],
+              error: err instanceof Error ? err.message : 'Could not load this list.',
+            });
+          }
+        });
+    },
+    [key, kind],
+  );
+
   useEffect(() => {
-    const seq = ++seqRef.current;
-    let cancelled = false;
+    void runFetch(retryToken > 0);
+  }, [runFetch, retryToken]);
 
-    const load = async (): Promise<MediaCard[]> => {
-      if (kind === 'trending') return getTrending(retryToken > 0);
-      if (kind === 'featured') return getFeaturedPlaylists(retryToken > 0);
-      const prefs = await loadPreferences();
-      return getLanguagePlaylists(languageLabel(prefs?.language ?? 'en'), retryToken > 0);
-    };
-
-    load()
-      .then((items) => {
-        if (!cancelled && seq === seqRef.current) setState({ key, cards: items, error: null });
-      })
-      .catch((err: unknown) => {
-        if (!cancelled && seq === seqRef.current) {
-          setState({
-            key,
-            cards: [],
-            error: err instanceof Error ? err.message : 'Could not load this list.',
-          });
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [kind, retryToken, key]);
+  const refresh = useCallback(() => {
+    haptics.light();
+    setRefreshing(true);
+    void runFetch(true).finally(() => setRefreshing(false));
+  }, [runFetch]);
 
   const resolved = state.key === key;
   const status: Status = resolved ? (state.error ? 'error' : 'ready') : 'loading';
@@ -184,75 +205,93 @@ function CardListScreen({ kind, title }: { kind: CardKind; title: string }) {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-      <ScreenHeader title={title} subtitle={status === 'ready' ? `${cards.length} playlists` : undefined} />
+      <ScreenHeader
+        title={title}
+        subtitle={
+          status === 'ready'
+            ? `${cards.length} ${cards.length === 1 ? 'playlist' : 'playlists'}`
+            : undefined
+        }
+      />
 
       {status === 'loading' && (
-        <View style={styles.gridContent}>
-          <SkeletonGrid count={6} />
-        </View>
+        <Animated.View
+          key="loading"
+          style={styles.body}
+          entering={FadeIn.duration(motion.standard)}>
+          <View style={styles.gridContent}>
+            <SkeletonGrid count={6} />
+          </View>
+        </Animated.View>
       )}
 
       {status === 'error' && (
-        <View style={styles.centered}>
-          <EmptyBlock
-            tone="danger"
-            icon={{ ios: 'exclamationmark.triangle', android: 'error_outline', web: 'error_outline' }}
-            title="Couldn't load this list"
-            body={error ?? 'Something went wrong.'}
-            actionLabel="Try again"
-            onAction={() => setRetryToken((token) => token + 1)}
-          />
-        </View>
-      )}
-
-      {status === 'ready' && (
-        <FlatList
-          data={cards}
-          keyExtractor={(item) => `${item.kind}-${item.id}`}
-          numColumns={2}
-          columnWrapperStyle={styles.column}
-          contentContainerStyle={styles.gridContent}
-          showsVerticalScrollIndicator={false}
-          viewabilityConfig={cardArt.viewabilityConfig}
-          onViewableItemsChanged={cardArt.onViewableItemsChanged}
-          refreshControl={
-            <RefreshControl
-              refreshing={false}
-              onRefresh={() => {
-                haptics.light();
-                setRetryToken((t) => t + 1);
-              }}
-              tintColor={colors.accent}
-              colors={[colors.accent]}
-            />
-          }
-          renderItem={({ item }: ListRenderItemInfo<MediaCard>) => (
-            <MediaSquareCard
-              item={item}
-              width={cardWidth || undefined}
-              artSize="row"
-              onPress={() => openCard(item)}
-            />
-          )}
-          onLayout={(event) => {
-            // onLayout measures the list's own frame; the grid is inset by
-            // gridContent's horizontal padding, and MediaSquareCard takes an
-            // explicit width instead of flexing — so both paddings come off
-            // before halving for two columns.
-            const width = event.nativeEvent.layout.width - spacing.lg * 2 - spacing.md;
-            const next = Math.max(Math.floor(width / 2), 140);
-            if (Math.abs(next - cardWidth) > 1) setCardWidth(next);
-          }}
-          ListEmptyComponent={
+        <Animated.View
+          key="error"
+          style={styles.body}
+          entering={FadeIn.duration(motion.standard)}>
+          <View style={styles.centered}>
             <EmptyBlock
-              icon={{ ios: 'music.note.list', android: 'queue_music', web: 'queue_music' }}
-              title="Nothing here yet"
-              body="This shelf came back empty. Try refreshing."
+              tone="danger"
+              icon={{ ios: 'exclamationmark.triangle', android: 'error_outline', web: 'error_outline' }}
+              title="Couldn't load this list"
+              body={error ?? 'Something went wrong.'}
               actionLabel="Try again"
               onAction={() => setRetryToken((token) => token + 1)}
             />
-          }
-        />
+          </View>
+        </Animated.View>
+      )}
+
+      {status === 'ready' && (
+        <Animated.View
+          key="ready"
+          style={styles.body}
+          entering={FadeIn.duration(motion.standard)}>
+          <FlatList
+            data={cards}
+            keyExtractor={(item) => `${item.kind}-${item.id}`}
+            numColumns={2}
+            columnWrapperStyle={styles.column}
+            contentContainerStyle={[styles.gridContent, { paddingBottom: spacing.xxl + bottomInset }]}
+            showsVerticalScrollIndicator={false}
+            viewabilityConfig={cardArt.viewabilityConfig}
+            onViewableItemsChanged={cardArt.onViewableItemsChanged}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={refresh}
+                tintColor={colors.accent}
+                colors={[colors.accent]}
+              />
+            }
+            renderItem={({ item }: ListRenderItemInfo<MediaCard>) => (
+              <MediaSquareCard
+                item={item}
+                width={cardWidth || undefined}
+                onPress={() => openCard(item)}
+              />
+            )}
+            onLayout={(event) => {
+              // onLayout measures the list's own frame; the grid is inset by
+              // gridContent's horizontal padding, and MediaSquareCard takes an
+              // explicit width instead of flexing — so both paddings come off
+              // before halving for two columns.
+              const width = event.nativeEvent.layout.width - spacing.lg * 2 - spacing.md;
+              const next = Math.max(Math.floor(width / 2), 140);
+              if (Math.abs(next - cardWidth) > 1) setCardWidth(next);
+            }}
+            ListEmptyComponent={
+              <EmptyBlock
+                icon={{ ios: 'music.note.list', android: 'queue_music', web: 'queue_music' }}
+                title="Nothing here yet"
+                body="This shelf came back empty. Try refreshing."
+                actionLabel="Try again"
+                onAction={() => setRetryToken((token) => token + 1)}
+              />
+            }
+          />
+        </Animated.View>
       )}
     </SafeAreaView>
   );
@@ -277,9 +316,10 @@ function TrackListScreen({
 }) {
   const player = usePlayerActions();
   const { favorites } = useFavorites();
-  const { downloadedTracks } = useDownloads();
+  const { downloadedTracks, activeTracks, progress, toggleDownload } = useDownloads();
   const { topTracks } = usePlayStats();
   useClearImagesOnBlur();
+  const bottomInset = useMiniPlayerInset();
   const toast = useToast();
   const trackArt = useArtworkReporter<Track>((item) => item.artwork);
   // Stable identities so TrackRow's memo survives — an inline arrow in the
@@ -296,6 +336,13 @@ function TrackListScreen({
       toast(queueTrack(target) ? 'Added to queue' : 'Already in queue');
     },
     [queueTrack, toast],
+  );
+  const handleRemoveDownload = useCallback(
+    (target: Track) => {
+      toggleDownload(target);
+      toast('Download removed');
+    },
+    [toggleDownload, toast],
   );
   const { playlists, renamePlaylist, removePlaylist } = useSavedPlaylists();
   const { history } = usePlayerQueue();
@@ -384,12 +431,17 @@ function TrackListScreen({
 
   const tracks = remoteTracks ?? localTracks;
   const count = tracks?.length ?? 0;
+  const activeDownloadCount = trackKind === 'downloads' ? activeTracks.length : 0;
 
   const title = paramTitle ?? customPlaylist?.title ?? remoteMeta.title ?? 'Playlist';
   const subtitle =
     paramSubtitle ??
     remoteMeta.artist ??
-    (trackKind ? `${count} songs` : undefined);
+    (trackKind
+      ? trackKind === 'downloads'
+        ? downloadSummary(count, activeDownloadCount)
+        : `${count} songs`
+      : undefined);
   const artwork = paramArtwork ?? customPlaylist?.artwork ?? remoteMeta.artwork;
 
   const sharePlaylist = () => {
@@ -455,7 +507,7 @@ function TrackListScreen({
       <Animated.View key="ready" style={styles.body} entering={FadeIn.duration(motion.standard)}>
         <FlatList
         data={tracks ?? []}
-        keyExtractor={(item, index) => `${item.id}-${index}`}
+        keyExtractor={(item) => item.id}
         renderItem={({ item, index }: ListRenderItemInfo<Track>) => (
           <TrackRow
             track={item}
@@ -463,9 +515,10 @@ function TrackListScreen({
             onPlayNext={handlePlayNext}
             onAddToQueue={handleAddToQueue}
             onAddToPlaylist={setPickerTrack}
+            onRemoveDownload={trackKind === 'downloads' ? handleRemoveDownload : undefined}
           />
         )}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[styles.listContent, { paddingBottom: spacing.xxl + bottomInset }]}
         showsVerticalScrollIndicator={false}
         initialNumToRender={12}
         windowSize={5}
@@ -564,23 +617,17 @@ function TrackListScreen({
                       <Text style={styles.manageLabel}>Share</Text>
                     </PressableScale>
                     <PressableScale
-                      onPress={() => {
-                        Alert.alert(
-                          'Delete playlist?',
-                          `“${customPlaylist.title}” will be removed from your library.`,
-                          [
-                            { text: 'Cancel', style: 'cancel' },
-                            {
-                              text: 'Delete',
-                              style: 'destructive',
-                              onPress: () => {
-                                removePlaylist(customPlaylist.id);
-                                if (router.canGoBack()) router.back();
-                                else router.replace('/home');
-                              },
-                            },
-                          ],
-                        );
+                      onPress={async () => {
+                        const ok = await confirm({
+                          title: 'Delete playlist?',
+                          message: `“${customPlaylist.title}” will be removed from your library.`,
+                          confirmLabel: 'Delete',
+                          destructive: true,
+                        });
+                        if (!ok) return;
+                        removePlaylist(customPlaylist.id);
+                        if (router.canGoBack()) router.back();
+                        else router.replace('/home');
                       }}
                       hitSlop={10}
                       style={[styles.manageButton, styles.manageDanger]}
@@ -630,24 +677,39 @@ function TrackListScreen({
                 <Text style={styles.shuffleLabel}>Shuffle</Text>
               </PressableScale>
             </View>
+            {trackKind === 'downloads' && activeTracks.length > 0 && (
+              <View style={styles.downloadingSection}>
+                <Text style={styles.downloadingLabel}>Downloading</Text>
+                {activeTracks.map((active) => (
+                  <DownloadRow
+                    key={`downloading-${active.id}`}
+                    track={active}
+                    progress={progress(active.id)}
+                    onCancel={() => toggleDownload(active)}
+                  />
+                ))}
+              </View>
+            )}
           </View>
         }
         ListEmptyComponent={
-          <EmptyBlock
-            icon={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
-            title="No tracks here yet"
-            body={
-              trackKind === 'favorites'
-                ? 'Save songs from any track menu to see them here.'
-                : trackKind === 'downloads'
-                  ? 'Download songs to listen offline — they will collect here.'
-                  : trackKind === 'top50'
-                  ? 'Play a few songs and your most-played will build up here.'
-                  : trackKind === 'custom'
-                    ? 'Add songs from any track menu with Add to playlist.'
-                    : 'Play some music and it will show up here.'
-            }
-          />
+          activeDownloadCount > 0 ? null : (
+            <EmptyBlock
+              icon={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
+              title="No tracks here yet"
+              body={
+                trackKind === 'favorites'
+                  ? 'Save songs from any track menu to see them here.'
+                  : trackKind === 'downloads'
+                    ? 'Download songs to listen offline — they will collect here.'
+                    : trackKind === 'top50'
+                      ? 'Play a few songs and your most-played will build up here.'
+                      : trackKind === 'custom'
+                        ? 'Add songs from any track menu with Add to playlist.'
+                        : 'Play some music and it will show up here.'
+              }
+            />
+          )
         }
       />
       </Animated.View>
@@ -657,7 +719,18 @@ function TrackListScreen({
   return (
     <ArtworkVisibilityProvider>
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-        <ScreenHeader title={title} subtitle={count > 0 ? `${count} songs` : undefined} />
+        <ScreenHeader
+          title={title}
+          subtitle={
+            trackKind === 'downloads'
+              ? count > 0 || activeDownloadCount > 0
+                ? downloadSummary(count, activeDownloadCount)
+                : undefined
+              : count > 0
+                ? `${count} songs`
+                : undefined
+          }
+        />
         {renderBody()}
         <PlaylistPickerSheet
           track={pickerTrack}
@@ -763,6 +836,21 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     marginTop: spacing.sm,
   },
+  downloadingSection: {
+    alignSelf: 'stretch',
+    gap: spacing.xs,
+    marginTop: spacing.md,
+    paddingTop: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.hairlineSoft,
+  },
+  downloadingLabel: {
+    ...type.label,
+    color: colors.textSecondary,
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    paddingHorizontal: spacing.sm,
+  },
   playAll: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -773,8 +861,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
   },
   playAllLabel: {
-    ...type.bodySm,
-    fontFamily: fonts.bodySemiBold,
+    ...type.bodySemiBold,
     color: colors.accentInk,
   },
   shuffle: {
@@ -789,8 +876,7 @@ const styles = StyleSheet.create({
     borderColor: colors.hairlineSoft,
   },
   shuffleLabel: {
-    ...type.bodySm,
-    fontFamily: fonts.bodySemiBold,
+    ...type.bodySemiBold,
     color: colors.text,
   },
   actionDisabled: {
@@ -817,8 +903,7 @@ const styles = StyleSheet.create({
     borderColor: colors.dangerBorder,
   },
   manageLabel: {
-    ...type.bodySm,
-    fontFamily: fonts.bodySemiBold,
+    ...type.bodySemiBold,
     color: colors.text,
   },
   manageLabelDanger: {
@@ -826,14 +911,13 @@ const styles = StyleSheet.create({
   },
   renameInput: {
     flex: 1,
-    height: 40,
+    height: 44,
     borderRadius: radius.sm,
     paddingHorizontal: spacing.md,
     backgroundColor: colors.glass,
     borderWidth: 1,
     borderColor: colors.hairlineSoft,
     color: colors.text,
-    fontSize: 14,
-    fontFamily: fonts.body,
+    ...type.body,
   },
 });

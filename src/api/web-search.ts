@@ -1,13 +1,12 @@
 /**
- * Free web search for the chat tool — ported from the holiday project's
- * WebSearchTool (no API keys, HTML scraping, per-engine rate limits).
+ * AI-native web search and page extraction powered by Tavily's API, with
+ * keyless Jina/HTML readers as page-read fallbacks.
  *
- * Engines are raced in parallel and the first one with results wins, so a
- * blocked or slow engine never stalls the reply. Startpage/Qwant are kept in
- * the list but disabled: Startpage now serves an anti-bot proof-of-work
- * challenge and Qwant renders its results with JavaScript, so neither can be
- * scraped from plain fetch.
+ * Tavily supports a multi-key ring: up to 5 keys, auto-rotating across rate
+ * limits and monthly quotas so a dead slot never stalls the reply.
  */
+
+import { getKeyRing, saveActiveSlot } from '@/state/api-keys';
 
 export type WebSearchResult = {
   title: string;
@@ -20,6 +19,7 @@ export type WebSearchOutcome = {
   query: string;
   results: WebSearchResult[];
   engine: string | null;
+  directAnswer?: string | null;
 };
 
 export type WebSearchOptions = {
@@ -34,27 +34,17 @@ export type ReadPageOptions = {
   signal?: AbortSignal;
 };
 
-type RateLimit = {
-  maxTokens: number;
-  tokens: number;
-  lastRefill: number;
-  refillInterval: number;
+export type PageRead = {
+  url: string;
+  title: string | null;
+  text: string;
+  via: 'tavily' | 'jina' | 'html';
 };
 
-type Engine = {
-  name: string;
-  buildUrl: (query: string) => string;
-  timeout: number;
-  priority: number;
-  enabled: boolean;
-  rateLimit: RateLimit;
-  parse: (html: string) => WebSearchResult[] | null;
-};
-
+const MAX_PAGE_CHARS = 30_000;
+const JINA_READER = 'https://r.jina.ai/';
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36';
-
-const MAX_SNIPPET_CHARS = 300;
 
 // Search results and page text are reused for a few minutes so a retry or a
 // follow-up question does not re-fetch the same sites.
@@ -82,17 +72,7 @@ function cacheSet<T>(cache: Map<string, CacheEntry<T>>, key: string, value: T): 
 }
 
 const searchCache = new Map<string, CacheEntry<WebSearchOutcome>>();
-
-function rateLimit(maxTokens: number, perMinute: number): RateLimit {
-  return {
-    maxTokens,
-    tokens: maxTokens,
-    lastRefill: Date.now(),
-    refillInterval: 60_000 / perMinute,
-  };
-}
-
-// ── HTML helpers ───────────────────────────────────────────────────────────
+const pageCache = new Map<string, CacheEntry<PageRead>>();
 
 function decodeEntities(value: string): string {
   return value
@@ -108,431 +88,9 @@ function decodeEntities(value: string): string {
     .replace(/&amp;/gi, '&');
 }
 
-function stripHtml(value: string): string {
-  return decodeEntities(
-    value
-      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim(),
-  );
-}
-
-function matchAll(regex: RegExp, text: string): RegExpExecArray[] {
-  const matches: RegExpExecArray[] = [];
-  regex.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(text)) !== null) {
-    matches.push(match);
-    if (match.index === regex.lastIndex) {
-      regex.lastIndex += 1; // never loop on zero-length matches
-    }
-  }
-  return matches;
-}
-
-function attr(tag: string, name: string): string | null {
-  const match = new RegExp(`${name}\\s*=\\s*["']([^"']*)["']`, 'i').exec(tag);
-  return match ? match[1] : null;
-}
-
-function cleanUrl(raw: string): string | null {
-  let url = decodeEntities(raw.trim());
-  if (!url) return null;
-
-  // DuckDuckGo wraps results in //duckduckgo.com/l/?uddg=<encoded target>
-  if (url.includes('uddg=')) {
-    const match = /[?&]uddg=([^&]+)/.exec(url);
-    if (!match) return null;
-    try {
-      url = decodeURIComponent(match[1]);
-    } catch {
-      return null;
-    }
-  }
-
-  if (url.startsWith('//')) url = `https:${url}`;
-  if (!/^https?:\/\//i.test(url)) return null;
-  if (/duckduckgo\.com\/l\//i.test(url)) return null;
-  // DuckDuckGo occasionally appends a Unicode replacement character to a
-  // href; it is never valid in a URL and makes the page read 404.
-  url = url.replace(/[\uFFFD]+/g, '').replace(/%EF%BF%BD/gi, '');
-  return url || null;
-}
-
-function finalize(
-  engineName: string,
-  rows: { title: string; url: string; snippet: string }[],
-): WebSearchResult[] | null {
-  const results: WebSearchResult[] = [];
-  const seen = new Set<string>();
-
-  for (const row of rows) {
-    const url = cleanUrl(row.url);
-    const title = stripHtml(row.title);
-    if (!url || !title || seen.has(url)) continue;
-    seen.add(url);
-    results.push({
-      title,
-      url,
-      snippet: stripHtml(row.snippet).slice(0, MAX_SNIPPET_CHARS),
-      engine: engineName,
-    });
-  }
-
-  return results.length > 0 ? results : null;
-}
-
-// ── Parsers ────────────────────────────────────────────────────────────────
-
-/** lite.duckduckgo.com — rows of result-link anchors + result-snippet cells. */
-function parseDuckDuckGoLite(html: string): WebSearchResult[] | null {
-  const anchors = matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, html).filter((match) =>
-    /result-link/i.test(match[1]),
-  );
-  if (anchors.length === 0) return null;
-
-  const snippets = matchAll(
-    /<td[^>]*class=["'][^"']*result-snippet[^"']*["'][^>]*>([\s\S]*?)<\/td>/gi,
-    html,
-  );
-
-  return finalize(
-    'DuckDuckGo',
-    anchors.map((match, index) => ({
-      title: match[2],
-      url: attr(match[1], 'href') ?? '',
-      snippet: snippets[index]?.[1] ?? '',
-    })),
-  );
-}
-
-/** html.duckduckgo.com — same results, result__a / result__snippet classes. */
-function parseDuckDuckGoHtml(html: string): WebSearchResult[] | null {
-  const anchors = matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, html);
-  const links = anchors.filter((match) => /result__a/i.test(match[1]));
-  if (links.length === 0) return null;
-
-  const snippets = anchors.filter((match) => /result__snippet/i.test(match[1]));
-
-  return finalize(
-    'DuckDuckGo',
-    links.map((match, index) => ({
-      title: match[2],
-      url: attr(match[1], 'href') ?? '',
-      snippet: snippets[index]?.[2] ?? '',
-    })),
-  );
-}
-
-/** bing.com — b_algo blocks with an h2 anchor and a paragraph snippet. */
-function parseBing(html: string): WebSearchResult[] | null {
-  const blocks = matchAll(/<li class="b_algo"[\s\S]*?<\/li>/gi, html);
-  if (blocks.length === 0) return null;
-
-  const rows: { title: string; url: string; snippet: string }[] = [];
-  for (const block of blocks) {
-    const heading = /<h2[^>]*>([\s\S]*?)<\/h2>/i.exec(block[0]);
-    if (!heading) continue;
-    const anchor = /<a\b([^>]*)>([\s\S]*?)<\/a>/i.exec(heading[1]);
-    if (!anchor) continue;
-    const href = attr(anchor[1], 'href');
-    if (!href) continue;
-    const paragraph = /<p[^>]*>([\s\S]*?)<\/p>/i.exec(block[0]);
-    rows.push({
-      title: anchor[2],
-      url: href,
-      snippet: paragraph?.[1] ?? '',
-    });
-  }
-
-  return finalize('Bing', rows);
-}
-
-/** search.yahoo.com — h3 anchors, snippets from the result paragraph. */
-function parseYahoo(html: string): WebSearchResult[] | null {
-  const blocks = matchAll(/<div class="dd algo[\s\S]*?<\/div>\s*<\/div>/gi, html);
-  const scope = blocks.length > 0 ? blocks.map((block) => block[0]) : [html];
-
-  const rows: { title: string; url: string; snippet: string }[] = [];
-  for (const chunk of scope) {
-    const anchor = /<h3[^>]*>[\s\S]*?<a\b([^>]*)>([\s\S]*?)<\/a>[\s\S]*?<\/h3>/i.exec(chunk);
-    if (!anchor) continue;
-    const href = attr(anchor[1], 'href');
-    if (!href) continue;
-    const paragraph = /<p[^>]*>([\s\S]*?)<\/p>/i.exec(chunk);
-    rows.push({
-      title: anchor[2],
-      url: href,
-      snippet: paragraph?.[1] ?? '',
-    });
-  }
-
-  return finalize('Yahoo', rows);
-}
-
-// ── Engines ────────────────────────────────────────────────────────────────
-
-const ENGINES: Engine[] = [
-  {
-    name: 'DuckDuckGo Lite',
-    buildUrl: (query) => `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`,
-    timeout: 8000,
-    priority: 1,
-    enabled: true,
-    rateLimit: rateLimit(10, 20),
-    parse: parseDuckDuckGoLite,
-  },
-  {
-    name: 'DuckDuckGo HTML',
-    buildUrl: (query) => `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`,
-    timeout: 8000,
-    priority: 2,
-    enabled: true,
-    rateLimit: rateLimit(10, 20),
-    parse: parseDuckDuckGoHtml,
-  },
-  {
-    name: 'Yahoo',
-    buildUrl: (query) => `https://search.yahoo.com/search?p=${encodeURIComponent(query)}`,
-    timeout: 10_000,
-    priority: 3,
-    enabled: true,
-    rateLimit: rateLimit(10, 40),
-    parse: parseYahoo,
-  },
-  {
-    name: 'Bing',
-    buildUrl: (query) => `https://www.bing.com/search?q=${encodeURIComponent(query)}`,
-    timeout: 10_000,
-    priority: 4,
-    // Bing increasingly serves ad pages/bot walls to scraped requests; keep it
-    // as a last resort only.
-    enabled: false,
-    rateLimit: rateLimit(10, 30),
-    parse: parseBing,
-  },
-  {
-    name: 'Startpage',
-    buildUrl: (query) => `https://www.startpage.com/do/dsearch?query=${encodeURIComponent(query)}`,
-    timeout: 10_000,
-    priority: 5,
-    // Disabled: now behind an Anubis proof-of-work challenge.
-    enabled: false,
-    rateLimit: rateLimit(10, 30),
-    parse: () => null,
-  },
-  {
-    name: 'Qwant',
-    buildUrl: (query) => `https://www.qwant.com/?q=${encodeURIComponent(query)}`,
-    timeout: 10_000,
-    priority: 6,
-    // Disabled: results are rendered client-side (no results in raw HTML).
-    enabled: false,
-    rateLimit: rateLimit(10, 30),
-    parse: () => null,
-  },
-];
-
-// ── Rate limiting + fetching ───────────────────────────────────────────────
-
-function refill(engine: Engine): void {
-  const now = Date.now();
-  const elapsed = now - engine.rateLimit.lastRefill;
-  const gained = Math.floor(elapsed / engine.rateLimit.refillInterval);
-  if (gained > 0) {
-    engine.rateLimit.tokens = Math.min(
-      engine.rateLimit.maxTokens,
-      engine.rateLimit.tokens + gained,
-    );
-    engine.rateLimit.lastRefill += gained * engine.rateLimit.refillInterval;
-  }
-}
-
-async function waitForToken(engine: Engine): Promise<void> {
-  refill(engine);
-  if (engine.rateLimit.tokens > 0) {
-    engine.rateLimit.tokens -= 1;
-    return;
-  }
-  const wait = Math.max(
-    250,
-    engine.rateLimit.refillInterval - (Date.now() - engine.rateLimit.lastRefill),
-  );
-  await new Promise((resolve) => setTimeout(resolve, wait));
-  refill(engine);
-  engine.rateLimit.tokens = Math.max(0, engine.rateLimit.tokens - 1);
-}
-
-async function fetchHtml(
-  url: string,
-  timeout: number,
-  signal?: AbortSignal,
-): Promise<string | null> {
-  if (signal?.aborted) return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
-  const abort = () => controller.abort();
-  signal?.addEventListener('abort', abort, { once: true });
-  try {
-    const response = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': USER_AGENT,
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9',
-      },
-    });
-    if (!response.ok) return null;
-    return await response.text();
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', abort);
-  }
-}
-
-async function searchWithEngine(
-  query: string,
-  engine: Engine,
-  signal?: AbortSignal,
-): Promise<WebSearchResult[] | null> {
-  const html = await fetchHtml(engine.buildUrl(query), engine.timeout, signal);
-  if (!html) return null;
-  try {
-    return engine.parse(html);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Races every enabled engine and resolves with the first non-empty result.
- * Resolves with null only after every engine has failed or the signal aborts.
- */
-function raceEngines(
-  query: string,
-  signal?: AbortSignal,
-): Promise<{ results: WebSearchResult[]; engine: string } | null> {
-  const engines = ENGINES.filter((engine) => engine.enabled).sort(
-    (a, b) => a.priority - b.priority,
-  );
-
-  return new Promise((resolve) => {
-    let remaining = engines.length;
-    let settled = false;
-
-    const finish = (value: { results: WebSearchResult[]; engine: string } | null) => {
-      if (settled) return;
-      settled = true;
-      signal?.removeEventListener('abort', onAbort);
-      resolve(value);
-    };
-    const onAbort = () => finish(null);
-
-    if (remaining === 0 || signal?.aborted) {
-      finish(null);
-      return;
-    }
-    signal?.addEventListener('abort', onAbort, { once: true });
-
-    for (const engine of engines) {
-      (async () => {
-        try {
-          await waitForToken(engine);
-          if (signal?.aborted) return;
-          const results = await searchWithEngine(query, engine, signal);
-          if (results && results.length > 0) {
-            finish({ results, engine: engine.name });
-          }
-        } catch {
-          // Another engine can still answer.
-        } finally {
-          remaining -= 1;
-          if (remaining === 0) finish(null);
-        }
-      })();
-    }
-  });
-}
-
-/** Search the free engines; never throws — an empty result means "no web". */
-export async function searchWeb(
-  query: string,
-  options: WebSearchOptions = {},
-): Promise<WebSearchOutcome> {
-  const maxResults = Math.min(10, Math.max(1, Math.round(options.maxResults ?? 6)));
-  const trimmed = query.replace(/\s+/g, ' ').trim();
-  if (!trimmed) {
-    return { query: trimmed, results: [], engine: null };
-  }
-
-  const cacheKey = `${trimmed}\u0000${maxResults}`;
-  const cached = cacheGet(searchCache, cacheKey);
-  if (cached) return cached;
-
-  const winner = await raceEngines(trimmed, options.signal);
-  if (!winner) {
-    return { query: trimmed, results: [], engine: null };
-  }
-
-  const seen = new Set<string>();
-  const results = winner.results
-    .filter((result) => {
-      if (seen.has(result.url)) return false;
-      seen.add(result.url);
-      return true;
-    })
-    .slice(0, maxResults);
-
-  const outcome = { query: trimmed, results, engine: winner.engine };
-  if (!options.signal?.aborted) cacheSet(searchCache, cacheKey, outcome);
-  return outcome;
-}
-
-// ── Page reading ───────────────────────────────────────────────────────────
-
-export type PageRead = {
-  url: string;
-  title: string | null;
-  text: string;
-  via: 'jina' | 'html';
-};
-
-const MAX_PAGE_CHARS = 4500;
-const JINA_READER = 'https://r.jina.ai/';
-
-const pageCache = new Map<string, CacheEntry<PageRead>>();
-
-async function fetchText(
-  url: string,
-  timeout: number,
-  headers: Record<string, string>,
-  signal?: AbortSignal,
-): Promise<string | null> {
-  if (signal?.aborted) return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
-  const abort = () => controller.abort();
-  signal?.addEventListener('abort', abort, { once: true });
-  try {
-    const response = await fetch(url, { signal: controller.signal, headers });
-    if (!response.ok) return null;
-    return await response.text();
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', abort);
-  }
-}
-
 function trimPage(text: string): string {
   const clean = text
     .replace(/\r/g, '')
-    // Images are noise in a text-only read; keep links and prose.
     .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
     .replace(/\[\]\([^)]+\)/g, ' ')
     .replace(/[ \t]+/g, ' ')
@@ -543,18 +101,198 @@ function trimPage(text: string): string {
   return `${clean.slice(0, MAX_PAGE_CHARS).trim()}\n\n[…page truncated]`;
 }
 
-/** Jina Reader prefixes the markdown with a Title/URL/Publish metadata block. */
-function parseJina(text: string): { title: string | null; body: string } {
-  const titleMatch = /^Title:\s*(.+)$/m.exec(text);
-  const marker = 'Markdown Content:';
-  const index = text.indexOf(marker);
-  return {
-    title: titleMatch ? titleMatch[1].trim() : null,
-    body: (index >= 0 ? text.slice(index + marker.length) : text).trim(),
-  };
+// ── Tavily key ring helpers ────────────────────────────────────────────────
+
+async function getTavilyKeySlots(): Promise<{ key: string; slot: number }[]> {
+  const ring = await getKeyRing('tavily');
+  const slots = ring.keys
+    .map((key, index) => ({ key: key?.trim() || '', slot: index + 1 }))
+    .filter((entry) => Boolean(entry.key));
+  if (slots.length === 0) return [];
+
+  // Start at the active cursor slot and wrap around
+  const rotated = [
+    ...slots.filter((entry) => entry.slot >= ring.activeSlot),
+    ...slots.filter((entry) => entry.slot < ring.activeSlot),
+  ];
+  const seen = new Set<string>();
+  return rotated.filter((entry) => {
+    if (seen.has(entry.key)) return false;
+    seen.add(entry.key);
+    return true;
+  });
 }
 
-/** Keeps paragraph/list boundaries when stripping a raw HTML page. */
+// ── Tavily client ──────────────────────────────────────────────────────────
+
+type TavilySearchResponse = {
+  answer?: string;
+  query?: string;
+  results?: {
+    title?: string;
+    url?: string;
+    content?: string;
+    score?: number;
+  }[];
+};
+
+type TavilyExtractResponse = {
+  results?: {
+    url?: string;
+    raw_content?: string;
+  }[];
+};
+
+type TavilySearchResult = {
+  ok: boolean;
+  results?: WebSearchResult[];
+  directAnswer?: string | null;
+  status?: number;
+};
+
+async function searchTavily(
+  query: string,
+  key: string,
+  maxResults: number,
+  signal?: AbortSignal,
+): Promise<TavilySearchResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  try {
+    const response = await fetch('https://api.tavily.com/search', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        api_key: key,
+        query,
+        search_depth: 'basic',
+        max_results: maxResults,
+        include_answer: true,
+        include_raw_content: false,
+      }),
+    });
+    if (!response.ok) {
+      return { ok: false, status: response.status };
+    }
+    const data = (await response.json()) as TavilySearchResponse;
+    const items = Array.isArray(data?.results) ? data.results : [];
+    const results: WebSearchResult[] = [];
+    for (const item of items) {
+      const url = item.url?.trim() ?? '';
+      if (!/^https?:\/\//i.test(url)) continue;
+      results.push({
+        title: item.title?.trim() || 'Untitled',
+        url,
+        snippet: (item.content?.trim() ?? '').slice(0, 400),
+        engine: 'Tavily',
+      });
+    }
+    return {
+      ok: true,
+      results,
+      directAnswer: typeof data?.answer === 'string' && data.answer.trim() ? data.answer.trim() : null,
+    };
+  } catch {
+    return { ok: false };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
+async function extractTavily(
+  url: string,
+  key: string,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; content?: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  try {
+    const response = await fetch('https://api.tavily.com/extract', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        api_key: key,
+        urls: [url],
+      }),
+    });
+    if (!response.ok) {
+      return { ok: false };
+    }
+    const data = (await response.json()) as TavilyExtractResponse;
+    const rawContent = data?.results?.[0]?.raw_content;
+    const content = typeof rawContent === 'string' && rawContent.trim().length > 50
+      ? rawContent.trim()
+      : undefined;
+    return { ok: true, content };
+  } catch {
+    return { ok: false };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
+// ── Web search entry point ─────────────────────────────────────────────────
+
+/**
+ * Searches the web via the Tavily key ring (multi-key rotation across up to
+ * 5 slots). Returns an empty outcome when every slot fails or none are set.
+ */
+export async function searchWeb(
+  query: string,
+  options: WebSearchOptions = {},
+): Promise<WebSearchOutcome> {
+  const maxResults = Math.min(10, Math.max(1, Math.round(options.maxResults ?? 6)));
+  const trimmed = query.replace(/\s+/g, ' ').trim();
+  if (!trimmed) {
+    return { query: trimmed, results: [], engine: null, directAnswer: null };
+  }
+
+  const cacheKey = `${trimmed}\u0000${maxResults}`;
+  const cached = cacheGet(searchCache, cacheKey);
+  if (cached) return cached;
+
+  // 1. Try Tavily key ring (multi-key with automatic slot rotation)
+  const tavilySlots = await getTavilyKeySlots();
+  for (const { key, slot } of tavilySlots) {
+    if (options.signal?.aborted) break;
+    const outcome = await searchTavily(trimmed, key, maxResults, options.signal);
+    if (outcome.ok) {
+      saveActiveSlot('tavily', slot).catch(() => undefined);
+      if (outcome.results && outcome.results.length > 0) {
+        const result: WebSearchOutcome = {
+          query: trimmed,
+          results: outcome.results.slice(0, maxResults),
+          engine: 'Tavily',
+          directAnswer: outcome.directAnswer,
+        };
+        if (!options.signal?.aborted) cacheSet(searchCache, cacheKey, result);
+        return result;
+      }
+      // Valid query returned 0 results; stop rotating and report no results
+      break;
+    }
+    // Key failed (rate limit / quota / error); loop rotates to next key slot
+  }
+
+  return { query: trimmed, results: [], engine: null, directAnswer: null };
+}
+
+// ── Page reading entry point ───────────────────────────────────────────────
+
 function htmlToText(html: string): string {
   return decodeEntities(
     html
@@ -571,10 +309,59 @@ function htmlToText(html: string): string {
   );
 }
 
+async function fetchRawHtml(url: string, signal?: AbortSignal): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    if (!response.ok) return null;
+    return await response.text();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
+async function fetchJinaReader(url: string, signal?: AbortSignal): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  try {
+    const response = await fetch(`${JINA_READER}${url}`, {
+      signal: controller.signal,
+      headers: {
+        Accept: 'text/plain',
+        'X-Return-Format': 'markdown',
+      },
+    });
+    if (!response.ok) return null;
+    const text = await response.text();
+    const marker = 'Markdown Content:';
+    const index = text.indexOf(marker);
+    return (index >= 0 ? text.slice(index + marker.length) : text).trim();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
 /**
- * Reads a page as clean text. Jina Reader is free and keyless, so it is tried
- * first; if it fails or is rate-limited, the page is fetched directly and its
- * HTML is stripped here. Returns null only when both routes fail.
+ * Reads a web page as clean text using Tavily Extract (with key rotation)
+ * or the keyless Jina/HTML reader fallbacks.
  */
 export async function readPage(
   rawUrl: string,
@@ -586,74 +373,56 @@ export async function readPage(
   const cached = cacheGet(pageCache, url);
   if (cached) return cached;
 
-  // Target the page's main content so site menus don't eat the character
-  // budget. Wikipedia's <main> is a language-link list, so it gets its own
-  // content selector.
-  const targeted = await readWithJina(url, jinaSelector(url), 120, options.signal);
-  if (targeted) {
-    cacheSet(pageCache, url, targeted);
-    return targeted;
+  // 1. Tavily extract API across key ring
+  const tavilySlots = await getTavilyKeySlots();
+  for (const { key, slot } of tavilySlots) {
+    if (options.signal?.aborted) break;
+    const outcome = await extractTavily(url, key, options.signal);
+    if (outcome.ok && outcome.content) {
+      saveActiveSlot('tavily', slot).catch(() => undefined);
+      const page: PageRead = {
+        url,
+        title: null,
+        text: trimPage(outcome.content),
+        via: 'tavily',
+      };
+      cacheSet(pageCache, url, page);
+      return page;
+    }
+    if (outcome.ok && !outcome.content) {
+      break;
+    }
   }
-  if (options.signal?.aborted) return null;
 
-  // Some sites have no <main>; fall back to the full reader output.
-  const bare = await readWithJina(url, null, 400, options.signal);
-  if (bare) {
-    cacheSet(pageCache, url, bare);
-    return bare;
+  // 2. Keyless fallback reader for user-provided URLs
+  const jinaText = await fetchJinaReader(url, options.signal);
+  if (jinaText && jinaText.length > 80) {
+    const page: PageRead = {
+      url,
+      title: null,
+      text: trimPage(jinaText),
+      via: 'jina',
+    };
+    cacheSet(pageCache, url, page);
+    return page;
   }
-  if (options.signal?.aborted) return null;
 
-  const html = await fetchText(
-    url,
-    15_000,
-    {
-      'User-Agent': USER_AGENT,
-      Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'en-US,en;q=0.9',
-    },
-    options.signal,
-  );
-  if (!html) return null;
+  // 3. Raw HTML fallback
+  const html = await fetchRawHtml(url, options.signal);
+  if (html) {
+    const text = trimPage(htmlToText(html));
+    if (text.length > 80) {
+      const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+      const page: PageRead = {
+        url,
+        title: titleMatch ? decodeEntities(titleMatch[1].trim()) : null,
+        text,
+        via: 'html',
+      };
+      cacheSet(pageCache, url, page);
+      return page;
+    }
+  }
 
-  const text = trimPage(htmlToText(html));
-  if (text.length < 80) return null;
-
-  const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-  const page: PageRead = {
-    url,
-    title: titleMatch ? stripHtml(titleMatch[1]) || null : null,
-    text,
-    via: 'html',
-  };
-  cacheSet(pageCache, url, page);
-  return page;
-}
-
-function jinaSelector(url: string): string {
-  const host = /^https?:\/\/([^/]+)/i.exec(url)?.[1] ?? '';
-  if (/(^|\.)wikipedia\.org$/i.test(host)) return '#mw-content-text';
-  return 'main';
-}
-
-async function readWithJina(
-  url: string,
-  selector: string | null,
-  minChars: number,
-  signal?: AbortSignal,
-): Promise<PageRead | null> {
-  const headers: Record<string, string> = {
-    Accept: 'text/plain',
-    'X-Return-Format': 'markdown',
-  };
-  if (selector) headers['X-Target-Selector'] = selector;
-
-  const raw = await fetchText(`${JINA_READER}${url}`, 20_000, headers, signal);
-  if (!raw) return null;
-
-  const parsed = parseJina(raw);
-  const body = trimPage(parsed.body);
-  if (body.length < minChars) return null;
-
-  return { url, title: parsed.title, text: body, via: 'jina' };
+  return null;
 }

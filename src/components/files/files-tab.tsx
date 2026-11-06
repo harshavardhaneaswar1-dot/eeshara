@@ -1,0 +1,494 @@
+import { router } from 'expo-router';
+import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+    AppState,
+    RefreshControl,
+    SectionList,
+    StyleSheet,
+    Text,
+    View,
+} from 'react-native';
+
+import { EmptyBlock } from '@/components/home/empty-block';
+import { SkeletonRows } from '@/components/home/skeleton-shelf';
+import { PressableScale } from '@/components/pressable-scale';
+import { colors, control, layout, radius, spacing, type } from '@/constants/tokens';
+import {
+    fileKind,
+    isFileAccessGranted,
+    listRecentFiles,
+    openFileAccessSettings,
+    recentFilesSupport,
+    type FileKind,
+    type RecentFile,
+} from '@/state/recent-files';
+import { createSampleFiles } from './sample-files';
+
+type LoadMode = 'initial' | 'refresh' | 'silent';
+
+type FileVisual = {
+  icon: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
+  tint: string;
+  background: string;
+};
+
+const SECTION_ORDER = ['Today', 'Yesterday', 'Earlier this week', 'Older'] as const;
+
+function startOfDay(ms: number): number {
+  const date = new Date(ms);
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+function dayLabel(ms: number): string {
+  const today = startOfDay(Date.now());
+  const day = startOfDay(ms);
+  if (day >= today) return 'Today';
+  if (day >= today - 24 * 60 * 60 * 1000) return 'Yesterday';
+  if (day >= today - 7 * 24 * 60 * 60 * 1000) return 'Earlier this week';
+  return 'Older';
+}
+
+function formatWhen(ms: number): string {
+  if (!ms) return 'Unknown date';
+  const date = new Date(ms);
+  const now = new Date();
+  if (startOfDay(ms) === startOfDay(now.getTime())) {
+    return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  }
+  return date.toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',
+  });
+}
+
+function formatSize(bytes: number): string {
+  if (bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function visualFor(kind: FileKind): FileVisual {
+  switch (kind) {
+    case 'pdf':
+      return {
+        icon: { ios: 'doc.richtext', android: 'picture_as_pdf', web: 'picture_as_pdf' },
+        tint: colors.ytRed,
+        background: colors.ytSoft,
+      };
+    case 'sheet':
+      return {
+        icon: { ios: 'tablecells', android: 'table_chart', web: 'table_chart' },
+        tint: colors.success,
+        background: colors.successSoft,
+      };
+    default:
+      return {
+        icon: { ios: 'doc.text', android: 'description', web: 'description' },
+        tint: colors.accent,
+        background: colors.accentFaint,
+      };
+  }
+}
+
+function openFile(file: RecentFile) {
+  router.push({
+    pathname: '/file-viewer',
+    params: {
+      uri: file.uri,
+      name: file.name,
+      size: String(file.size),
+      modifiedAt: String(file.modifiedAt),
+    },
+  });
+}
+
+export function FilesTab() {
+  // TEMP fixtures (see sample-files.ts): dev-only in-memory text files.
+  const [samples] = useState(createSampleFiles);
+  const [granted, setGranted] = useState(() => isFileAccessGranted());
+  const [files, setFiles] = useState<RecentFile[]>([]);
+  const [loading, setLoading] = useState(() => isFileAccessGranted());
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async (mode: LoadMode = 'initial') => {
+    // Let the mount effect yield first; every setState below then happens
+    // asynchronously instead of cascading during the effect itself.
+    await Promise.resolve();
+    const access = isFileAccessGranted();
+    setGranted(access);
+
+    if (!access) {
+      setFiles([]);
+      setLoading(false);
+      setRefreshing(false);
+      setError(null);
+      return;
+    }
+
+    if (mode === 'initial') setLoading(true);
+    if (mode === 'refresh') setRefreshing(true);
+
+    try {
+      const next = await listRecentFiles(150);
+      setFiles(next);
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not read recent files.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    // Defer the first read one tick: the list load starts asynchronously and
+    // should not cascade state updates during the mount effect.
+    const timer = setTimeout(() => {
+      void load('initial');
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [load]);
+
+  // The system settings screen is a separate app: reload when the user comes
+  // back so granting access does not require leaving and re-entering the tab.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void load('silent');
+    });
+    return () => subscription.remove();
+  }, [load]);
+
+  // TEMP fixtures win over real entries at the top of the list, deduped by URI
+  // so a sample appearing in MediaStore twice can never render twice.
+  const displayFiles = useMemo(() => {
+    if (samples.length === 0) return files;
+    const seen = new Set(samples.map((sample) => sample.uri));
+    return [...samples, ...files.filter((file) => !seen.has(file.uri))];
+  }, [files, samples]);
+
+  const sections = useMemo(() => {
+    const buckets = new Map<string, RecentFile[]>();
+    for (const file of displayFiles) {
+      const label = dayLabel(file.modifiedAt);
+      const bucket = buckets.get(label);
+      if (bucket) bucket.push(file);
+      else buckets.set(label, [file]);
+    }
+    return SECTION_ORDER.filter((label) => buckets.has(label)).map((label) => ({
+      title: label,
+      data: buckets.get(label) ?? [],
+    }));
+  }, [displayFiles]);
+
+  const support = recentFilesSupport();
+  if (support !== 'ready' && samples.length === 0) {
+    const copy =
+      support === 'android-only'
+        ? {
+            icon: { ios: 'iphone', android: 'phone_android', web: 'phone_android' } as const,
+            title: 'Android only',
+            body: 'Recent files are read from Android storage. This screen is available in the Android build of Eeshara.',
+          }
+        : support === 'android-version'
+          ? {
+              icon: { ios: 'arrow.down.circle', android: 'system_update', web: 'system_update' } as const,
+              title: 'Android 11 required',
+              body: 'Automatic recent files need the “All files access” permission, which Android added in version 11.',
+            }
+          : {
+              icon: { ios: 'wrench.and.screwdriver', android: 'build', web: 'build' } as const,
+              title: 'Rebuild needed',
+              body: "This build doesn't include the file reader yet. Rebuild the Android app to turn on recent files.",
+            };
+    return (
+      <View style={styles.center}>
+        <EmptyBlock icon={copy.icon} title={copy.title} body={copy.body} />
+      </View>
+    );
+  }
+
+  if (!granted && samples.length === 0) {
+    return (
+      <View style={styles.center}>
+        <View style={styles.permissionCard}>
+          <View style={styles.permissionIcon}>
+            <SymbolView
+              name={{ ios: 'folder.badge.gearshape', android: 'folder_open', web: 'folder_open' }}
+              size={28}
+              tintColor={colors.accent}
+            />
+          </View>
+          <Text style={styles.permissionTitle}>Show recent files</Text>
+          <Text style={styles.permissionBody}>
+            Eeshara needs “All files access” once, so this page can list your recent PDFs,
+            spreadsheets and text files automatically. Nothing is uploaded.
+          </Text>
+          <PressableScale
+            onPress={openFileAccessSettings}
+            style={styles.permissionButton}
+            accessibilityRole="button"
+            accessibilityLabel="Open Android file access settings">
+            <Text style={styles.permissionButtonLabel}>Allow access</Text>
+          </PressableScale>
+          <PressableScale
+            onPress={() => void load('refresh')}
+            style={styles.permissionRetry}
+            accessibilityRole="button"
+            accessibilityLabel="Refresh after allowing access">
+            <SymbolView
+              name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }}
+              size={15}
+              tintColor={colors.textSecondary}
+            />
+            <Text style={styles.permissionRetryLabel}>I already allowed it</Text>
+          </PressableScale>
+        </View>
+      </View>
+    );
+  }
+
+  if (loading && samples.length === 0) {
+    return (
+      <View style={styles.skeletonHost}>
+        <SkeletonRows count={6} />
+      </View>
+    );
+  }
+
+  if (error && samples.length === 0) {
+    return (
+      <View style={styles.center}>
+        <EmptyBlock
+          icon={{ ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' }}
+          title="Could not read files"
+          body={error}
+          actionLabel="Try again"
+          onAction={() => void load('refresh')}
+          tone="danger"
+        />
+      </View>
+    );
+  }
+
+  if (displayFiles.length === 0) {
+    return (
+      <SectionList
+        sections={[]}
+        contentContainerStyle={styles.emptyContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void load('refresh')}
+            tintColor={colors.accent}
+            colors={[colors.accent]}
+            progressBackgroundColor={colors.surfaceRaised}
+          />
+        }
+        ListEmptyComponent={
+          <EmptyBlock
+            icon={{ ios: 'doc.text.magnifyingglass', android: 'description', web: 'description' }}
+            title="No documents yet"
+            body="PDFs, Excel sheets, CSV and text files you download will appear here automatically."
+            actionLabel="Refresh"
+            onAction={() => void load('refresh')}
+          />
+        }
+      />
+    );
+  }
+
+  return (
+    <SectionList
+      sections={sections}
+      keyExtractor={(item) => item.uri}
+      showsVerticalScrollIndicator={false}
+      stickySectionHeadersEnabled={false}
+      contentContainerStyle={styles.content}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => void load('refresh')}
+          tintColor={colors.accent}
+          colors={[colors.accent]}
+          progressBackgroundColor={colors.surfaceRaised}
+        />
+      }
+      ListHeaderComponent={
+        <View style={styles.listHeader}>
+          <Text style={styles.listHeaderTitle}>Recent files</Text>
+          <Text style={styles.listHeaderCount}>
+            {displayFiles.length} {displayFiles.length === 1 ? 'file' : 'files'}
+          </Text>
+        </View>
+      }
+      renderSectionHeader={({ section }) => (
+        <Text style={styles.sectionTitle}>{section.title}</Text>
+      )}
+      renderItem={({ item }) => {
+        const visual = visualFor(fileKind(item.name));
+        const meta = [item.folder, formatSize(item.size), formatWhen(item.modifiedAt)]
+          .filter(Boolean)
+          .join(' · ');
+        return (
+          <PressableScale
+            onPress={() => openFile(item)}
+            style={styles.row}
+            accessibilityRole="button"
+            accessibilityLabel={`Open ${item.name}`}>
+            <View style={[styles.fileIcon, { backgroundColor: visual.background }]}>
+              <SymbolView name={visual.icon} size={22} tintColor={visual.tint} />
+            </View>
+            <View style={styles.rowText}>
+              <Text numberOfLines={1} style={styles.fileName}>
+                {item.name}
+              </Text>
+              <Text numberOfLines={1} style={styles.fileMeta}>
+                {meta}
+              </Text>
+            </View>
+            <SymbolView
+              name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+              size={18}
+              tintColor={colors.textSecondary}
+            />
+          </PressableScale>
+        );
+      }}
+      ItemSeparatorComponent={() => <View style={styles.separator} />}
+    />
+  );
+}
+
+const styles = StyleSheet.create({
+  center: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingBottom: spacing.lg,
+  },
+  permissionCard: {
+    alignItems: 'center',
+    gap: spacing.sm,
+    padding: spacing.xl,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  permissionIcon: {
+    width: 62,
+    height: 62,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accentFaint,
+    borderWidth: 1,
+    borderColor: colors.accentLine,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.xs,
+  },
+  permissionTitle: {
+    ...type.display,
+    color: colors.text,
+    textAlign: 'center',
+  },
+  permissionBody: {
+    ...type.body,
+    color: colors.textSecondary,
+    textAlign: 'center',
+  },
+  permissionButton: {
+    marginTop: spacing.sm,
+    height: control.md,
+    paddingHorizontal: spacing.xl,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  permissionButtonLabel: {
+    ...type.button,
+    color: colors.accentInk,
+  },
+  permissionRetry: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
+    minHeight: control.md,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+  },
+  permissionRetryLabel: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+  },
+  skeletonHost: {
+    paddingTop: spacing.md,
+    paddingHorizontal: spacing.md,
+  },
+  content: {
+    paddingTop: spacing.xs,
+    paddingBottom: layout.miniPlayer + spacing.xxl,
+  },
+  emptyContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingBottom: layout.miniPlayer + spacing.xxl,
+  },
+  listHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    paddingBottom: spacing.xs,
+  },
+  listHeaderTitle: {
+    ...type.heading,
+    color: colors.text,
+  },
+  listHeaderCount: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+  },
+  sectionTitle: {
+    ...type.overline,
+    color: colors.textSecondary,
+    textTransform: 'uppercase',
+    marginTop: spacing.lg,
+    marginBottom: spacing.sm,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  fileIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowText: {
+    flex: 1,
+    gap: 3,
+  },
+  fileName: {
+    ...type.bodyMedium,
+    color: colors.text,
+  },
+  fileMeta: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+  },
+  separator: {
+    height: spacing.sm,
+  },
+});

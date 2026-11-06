@@ -1,6 +1,13 @@
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FlatList, RefreshControl, StyleSheet, View, type ListRenderItemInfo } from 'react-native';
+import {
+  FlatList,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  View,
+  type ListRenderItemInfo,
+} from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -12,6 +19,7 @@ import { SkeletonGrid } from '@/components/home/skeleton-shelf';
 import { ScreenHeader } from '@/components/screen-header';
 import { colors, motion, spacing, type } from '@/constants/tokens';
 import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
+import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import { haptics } from '@/utils/haptics';
 import { useArtworkReporter } from '@/utils/visible-artwork';
 
@@ -25,28 +33,49 @@ type ChartsState = {
 
 export default function ChartsScreen() {
   useClearImagesOnBlur();
+  const bottomInset = useMiniPlayerInset();
   const chartArt = useArtworkReporter<ChartRef>((item) => chartToCard(item).artwork);
   const [state, setState] = useState<ChartsState>({ key: '', charts: [], error: null });
   const [retryToken, setRetryToken] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  // The card takes an explicit width instead of flexing, so the grid measures
+  // its own frame once and fills both columns edge to edge.
+  const [cardWidth, setCardWidth] = useState(0);
   const key = `${retryToken}`;
   const seqRef = useRef(0);
 
+  // Reused by the initial load and by pull-to-refresh. Both write against the
+  // current `key`, so a refresh updates the mounted grid in place instead of
+  // remounting the skeleton — which is what lets the native spinner show.
+  const runFetch = useCallback(
+    (force: boolean) => {
+      const seq = ++seqRef.current;
+      return getCharts(force)
+        .then((items) => {
+          if (seq === seqRef.current) setState({ key, charts: items, error: null });
+        })
+        .catch((err: unknown) => {
+          if (seq === seqRef.current) {
+            setState({
+              key,
+              charts: [],
+              error: err instanceof Error ? err.message : 'Could not load charts.',
+            });
+          }
+        });
+    },
+    [key],
+  );
+
   useEffect(() => {
-    const seq = ++seqRef.current;
-    let cancelled = false;
-    getCharts(retryToken > 0)
-      .then((items) => {
-        if (!cancelled && seq === seqRef.current) setState({ key, charts: items, error: null });
-      })
-      .catch((err: unknown) => {
-        if (!cancelled && seq === seqRef.current) {
-          setState({ key, charts: [], error: err instanceof Error ? err.message : 'Could not load charts.' });
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [retryToken, key]);
+    void runFetch(retryToken > 0);
+  }, [runFetch, retryToken]);
+
+  const refresh = useCallback(() => {
+    haptics.light();
+    setRefreshing(true);
+    void runFetch(true).finally(() => setRefreshing(false));
+  }, [runFetch]);
 
   const resolved = state.key === key;
   const status: Status = resolved ? (state.error ? 'error' : 'ready') : 'loading';
@@ -67,69 +96,106 @@ export default function ChartsScreen() {
   return (
     <ArtworkVisibilityProvider>
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-        <ScreenHeader title="Top charts" backLabel="Back to home" onBack={close} />
+        <ScreenHeader
+          title="Top charts"
+          subtitle="What's moving right now"
+          backLabel="Back to home"
+          onBack={close}
+        />
 
-      {status === 'loading' && (
-        <Animated.View key="loading" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
-          <View style={styles.scrollContent}>
-            <SkeletonGrid count={6} />
-          </View>
-        </Animated.View>
-      )}
+        {status === 'loading' && (
+          <Animated.View key="loading" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
+            <View style={styles.loadingContent}>
+              <SkeletonGrid count={6} />
+            </View>
+          </Animated.View>
+        )}
 
-      {status === 'error' && (
-        <Animated.View key="error" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
-          <View style={styles.centered}>
-            <EmptyBlock
-              tone="danger"
-              icon={{ ios: 'chart.bar', android: 'insert_chart', web: 'insert_chart' }}
-              title="Charts unavailable"
-              body={state.error ?? 'Something went wrong.'}
-              actionLabel="Try again"
-              onAction={() => setRetryToken((token) => token + 1)}
+        {status === 'error' && (
+          <Animated.View key="error" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
+            <View style={styles.centered}>
+              <View style={styles.emptyWrap}>
+                <EmptyBlock
+                  tone="danger"
+                  icon={{ ios: 'chart.bar', android: 'insert_chart', web: 'insert_chart' }}
+                  title="Charts unavailable"
+                  body={state.error ?? 'Something went wrong.'}
+                  actionLabel="Try again"
+                  onAction={() => setRetryToken((token) => token + 1)}
+                />
+              </View>
+            </View>
+          </Animated.View>
+        )}
+
+        {status === 'ready' && (
+          <Animated.View key="ready" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
+            <FlatList
+              data={charts}
+              keyExtractor={(item) => item.id}
+              numColumns={2}
+              columnWrapperStyle={styles.column}
+              contentContainerStyle={[
+                styles.gridContent,
+                { paddingBottom: spacing.xxl + bottomInset },
+                charts.length === 0 && styles.gridContentEmpty,
+              ]}
+              showsVerticalScrollIndicator={false}
+              viewabilityConfig={chartArt.viewabilityConfig}
+              onViewableItemsChanged={chartArt.onViewableItemsChanged}
+              ListHeaderComponent={
+                charts.length > 0 ? (
+                  <View style={styles.listHeader}>
+                    <Text style={styles.listTitle} accessibilityRole="header">
+                      Trending now
+                    </Text>
+                    <Text style={styles.listCount}>
+                      {charts.length} {charts.length === 1 ? 'chart' : 'charts'}
+                    </Text>
+                  </View>
+                ) : null
+              }
+              refreshControl={
+                <RefreshControl
+                  refreshing={refreshing}
+                  onRefresh={refresh}
+                  tintColor={colors.accent}
+                  colors={[colors.accent]}
+                />
+              }
+              renderItem={({ item }: ListRenderItemInfo<ChartRef>) => {
+                const card: MediaCard = chartToCard(item);
+                return (
+                  <MediaSquareCard
+                    item={card}
+                    width={cardWidth || undefined}
+                    onPress={() => openChart(card)}
+                  />
+                );
+              }}
+              onLayout={(event) => {
+                // onLayout measures the list's own frame; the grid is inset by
+                // gridContent's horizontal padding, so both gutters and the
+                // column gap come off before halving for two columns.
+                const width =
+                  event.nativeEvent.layout.width - spacing.lg * 2 - spacing.md;
+                const next = Math.max(Math.floor(width / 2), 120);
+                if (Math.abs(next - cardWidth) > 1) setCardWidth(next);
+              }}
+              ListEmptyComponent={
+                <View style={styles.emptyWrap}>
+                  <EmptyBlock
+                    icon={{ ios: 'chart.bar', android: 'insert_chart', web: 'insert_chart' }}
+                    title="No charts yet"
+                    body="Charts haven't loaded for your region."
+                    actionLabel="Try again"
+                    onAction={() => setRetryToken((token) => token + 1)}
+                  />
+                </View>
+              }
             />
-          </View>
-        </Animated.View>
-      )}
-
-      {status === 'ready' && (
-        <Animated.View key="ready" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
-          <FlatList
-            data={charts}
-            keyExtractor={(item) => item.id}
-            numColumns={2}
-            columnWrapperStyle={styles.column}
-            contentContainerStyle={styles.gridContent}
-            showsVerticalScrollIndicator={false}
-            viewabilityConfig={chartArt.viewabilityConfig}
-            onViewableItemsChanged={chartArt.onViewableItemsChanged}
-            refreshControl={
-              <RefreshControl
-                refreshing={false}
-                onRefresh={() => {
-                  haptics.light();
-                  setRetryToken((t) => t + 1);
-                }}
-                tintColor={colors.accent}
-                colors={[colors.accent]}
-              />
-            }
-            renderItem={({ item }: ListRenderItemInfo<ChartRef>) => {
-              const card: MediaCard = chartToCard(item);
-              return <MediaSquareCard item={card} onPress={() => openChart(card)} />;
-            }}
-            ListEmptyComponent={
-              <EmptyBlock
-                icon={{ ios: 'chart.bar', android: 'insert_chart', web: 'insert_chart' }}
-                title="No charts yet"
-                body="Charts haven't loaded for your region."
-                actionLabel="Try again"
-                onAction={() => setRetryToken((token) => token + 1)}
-              />
-            }
-          />
-        </Animated.View>
-      )}
+          </Animated.View>
+        )}
       </SafeAreaView>
     </ArtworkVisibilityProvider>
   );
@@ -145,23 +211,45 @@ const styles = StyleSheet.create({
   },
   centered: {
     flex: 1,
+    alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
-    gap: spacing.md,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.xl,
   },
-  centeredText: {
-    ...type.bodySm,
-    color: colors.textSecondary,
-    textAlign: 'center',
+  emptyWrap: {
+    width: '100%',
+    maxWidth: 420,
   },
-  scrollContent: {
+  loadingContent: {
     paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
     paddingBottom: spacing.xxl,
+  },
+  listHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    marginBottom: spacing.md,
+    paddingTop: spacing.xs,
+  },
+  listTitle: {
+    ...type.heading,
+    color: colors.text,
+  },
+  listCount: {
+    ...type.caption,
+    color: colors.textSecondary,
   },
   gridContent: {
     paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
     paddingBottom: spacing.xxl,
     gap: spacing.lg,
+  },
+  gridContentEmpty: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingTop: spacing.sm,
   },
   column: {
     gap: spacing.md,

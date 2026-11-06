@@ -8,10 +8,9 @@ import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
 import { colors, fonts, radius, shadow, spacing, type } from '@/constants/tokens';
-import { rowArtwork, thumbArtwork } from '@/utils/thumb-artwork';
+import { thumbArtwork } from '@/utils/thumb-artwork';
 
 export const SQUARE_CARD_WIDTH = 132;
-export const BANNER_HEIGHT = 168;
 
 type CardProps = {
   onPress: () => void;
@@ -45,8 +44,7 @@ export function MediaSquareCard({
   item,
   onPress,
   width = SQUARE_CARD_WIDTH,
-  artSize = 'thumb',
-}: { item: MediaCard; width?: number; artSize?: 'thumb' | 'row' } & CardProps) {
+}: { item: MediaCard; width?: number } & CardProps) {
   return (
     <PressableScale
       onPress={onPress}
@@ -56,7 +54,6 @@ export function MediaSquareCard({
       <Art
         uri={item.artwork}
         style={[styles.squareArt, { width, height: width }]}
-        size={artSize}
       />
       <Text numberOfLines={2} style={styles.title}>
         {item.title}
@@ -68,63 +65,7 @@ export function MediaSquareCard({
   );
 }
 
-export function MediaBannerCard({
-  item,
-  width,
-  onPress,
-}: { item: MediaCard; width: number } & CardProps) {
-  const artwork = useVisibleArtwork(item.artwork);
-  return (
-    <PressableScale
-      onPress={onPress}
-      style={[styles.banner, { width }]}
-      accessibilityRole="button"
-      accessibilityLabel={`${item.title}, ${item.subtitle}`}>
-      {artwork ? (
-        <Image
-          source={{ uri: artwork }}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          transition={200}
-          cachePolicy="disk"
-          recyclingKey={item.id}
-        />
-      ) : null}
-      <View style={styles.bannerScrim} />
-      <View style={styles.bannerBody}>
-        <View style={styles.bannerBadge}>
-          <SymbolView
-            name={{ ios: 'music.note.list', android: 'queue_music', web: 'queue_music' }}
-            size={12}
-            tintColor={colors.accent}
-          />
-          <Text style={styles.bannerBadgeText}>
-            {item.kind === 'song' ? 'Single' : item.kind === 'album' ? 'Album' : 'Chart'}
-          </Text>
-        </View>
-        <View>
-          <Text numberOfLines={2} style={styles.bannerTitle}>
-            {item.title}
-          </Text>
-          <Text numberOfLines={1} style={styles.bannerSubtitle}>
-            {item.subtitle}
-          </Text>
-        </View>
-      </View>
-    </PressableScale>
-  );
-}
-
-function Art({
-  uri,
-  style,
-  size = 'thumb',
-}: {
-  uri?: string;
-  style: StyleProp<ViewStyle>;
-  /** 'thumb' = card-size, 'row' = small row (both request 150px now). */
-  size?: 'thumb' | 'row';
-}) {
+function Art({ uri, style }: { uri?: string; style: StyleProp<ViewStyle> }) {
   const visibleUri = useVisibleArtwork(uri);
   if (!visibleUri) {
     return (
@@ -139,7 +80,7 @@ function Art({
   }
   return (
     <Image
-      source={{ uri: size === 'row' ? rowArtwork(visibleUri) : thumbArtwork(visibleUri) }}
+      source={{ uri: thumbArtwork(visibleUri) }}
       style={style as StyleProp<ImageStyle>}
       contentFit="cover"
       transition={150}
@@ -182,57 +123,5 @@ const styles = StyleSheet.create({
   subtitle: {
     ...type.bodySm,
     color: colors.textSecondary,
-  },
-  banner: {
-    height: BANNER_HEIGHT,
-    borderRadius: radius.md,
-    overflow: 'hidden',
-    backgroundColor: colors.surfaceRaised,
-    borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    justifyContent: 'flex-end',
-  },
-  bannerScrim: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: colors.scrimFaint,
-  },
-  bannerBody: {
-    gap: spacing.sm,
-    padding: spacing.lg,
-  },
-  bannerBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    alignSelf: 'flex-start',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radius.pill,
-    backgroundColor: colors.glassStrong,
-    borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-  },
-  bannerBadgeText: {
-    ...type.label,
-    color: colors.accent,
-  },
-  bannerTitle: {
-    ...type.display,
-    color: colors.text,
-    textShadowColor: colors.scrim,
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 6,
-  },
-  bannerSubtitle: {
-    ...type.bodySm,
-    color: colors.textSecondary,
-    marginTop: 2,
-    textShadowColor: colors.scrim,
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 4,
   },
 });

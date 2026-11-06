@@ -11,7 +11,7 @@ import { TrackMenuButton, type MenuOption } from '@/components/track-menu-button
 import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
-export const TRACK_ROW_HEIGHT = 64;
+const TRACK_ROW_HEIGHT = 64;
 
 type TrackRowProps = {
   track: Track;
@@ -25,6 +25,8 @@ type TrackRowProps = {
   onPlayNext?: (track: Track) => void;
   onAddToQueue?: (track: Track) => void;
   onAddToPlaylist?: (track: Track) => void;
+  /** Adds a destructive "Remove download" entry - only pass for saved offline tracks. */
+  onRemoveDownload?: (track: Track) => void;
 };
 
 function TrackRowImpl({
@@ -33,9 +35,10 @@ function TrackRowImpl({
   onPlayNext,
   onAddToQueue,
   onAddToPlaylist,
+  onRemoveDownload,
 }: TrackRowProps) {
   const isYoutube = track.source === 'youtube';
-  const showMenu = Boolean(onPlayNext || onAddToQueue || onAddToPlaylist);
+  const showMenu = Boolean(onPlayNext || onAddToQueue || onAddToPlaylist || onRemoveDownload);
   const artwork = useVisibleArtwork(track.artwork ? rowArtwork(track.artwork) : undefined);
 
   const menuOptions = useMemo<MenuOption[]>(() => {
@@ -65,8 +68,17 @@ function TrackRowImpl({
         onSelect: () => onAddToPlaylist(track),
       });
     }
+    if (onRemoveDownload) {
+      options.push({
+        key: 'remove-download',
+        label: 'Remove download',
+        icon: { ios: 'trash', android: 'delete', web: 'delete' },
+        tone: 'danger',
+        onSelect: () => onRemoveDownload(track),
+      });
+    }
     return options;
-  }, [showMenu, onPlayNext, onAddToQueue, onAddToPlaylist, track]);
+  }, [showMenu, onPlayNext, onAddToQueue, onAddToPlaylist, onRemoveDownload, track]);
 
   return (
     <View style={styles.rowWrap}>
@@ -103,11 +115,17 @@ function TrackRowImpl({
           </Text>
         </View>
         {track.hasLyrics === true && (
-          <View style={[styles.sourceBadge, styles.badgeLyrics]} accessibilityLabel="Has lyrics">
+          <View
+            style={[styles.sourceBadge, styles.badgeLyrics]}
+            accessible
+            accessibilityLabel="Has lyrics">
             <Text style={[styles.sourceLabel, styles.labelLyrics]}>Lyrics</Text>
           </View>
         )}
-        <View style={[styles.sourceBadge, isYoutube ? styles.badgeYt : styles.badgeJio]}>
+        <View
+          style={[styles.sourceBadge, isYoutube ? styles.badgeYt : styles.badgeJio]}
+          accessible
+          accessibilityLabel={isYoutube ? 'Source: YouTube' : 'Source: JioSaavn'}>
           <Text style={[styles.sourceLabel, isYoutube && styles.labelYt]}>
             {isYoutube ? 'YT' : 'Jio'}
           </Text>

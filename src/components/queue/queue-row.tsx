@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { memo, useCallback, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Swipeable } from 'react-native-gesture-handler';
+import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Sortable from 'react-native-sortables';
 
 import { formatTime } from '@/api/jiosaavn';
@@ -20,7 +20,7 @@ import { rowArtwork } from '@/utils/thumb-artwork';
  */
 export const QUEUE_ROW_HEIGHT = 64;
 
-const GRIP = 28;
+const GRIP = 40;
 
 type QueueRowProps = {
   track: Track;
@@ -77,8 +77,19 @@ function QueueRowImpl({
         style={styles.row}
         accessibilityRole="button"
         accessibilityLabel={
-          isCurrent ? `Playing now: ${track.title} by ${track.artist}` : `Play ${track.title} by ${track.artist}`
-        }>
+          isCurrent
+            ? `Playing now: ${track.title} by ${track.artist}`
+            : `${isPlayed ? 'Played. ' : ''}Play ${track.title} by ${track.artist}`
+        }
+        accessibilityState={{ selected: isCurrent }}
+        // Swipe-to-remove is invisible to switch/VoiceOver users. A custom
+        // action puts the same operation on the accessibility rotor.
+        accessibilityActions={
+          swipeable ? [{ name: 'remove', label: 'Remove from queue' }] : undefined
+        }
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === 'remove' && swipeable) handleRemove();
+        }}>
         {visibleArtwork && artEnabled ? (
           <Image
             source={{ uri: visibleArtwork }}
@@ -132,12 +143,12 @@ function QueueRowImpl({
   // immediately. Short swipes spring back.
   if (!swipeable) return content;
   return (
-    <Swipeable
+    <ReanimatedSwipeable
       renderLeftActions={renderTrash}
       renderRightActions={renderTrash}
       onSwipeableWillOpen={handleRemove}>
       {content}
-    </Swipeable>
+    </ReanimatedSwipeable>
   );
 }
 
@@ -176,7 +187,10 @@ const styles = StyleSheet.create({
     borderColor: colors.accentBorder,
   },
   rowWrapPlayed: {
-    opacity: 0.55,
+    // Deliberately NOT a group opacity. Dimming the whole row dropped the
+    // 12 px artist line to ~3.35:1, below the 4.5:1 floor. A sunken background
+    // marks the row as played while every glyph keeps its full contrast.
+    backgroundColor: colors.bg,
   },
   trash: {
     width: 88,

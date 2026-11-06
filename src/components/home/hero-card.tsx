@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -24,7 +24,7 @@ import Animated, {
 import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { colors, fade, fonts, radius, spacing, type } from '@/constants/tokens';
 import { usePlayerActions, usePlayerTransport, type PlayerPhase } from '@/state/player';
 import { haptics } from '@/utils/haptics';
 
@@ -32,7 +32,7 @@ const HERO_HEIGHT = 164;
 const MAX_PICKS = 5;
 
 /** Bottom-weighted scrim: art stays visible up top, text gets a dark bed. */
-const HERO_SCRIM: [string, string] = ['rgba(6, 10, 24, 0)', colors.scrim];
+const HERO_SCRIM: [string, string] = [fade.card, colors.scrim];
 
 const NOW_ICON = { ios: 'waveform', android: 'graphic_eq', web: 'graphic_eq' } as const;
 const PICK_ICON = { ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' } as const;
@@ -136,7 +136,6 @@ function PickCarousel({
   const { width: windowWidth } = useWindowDimensions();
   const [width, setWidth] = useState(0);
   const [index, setIndex] = useState(0);
-  const listRef = useRef<FlatList<Track>>(null);
 
   // Fall back to the screen width until onLayout reports the exact card width.
   const pageWidth = width || Math.max(windowWidth - spacing.lg * 2, 1);
@@ -155,7 +154,6 @@ function PickCarousel({
   return (
     <View onLayout={(event) => onLayout(event.nativeEvent.layout.width)}>
       <FlatList
-        ref={listRef}
         data={tracks}
         horizontal
         pagingEnabled
@@ -271,6 +269,9 @@ function HeroCardView({
         </View>
         <PressableScale
           onPress={onToggle}
+          // The card itself is pressable. Without this the web click bubbles
+          // and the play button also opens the player.
+          onPressIn={(event) => event.stopPropagation()}
           haptic={false}
           hitSlop={8}
           style={styles.play}

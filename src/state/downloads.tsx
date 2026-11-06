@@ -29,14 +29,32 @@ const MAX_DOWNLOADS = 100;
 
 type DownloadsContextValue = {
   status: (id: string) => DownloadStatus;
+  /**
+   * Fraction complete from 0 to 1, or -1 when the server did not report a
+   * content length (the native download then has no percentage to show).
+   */
   progress: (id: string) => number;
   toggleDownload: (track: Track) => void;
+  /** Tracks with an in-flight download, in the order they were started. */
+  activeTracks: Track[];
   downloadedTracks: Track[];
   /** Local file URI for a downloaded track, or null. Extra for playback UI. */
   localUri: (id: string) => string | null;
 };
 
 const DownloadsContext = createContext<DownloadsContextValue | null>(null);
+
+type DownloadsShelfValue = {
+  downloadedTracks: Track[];
+  activeTracks: Track[];
+};
+
+/**
+ * Narrow subscription for surfaces that only need the track lists (Home's
+ * Downloads shelf). `useDownloads()` changes identity on every progress tick,
+ * which would re-render every card on Home while bytes are moving.
+ */
+const DownloadsShelfContext = createContext<DownloadsShelfValue | null>(null);
 
 function deleteFileForTrack(trackId: string): void {
   try {
@@ -51,6 +69,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   const [entries, setEntries] = useState<DownloadEntry[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [activeIds, setActiveIds] = useState<Record<string, boolean>>({});
+  const [activeTrackMap, setActiveTrackMap] = useState<Record<string, Track>>({});
   const [progressMap, setProgressMap] = useState<Record<string, number>>({});
   const [errorIds, setErrorIds] = useState<Record<string, boolean>>({});
   const controllers = useRef(new Map<string, AbortController>());
@@ -132,6 +151,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         entriesRef.current = [];
         setEntries([]);
         setActiveIds({});
+        setActiveTrackMap({});
         setProgressMap({});
         setErrorIds({});
       }),
@@ -162,6 +182,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     controllers.current.set(id, controller);
     lastEmitted.current[id] = 0;
     setActiveIds((prev) => ({ ...prev, [id]: true }));
+    setActiveTrackMap((prev) => ({ ...prev, [id]: track }));
     setProgressMap((prev) => ({ ...prev, [id]: 0 }));
     setErrorIds((prev) => {
       if (!prev[id]) return prev;
@@ -193,9 +214,12 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
           idempotent: true,
           signal: controller.signal,
           onProgress: ({ bytesWritten, totalBytes }) => {
+            // Native reports -1 when the response carries no Content-Length.
+            // Keep that as -1 so the UI can show an indeterminate state
+            // instead of a bar frozen at 0%.
             const fraction =
-              totalBytes > 0 ? Math.min(Math.max(bytesWritten / totalBytes, 0), 1) : 0;
-            const rounded = Math.round(fraction * 100) / 100;
+              totalBytes > 0 ? Math.min(Math.max(bytesWritten / totalBytes, 0), 1) : -1;
+            const rounded = fraction < 0 ? -1 : Math.round(fraction * 100) / 100;
             if (lastEmitted.current[id] !== rounded) {
               lastEmitted.current[id] = rounded;
               setProgressMap((prev) => ({ ...prev, [id]: rounded }));
@@ -233,6 +257,12 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
           delete next[id];
           return next;
         });
+        setActiveTrackMap((prev) => {
+          if (!(id in prev)) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
         setProgressMap((prev) => {
           if (!(id in prev)) return prev;
           const next = { ...prev };
@@ -262,6 +292,12 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         delete lastEmitted.current[id];
         setActiveIds((prev) => {
           if (!prev[id]) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        setActiveTrackMap((prev) => {
+          if (!(id in prev)) return prev;
           const next = { ...prev };
           delete next[id];
           return next;
@@ -308,21 +344,44 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   );
 
   const downloadedTracks = useMemo(() => entries.map((entry) => entry.track), [entries]);
+  // `setEntries` and the `finally` cleanup are separate state updates; filter
+  // here so a just-finished track can never render as both active and stored.
+  const activeTracks = useMemo(() => {
+    const done = new Set(downloadedTracks.map((track) => track.id));
+    return Object.values(activeTrackMap).filter((track) => !done.has(track.id));
+  }, [activeTrackMap, downloadedTracks]);
 
   const value: DownloadsContextValue = {
     status,
     progress,
     toggleDownload,
+    activeTracks,
     downloadedTracks,
     localUri,
   };
-  return <DownloadsContext.Provider value={value}>{children}</DownloadsContext.Provider>;
+  const shelfValue = useMemo<DownloadsShelfValue>(
+    () => ({ downloadedTracks, activeTracks }),
+    [downloadedTracks, activeTracks],
+  );
+  return (
+    <DownloadsShelfContext.Provider value={shelfValue}>
+      <DownloadsContext.Provider value={value}>{children}</DownloadsContext.Provider>
+    </DownloadsShelfContext.Provider>
+  );
 }
 
 export function useDownloads(): DownloadsContextValue {
   const context = useContext(DownloadsContext);
   if (!context) {
     throw new Error('useDownloads must be used within DownloadsProvider');
+  }
+  return context;
+}
+
+export function useDownloadsShelf(): DownloadsShelfValue {
+  const context = useContext(DownloadsShelfContext);
+  if (!context) {
+    throw new Error('useDownloadsShelf must be used within DownloadsProvider');
   }
   return context;
 }

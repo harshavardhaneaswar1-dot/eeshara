@@ -199,8 +199,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.hairlineSoft,
     color: colors.text,
-    fontSize: 14,
-    fontFamily: fonts.body,
+    ...type.body,
   },
   setButton: {
     height: 46,

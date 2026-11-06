@@ -1,0 +1,873 @@
+/**
+ * Native chart and mind-map renderers for fenced blocks in assistant replies.
+ *
+ * Charts: the model emits a small JSON spec; this component draws it with
+ * react-native-svg so charts scroll, theme and scale like the rest of the
+ * chat — no WebView. Anything that does not parse falls back to the raw code
+ * block supplied by the caller.
+ *
+ * Mind maps: emitted either as an indented outline (Mermaid `mindmap`) or a
+ * JSON tree in a ```mindmap / ```chart fence. The root stays centred and each
+ * branch grows in a direction the model picks: [left], [right], [up], [down].
+ *
+ * Spec (all keys optional except the data):
+ *   {
+ *     "type": "line" | "area" | "bar" | "scatter" | "pie",
+ *     "title": "…", "unit": "…",
+ *     "data": [{ "label": "Jan", "value": 12 }, …],
+ *     "series": [{ "name": "…", "data": [{ "label": "Jan", "value": 12 }] }]
+ *   }
+ */
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ScrollView, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import Svg, {
+  Circle,
+  G,
+  Line,
+  Path,
+  Polygon,
+  Rect,
+  Text as SvgText,
+} from 'react-native-svg';
+
+import { colors, fonts, radius, spacing } from '@/constants/tokens';
+
+type ChartKind = 'line' | 'area' | 'bar' | 'scatter' | 'pie';
+type Datum = { label: string; value: number };
+type Series = { name: string; color: string; data: Datum[] };
+type Chart = { type: ChartKind; title?: string; unit?: string; series: Series[] };
+type MindDirection = 'left' | 'right' | 'up' | 'down';
+type MindNode = { label: string; children: MindNode[]; direction?: MindDirection };
+type MindMap = { title?: string; root: MindNode };
+
+const CHART_LANGUAGES = new Set(['chart', 'graph', 'plot']);
+const MIND_MAP_LANGUAGES = new Set(['mindmap', 'mind-map', 'mind_map', 'tree']);
+const MIND_DIRECTIONS = new Set<MindDirection>(['left', 'right', 'up', 'down']);
+
+/** Palette cycled across series so multi-line charts stay legible in dark mode. */
+const PALETTE = [
+  colors.accent,
+  '#8B7BF7',
+  colors.success,
+  colors.warning,
+  colors.danger,
+  '#38BDF8',
+  '#F472B6',
+  '#A3E635',
+];
+
+const SVG_HEIGHT = 200;
+const PAD_LEFT = 44;
+const PAD_RIGHT = 12;
+const PAD_TOP = 14;
+const PAD_BOTTOM = 26;
+
+export function isChartLanguage(language: string | undefined): boolean {
+  return language !== undefined && CHART_LANGUAGES.has(language);
+}
+
+export function isMindMapLanguage(language: string | undefined): boolean {
+  return language !== undefined && MIND_MAP_LANGUAGES.has(language);
+}
+
+function toNumber(value: unknown): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(num) ? num : 0;
+}
+
+/** Accept `[{label,value}]`, `[[label,value]]`, `[number]` or `{x,y}` shapes. */
+function toData(raw: unknown): Datum[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Datum[] = [];
+  raw.forEach((entry, index) => {
+    if (typeof entry === 'number') {
+      out.push({ label: String(index + 1), value: entry });
+      return;
+    }
+    if (Array.isArray(entry)) {
+      out.push({ label: String(entry[0] ?? index + 1), value: toNumber(entry[1]) });
+      return;
+    }
+    if (entry && typeof entry === 'object') {
+      const obj = entry as Record<string, unknown>;
+      const value = obj.value ?? obj.y ?? obj.count;
+      if (value === undefined) return;
+      out.push({
+        label: String(obj.label ?? obj.name ?? obj.x ?? index + 1),
+        value: toNumber(value),
+      });
+    }
+  });
+  return out;
+}
+
+function parseChart(source: string): Chart | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(source);
+  } catch {
+    return null;
+  }
+  if (!json || typeof json !== 'object') return null;
+
+  const spec = json as Record<string, unknown>;
+  const rawType = String(spec.type ?? '')
+    .toLowerCase()
+    .replace(/[\s_-]/g, '');
+
+  // An explicit type we don't draw means this is not a chart — e.g. a mind map
+  // the model wrapped in a chart fence. Returning null lets the caller fall
+  // through to the mind-map renderer instead of drawing a bogus bar chart.
+  let type: ChartKind;
+  if (rawType === '') type = 'bar';
+  else if (rawType === 'line' || rawType === 'lines') type = 'line';
+  else if (rawType === 'area') type = 'area';
+  else if (rawType === 'scatter' || rawType === 'point' || rawType === 'points') type = 'scatter';
+  else if (rawType === 'pie' || rawType === 'donut' || rawType === 'doughnut') type = 'pie';
+  else if (rawType === 'bar' || rawType === 'bars' || rawType === 'column' || rawType === 'columns') {
+    type = 'bar';
+  } else return null;
+
+  let series: Series[] = [];
+  if (Array.isArray(spec.series)) {
+    series = (spec.series as unknown[]).flatMap((entry) => {
+      if (!entry || typeof entry !== 'object') return [];
+      const obj = entry as Record<string, unknown>;
+      const data = toData(obj.data ?? obj.points ?? obj.values);
+      if (data.length === 0) return [];
+      return [
+        {
+          name: typeof obj.name === 'string' ? obj.name : '',
+          color: typeof obj.color === 'string' ? obj.color : '',
+          data,
+        },
+      ];
+    });
+  }
+  if (series.length === 0) {
+    const data = toData(spec.data ?? spec.points ?? spec.values);
+    if (data.length === 0) return null;
+    series = [{ name: typeof spec.label === 'string' ? spec.label : '', color: '', data }];
+  }
+
+  series = series.map((entry, index) => ({
+    ...entry,
+    color: entry.color || PALETTE[index % PALETTE.length],
+  }));
+
+  return {
+    type,
+    title: typeof spec.title === 'string' ? spec.title : undefined,
+    unit: typeof spec.unit === 'string' ? spec.unit : undefined,
+    series,
+  };
+}
+
+/** Strip mermaid shape syntax: `id[Label]`, `root((Label))`, `{Label}` → `Label`. */
+function cleanLabel(text: string): string {
+  let s = text;
+  // Drop a leading node id that is immediately followed by a bracket shape.
+  s = s.replace(/^[\w-]+\s*(?=[[({])/, '');
+  const shapes: [RegExp, string][] = [
+    [/^\(\(([\s\S]*)\)\)$/, '$1'],
+    [/^\{\{([\s\S]*)\}\}$/, '$1'],
+    [/^\[([\s\S]*)\]$/, '$1'],
+    [/^\(([\s\S]*)\)$/, '$1'],
+    [/^\{([\s\S]*)\}$/, '$1'],
+    [/^>([\s\S]*)\]$/, '$1'],
+  ];
+  for (const [re, replacement] of shapes) {
+    s = s.replace(re, replacement);
+  }
+  return s.replace(/^["']|["']$/g, '').trim();
+}
+
+/** Read a branch direction from JSON keys like `direction`, `side` or `dir`. */
+function readMindDirection(value: unknown): MindDirection | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.trim().toLowerCase();
+  return MIND_DIRECTIONS.has(normalized as MindDirection)
+    ? (normalized as MindDirection)
+    : undefined;
+}
+
+function fromJsonNode(raw: unknown, depth = 0): MindNode | null {
+  if (typeof raw === 'string') return { label: raw, children: [] };
+  if (Array.isArray(raw)) {
+    const children = raw
+      .map((child) => fromJsonNode(child, depth + 1))
+      .filter((child): child is MindNode => child !== null);
+    return children.length > 0 ? { label: '', children } : null;
+  }
+  if (!raw || typeof raw !== 'object' || depth > 12) return null;
+  const obj = raw as Record<string, unknown>;
+  const label = String(obj.label ?? obj.name ?? obj.title ?? obj.text ?? '').trim();
+  const kidsRaw = obj.children ?? obj.nodes ?? obj.branches ?? obj.items;
+  const children = Array.isArray(kidsRaw)
+    ? kidsRaw
+        .map((child) => fromJsonNode(child, depth + 1))
+        .filter((child): child is MindNode => child !== null)
+    : [];
+  if (!label && children.length === 0) return null;
+  return {
+    label,
+    children,
+    direction: readMindDirection(obj.direction ?? obj.side ?? obj.dir),
+  };
+}
+
+/**
+ * Parse a mind map from either a JSON tree or an indented outline — the two
+ * shapes chat models emit (the latter is Mermaid's `mindmap` syntax).
+ */
+function parseMindMap(source: string): MindMap | null {
+  const body = source.trim();
+  if (!body) return null;
+
+  if (body.startsWith('{') || body.startsWith('[')) {
+    try {
+      const json = JSON.parse(body) as unknown;
+      const container =
+        json && typeof json === 'object' && !Array.isArray(json)
+          ? (json as Record<string, unknown>)
+          : null;
+      const rootRaw =
+        container?.root ?? container?.tree ?? container?.mindmap ?? container?.nodes ?? json;
+      const root = fromJsonNode(rootRaw);
+      if (root) {
+        return {
+          title:
+            container && typeof container.title === 'string' ? container.title : undefined,
+          root,
+        };
+      }
+    } catch {
+      // Not JSON — fall through to the indented form below.
+    }
+  }
+
+  const entries: { indent: number; label: string; direction?: MindDirection }[] = [];
+  for (const rawLine of source.replace(/\r\n?/g, '\n').split('\n')) {
+    const line = rawLine.replace(/\t/g, '  ');
+    if (!line.trim()) continue;
+    const indent = line.length - line.trimStart().length;
+    let text = line.trim();
+    // A leading [left]/[right]/[up]/[down] places this branch on that side.
+    const tag = /^\[(left|right|up|down)\]\s*/i.exec(text);
+    const direction = tag ? (tag[1].toLowerCase() as MindDirection) : undefined;
+    if (tag) text = text.slice(tag[0].length);
+    const label = cleanLabel(text);
+    if (!label) continue;
+    if (entries.length === 0 && /^mindmap$/i.test(label)) continue; // Mermaid header
+    entries.push({ indent, label, direction });
+  }
+  if (entries.length === 0) return null;
+
+  const root: MindNode = { label: entries[0].label, children: [] };
+  const stack = [{ indent: entries[0].indent, node: root }];
+  for (const entry of entries.slice(1)) {
+    while (stack.length > 1 && entry.indent <= stack[stack.length - 1].indent) stack.pop();
+    const node: MindNode = {
+      label: entry.label,
+      children: [],
+      direction: entry.direction,
+    };
+    stack[stack.length - 1].node.children.push(node);
+    stack.push({ indent: entry.indent, node });
+  }
+  return { root };
+}
+
+function formatTick(value: number): string {
+  if (value === 0) return '0';
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1000) return `${(value / 1000).toFixed(abs % 1000 === 0 ? 0 : 1)}k`;
+  if (Number.isInteger(value)) return String(value);
+  return value.toFixed(2).replace(/\.?0+$/, '');
+}
+
+/** Round a data range out to human-friendly tick values. */
+function niceScale(min: number, max: number, tickCount = 4) {
+  if (min === max) {
+    min -= 1;
+    max += 1;
+  }
+  const range = max - min;
+  const rough = Math.pow(10, Math.floor(Math.log10(range / tickCount)));
+  const error = range / tickCount / rough;
+  const multiplier = error >= 7.5 ? 10 : error >= 3.5 ? 5 : error >= 1.5 ? 2 : 1;
+  const step = rough * multiplier;
+  const niceMin = Math.floor(min / step) * step;
+  const niceMax = Math.ceil(max / step) * step;
+  const values: number[] = [];
+  for (let v = niceMin; v <= niceMax + step / 2; v += step) {
+    values.push(Number(v.toFixed(10)));
+  }
+  return { min: niceMin, max: niceMax, values };
+}
+
+function arcPath(cx: number, cy: number, r: number, start: number, end: number): string {
+  const x1 = cx + r * Math.cos(start);
+  const y1 = cy + r * Math.sin(start);
+  const x2 = cx + r * Math.cos(end);
+  const y2 = cy + r * Math.sin(end);
+  const large = end - start > Math.PI ? 1 : 0;
+  return `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`;
+}
+
+function Pie({ chart, size }: { chart: Chart; size: number }) {
+  const data = chart.series[0]?.data ?? [];
+  const total = data.reduce((sum, datum) => sum + Math.max(0, datum.value), 0);
+  if (total <= 0) return null;
+
+  const cx = size / 2;
+  const cy = size / 2;
+  const r = size / 2 - 4;
+  let angle = -Math.PI / 2;
+
+  return (
+    <View style={styles.pieWrap}>
+      <Svg width={size} height={size}>
+        {data.length === 1 ? (
+          <Circle cx={cx} cy={cy} r={r} fill={PALETTE[0]} />
+        ) : (
+          data.map((datum, index) => {
+            const sweep = (Math.max(0, datum.value) / total) * Math.PI * 2;
+            const path = (
+              <Path
+                key={index}
+                d={arcPath(cx, cy, r, angle, angle + sweep)}
+                fill={PALETTE[index % PALETTE.length]}
+                stroke={colors.bg}
+                strokeWidth={1.5}
+              />
+            );
+            angle += sweep;
+            return path;
+          })
+        )}
+      </Svg>
+      <View style={styles.pieLegend}>
+        {data.map((datum, index) => (
+          <View key={index} style={styles.legendRow}>
+            <View
+              style={[styles.legendDot, { backgroundColor: PALETTE[index % PALETTE.length] }]}
+            />
+            <Text style={styles.legendLabel} numberOfLines={1}>
+              {datum.label}
+            </Text>
+            <Text style={styles.legendValue}>
+              {formatTick(datum.value)}
+              {chart.unit ? ` ${chart.unit}` : ''}
+            </Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function ChartBody({ chart, width }: { chart: Chart; width: number }) {
+  const labels = chart.series[0]?.data.map((datum) => datum.label) ?? [];
+  const allValues = chart.series.flatMap((entry) => entry.data.map((datum) => datum.value));
+  const rawMin = Math.min(...allValues);
+  const rawMax = Math.max(...allValues);
+  const baseline = chart.type === 'bar' || chart.type === 'area' ? Math.min(0, rawMin) : rawMin;
+  const scale = niceScale(baseline, rawMax);
+
+  const plotW = Math.max(0, width - PAD_LEFT - PAD_RIGHT);
+  const plotH = SVG_HEIGHT - PAD_TOP - PAD_BOTTOM;
+  const span = scale.max - scale.min || 1;
+  const count = labels.length;
+  const band = count > 0 ? plotW / count : plotW;
+  const seriesCount = chart.series.length;
+  const barWidth = Math.max(2, (band * 0.62) / seriesCount);
+
+  const yFor = (value: number) => PAD_TOP + plotH - ((value - scale.min) / span) * plotH;
+  const bandX = (index: number) => PAD_LEFT + band * index + band / 2;
+  const pointX = (index: number) =>
+    count <= 1 ? PAD_LEFT + plotW / 2 : PAD_LEFT + (index / (count - 1)) * plotW;
+
+  const maxLabels = Math.max(2, Math.floor(plotW / 48));
+  const labelStep = Math.max(1, Math.ceil(count / maxLabels));
+  const zeroY = yFor(Math.max(scale.min, Math.min(scale.max, 0)));
+
+  return (
+    <Svg width={width} height={SVG_HEIGHT}>
+      {scale.values.map((value, index) => {
+        const y = yFor(value);
+        return (
+          <G key={`grid-${index}`}>
+            <Line
+              x1={PAD_LEFT}
+              y1={y}
+              x2={width - PAD_RIGHT}
+              y2={y}
+              stroke={colors.hairlineSoft}
+              strokeWidth={1}
+            />
+            <SvgText
+              x={PAD_LEFT - 6}
+              y={y + 3.5}
+              fontSize={10}
+              fill={colors.textSecondary}
+              textAnchor="end">
+              {formatTick(value)}
+            </SvgText>
+          </G>
+        );
+      })}
+
+      <Line
+        x1={PAD_LEFT}
+        y1={zeroY}
+        x2={width - PAD_RIGHT}
+        y2={zeroY}
+        stroke={colors.textSecondary}
+        strokeWidth={1}
+      />
+
+      {labels.map((label, index) =>
+        index % labelStep === 0 ? (
+          <SvgText
+            key={`label-${index}`}
+            x={chart.type === 'bar' ? bandX(index) : pointX(index)}
+            y={SVG_HEIGHT - 8}
+            fontSize={10}
+            fill={colors.textSecondary}
+            textAnchor="middle">
+            {label.length > 8 ? `${label.slice(0, 7)}…` : label}
+          </SvgText>
+        ) : null,
+      )}
+
+      {chart.type === 'bar' &&
+        chart.series.map((entry, seriesIndex) =>
+          entry.data.map((datum, index) => {
+            const top = yFor(Math.max(scale.min, Math.min(scale.max, datum.value)));
+            const x =
+              PAD_LEFT +
+              band * index +
+              band / 2 -
+              (barWidth * seriesCount) / 2 +
+              barWidth * seriesIndex;
+            const height = Math.max(1, Math.abs(zeroY - top));
+            return (
+              <Rect
+                key={`bar-${seriesIndex}-${index}`}
+                x={x}
+                y={Math.min(zeroY, top)}
+                width={barWidth}
+                height={height}
+                rx={2}
+                fill={entry.color}
+              />
+            );
+          }),
+        )}
+
+      {(chart.type === 'line' || chart.type === 'area') &&
+        chart.series.map((entry, seriesIndex) => {
+          const points = entry.data
+            .map((datum, index) => `${pointX(index)},${yFor(datum.value)}`)
+            .join(' ');
+          return (
+            <G key={`line-${seriesIndex}`}>
+              {chart.type === 'area' && (
+                <Polygon
+                  points={`${PAD_LEFT},${zeroY} ${points} ${PAD_LEFT + plotW},${zeroY}`}
+                  fill={entry.color}
+                  opacity={0.16}
+                />
+              )}
+              <Polygon
+                points={points}
+                fill="none"
+                stroke={entry.color}
+                strokeWidth={2}
+                strokeLinejoin="round"
+              />
+              {entry.data.map((datum, index) => (
+                <Circle
+                  key={`dot-${seriesIndex}-${index}`}
+                  cx={pointX(index)}
+                  cy={yFor(datum.value)}
+                  r={count > 24 ? 0 : 3}
+                  fill={entry.color}
+                />
+              ))}
+            </G>
+          );
+        })}
+
+      {chart.type === 'scatter' &&
+        chart.series.map((entry, seriesIndex) =>
+          entry.data.map((datum, index) => (
+            <Circle
+              key={`scatter-${seriesIndex}-${index}`}
+              cx={pointX(index)}
+              cy={yFor(datum.value)}
+              r={4}
+              fill={entry.color}
+              opacity={0.85}
+            />
+          )),
+        )}
+    </Svg>
+  );
+}
+
+export function ChartBlock({ source, fallback }: { source: string; fallback: ReactNode }) {
+  const [width, setWidth] = useState(0);
+  const chart = useMemo(() => parseChart(source), [source]);
+
+  if (!chart) return <>{fallback}</>;
+
+  const onLayout = (event: LayoutChangeEvent) => {
+    const next = event.nativeEvent.layout.width;
+    if (next > 0 && Math.abs(next - width) > 1) setWidth(next);
+  };
+
+  const showLegend = chart.series.length > 1 || chart.type === 'pie';
+
+  return (
+    <View style={styles.root}>
+      {chart.title ? <Text style={styles.title}>{chart.title}</Text> : null}
+      <View style={styles.plotHost} onLayout={onLayout}>
+        {chart.type === 'pie' ? (
+          <Pie chart={chart} size={Math.min(width || 160, 180)} />
+        ) : width > 0 ? (
+          <ChartBody chart={chart} width={width} />
+        ) : null}
+      </View>
+      {showLegend && chart.type !== 'pie' && (
+        <View style={styles.legendWrap}>
+          {chart.series.map((entry, index) => (
+            <View key={index} style={styles.legendRow}>
+              <View style={[styles.legendDot, { backgroundColor: entry.color }]} />
+              <Text style={styles.legendLabel} numberOfLines={1}>
+                {entry.name || `Series ${index + 1}`}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
+      {chart.unit ? <Text style={styles.unit}>Values in {chart.unit}</Text> : null}
+    </View>
+  );
+}
+
+const MIND_PADDING = 24;
+/** Vertical spacing between stacked branches on the horizontal axis. */
+const MIND_ROW_STEP = 44;
+/** Horizontal spacing between levels and between stacked vertical branches. */
+const MIND_COL_STEP = 150;
+/** Vertical spacing between levels on the up/down axis. */
+const MIND_LEVEL_STEP = 74;
+const MIND_NODE_W = 110;
+const MIND_NODE_H = 30;
+
+type PlacedMindNode = {
+  node: MindNode;
+  /** Centre of the node pill, in map coordinates. */
+  x: number;
+  y: number;
+  depth: number;
+  /** Direction of the edge from the parent; null on the root. */
+  direction: MindDirection | null;
+  parent: { x: number; y: number } | null;
+};
+
+function isHorizontalDirection(direction: MindDirection): boolean {
+  return direction === 'left' || direction === 'right';
+}
+
+/** Rows (or columns) a branch needs so its descendants do not overlap. */
+function branchSpan(node: MindNode, direction: MindDirection): number {
+  const followers = node.children.filter(
+    (child) => (child.direction ?? direction) === direction,
+  );
+  if (followers.length === 0) return 1;
+  return followers.reduce((sum, child) => sum + branchSpan(child, direction), 0);
+}
+
+/**
+ * Untagged children continue their parent's branch; untagged root children
+ * alternate sides so the map fans out even without explicit hints.
+ */
+function childDirection(
+  child: MindNode,
+  inherited: MindDirection | null,
+  index: number,
+): MindDirection {
+  if (child.direction) return child.direction;
+  if (inherited) return inherited;
+  return index % 2 === 0 ? 'right' : 'left';
+}
+
+function layoutBranch(
+  node: MindNode,
+  x: number,
+  y: number,
+  depth: number,
+  direction: MindDirection | null,
+  parent: { x: number; y: number } | null,
+  out: PlacedMindNode[],
+) {
+  out.push({ node, x, y, depth, direction, parent });
+  if (node.children.length === 0) return;
+
+  // Each direction gets its own group, so one parent can fan out all four ways.
+  const groups = new Map<MindDirection, MindNode[]>();
+  node.children.forEach((child, index) => {
+    const childDir = childDirection(child, direction, index);
+    const list = groups.get(childDir) ?? [];
+    list.push(child);
+    groups.set(childDir, list);
+  });
+
+  for (const [groupDir, children] of groups) {
+    const spans = children.map((child) => branchSpan(child, groupDir));
+    const total = spans.reduce((sum, span) => sum + span, 0);
+
+    if (isHorizontalDirection(groupDir)) {
+      let cursor = y - (total * MIND_ROW_STEP) / 2;
+      children.forEach((child, index) => {
+        const span = spans[index];
+        const childY = cursor + (span * MIND_ROW_STEP) / 2;
+        const childX = x + (groupDir === 'right' ? 1 : -1) * MIND_COL_STEP;
+        cursor += span * MIND_ROW_STEP;
+        layoutBranch(child, childX, childY, depth + 1, groupDir, { x, y }, out);
+      });
+    } else {
+      let cursor = x - (total * MIND_COL_STEP) / 2;
+      children.forEach((child, index) => {
+        const span = spans[index];
+        const childX = cursor + (span * MIND_COL_STEP) / 2;
+        const childY = y + (groupDir === 'down' ? 1 : -1) * MIND_LEVEL_STEP;
+        cursor += span * MIND_COL_STEP;
+        layoutBranch(child, childX, childY, depth + 1, groupDir, { x, y }, out);
+      });
+    }
+  }
+}
+
+/** Lay the tree out around a centred root and size the canvas symmetrically. */
+function buildMindMapLayout(map: MindMap) {
+  const placed: PlacedMindNode[] = [];
+  layoutBranch(map.root, 0, 0, 0, null, null, placed);
+
+  let reachX = 0;
+  let reachY = 0;
+  for (const entry of placed) {
+    reachX = Math.max(reachX, Math.abs(entry.x) + MIND_NODE_W / 2);
+    reachY = Math.max(reachY, Math.abs(entry.y) + MIND_NODE_H / 2);
+  }
+
+  const halfWidth = reachX + MIND_PADDING;
+  const halfHeight = reachY + MIND_PADDING;
+  return {
+    placed,
+    width: halfWidth * 2,
+    height: halfHeight * 2,
+    offsetX: halfWidth,
+    offsetY: halfHeight,
+  };
+}
+
+function connectorPath(entry: PlacedMindNode, offsetX: number, offsetY: number): string {
+  if (!entry.parent || !entry.direction) return '';
+  const px = entry.parent.x + offsetX;
+  const py = entry.parent.y + offsetY;
+  const cx = entry.x + offsetX;
+  const cy = entry.y + offsetY;
+
+  switch (entry.direction) {
+    case 'right': {
+      const x1 = px + MIND_NODE_W / 2;
+      const x2 = cx - MIND_NODE_W / 2;
+      const mid = (x1 + x2) / 2;
+      return `M ${x1} ${py} C ${mid} ${py}, ${mid} ${cy}, ${x2} ${cy}`;
+    }
+    case 'left': {
+      const x1 = px - MIND_NODE_W / 2;
+      const x2 = cx + MIND_NODE_W / 2;
+      const mid = (x1 + x2) / 2;
+      return `M ${x1} ${py} C ${mid} ${py}, ${mid} ${cy}, ${x2} ${cy}`;
+    }
+    case 'down': {
+      const y1 = py + MIND_NODE_H / 2;
+      const y2 = cy - MIND_NODE_H / 2;
+      const mid = (y1 + y2) / 2;
+      return `M ${px} ${y1} C ${px} ${mid}, ${cx} ${mid}, ${cx} ${y2}`;
+    }
+    case 'up': {
+      const y1 = py - MIND_NODE_H / 2;
+      const y2 = cy + MIND_NODE_H / 2;
+      const mid = (y1 + y2) / 2;
+      return `M ${px} ${y1} C ${px} ${mid}, ${cx} ${mid}, ${cx} ${y2}`;
+    }
+  }
+}
+
+/**
+ * The root sits at the centre of the canvas; branches grow left, right, up or
+ * down according to the model's direction tags, with untagged children
+ * inheriting their parent's side. Wide maps open centred on the root.
+ */
+function MindMapCanvas({ map }: { map: MindMap }) {
+  const scrollRef = useRef<ScrollView>(null);
+  const centeredRef = useRef(false);
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const layout = useMemo(() => buildMindMapLayout(map), [map]);
+
+  useEffect(() => {
+    if (centeredRef.current || viewportWidth <= 0 || layout.width <= viewportWidth) return;
+    centeredRef.current = true;
+    scrollRef.current?.scrollTo({
+      x: (layout.width - viewportWidth) / 2,
+      animated: false,
+    });
+  }, [viewportWidth, layout.width]);
+
+  return (
+    <ScrollView
+      ref={scrollRef}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={styles.scroll}
+      onLayout={(event) => {
+        const next = event.nativeEvent.layout.width;
+        if (next > 0 && Math.abs(next - viewportWidth) > 1) setViewportWidth(next);
+      }}>
+      <Svg width={layout.width} height={layout.height} style={styles.svg}>
+        {/* Connectors first so they sit behind the node pills */}
+        {layout.placed.map((entry, index) => {
+          if (!entry.parent || !entry.direction) return null;
+          return (
+            <Path
+              key={`edge-${index}`}
+              d={connectorPath(entry, layout.offsetX, layout.offsetY)}
+              stroke={PALETTE[entry.depth % PALETTE.length]}
+              strokeWidth={2}
+              fill="none"
+              opacity={0.55}
+            />
+          );
+        })}
+
+        {layout.placed.map((entry, index) => {
+          const color = PALETTE[entry.depth % PALETTE.length];
+          const cx = entry.x + layout.offsetX;
+          const cy = entry.y + layout.offsetY;
+          const isRoot = entry.depth === 0;
+          return (
+            <G key={`node-${index}`}>
+              <Rect
+                x={cx - MIND_NODE_W / 2}
+                y={cy - MIND_NODE_H / 2}
+                width={MIND_NODE_W}
+                height={MIND_NODE_H}
+                rx={MIND_NODE_H / 2}
+                fill={color}
+                opacity={isRoot ? 1 : 0.15}
+                stroke={color}
+                strokeWidth={isRoot ? 0 : 1.5}
+              />
+              <SvgText
+                x={cx}
+                y={cy + 4}
+                fontSize={isRoot ? 12 : 11}
+                fontFamily={isRoot ? fonts.bodySemiBold : fonts.body}
+                fill={isRoot ? colors.onAccent : colors.text}
+                textAnchor="middle">
+                {entry.node.label.length > 18
+                  ? `${entry.node.label.slice(0, 16)}…`
+                  : entry.node.label}
+              </SvgText>
+            </G>
+          );
+        })}
+      </Svg>
+    </ScrollView>
+  );
+}
+
+export function MindMapBlock({ source, fallback }: { source: string; fallback: ReactNode }) {
+  const map = useMemo(() => parseMindMap(source), [source]);
+  if (!map) return <>{fallback}</>;
+
+  return (
+    <View style={styles.root}>
+      {map.title ? <Text style={styles.title}>{map.title}</Text> : null}
+      <MindMapCanvas map={map} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.sm,
+    gap: spacing.xs,
+  },
+  scroll: {
+    width: '100%',
+  },
+  svg: {
+    backgroundColor: 'transparent',
+  },
+  title: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 14,
+    color: colors.text,
+  },
+  plotHost: {
+    width: '100%',
+  },
+  pieWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  pieLegend: {
+    flex: 1,
+    gap: 6,
+  },
+  legendWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.md,
+  },
+  legendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: '100%',
+  },
+  legendDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+  },
+  legendLabel: {
+    fontFamily: fonts.body,
+    fontSize: 12,
+    color: colors.textSecondary,
+    flexShrink: 1,
+  },
+  legendValue: {
+    marginLeft: 'auto',
+    fontFamily: fonts.bodyMedium,
+    fontSize: 12,
+    color: colors.text,
+  },
+  unit: {
+    fontFamily: fonts.body,
+    fontSize: 11,
+    color: colors.textSecondary,
+  },
+});

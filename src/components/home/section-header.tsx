@@ -10,7 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, motion, radius, spacing, type } from '@/constants/tokens';
+import { colors, fonts, icon as iconSize, motion, radius, spacing, type } from '@/constants/tokens';
 
 type HeaderIcon = { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
 
@@ -21,8 +21,6 @@ type SectionHeaderProps = {
   icon?: HeaderIcon;
   seeAllLabel?: string;
   onSeeAll?: () => void;
-  onClear?: () => void;
-  clearLabel?: string;
 };
 
 const CHIP_GRADIENT: [string, string] = [colors.ambientVioletSoft, colors.accentFaint];
@@ -76,8 +74,6 @@ export function SectionHeader({
   icon,
   seeAllLabel = 'See all',
   onSeeAll,
-  onClear,
-  clearLabel = 'Clear',
 }: SectionHeaderProps) {
   return (
     <View style={styles.row}>
@@ -91,7 +87,9 @@ export function SectionHeader({
         </LinearGradient>
       )}
       <View style={styles.titleWrap}>
-        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.title} accessibilityRole="header">
+          {title}
+        </Text>
         {caption ? <Text style={styles.caption}>{caption}</Text> : null}
       </View>
       {onSeeAll && (
@@ -99,13 +97,6 @@ export function SectionHeader({
           label={seeAllLabel}
           accessibilityLabel={`${seeAllLabel} — ${title}`}
           onPress={onSeeAll}
-        />
-      )}
-      {onClear && (
-        <HeaderLink
-          label={clearLabel}
-          accessibilityLabel={`${clearLabel} — ${title}`}
-          onPress={onClear}
         />
       )}
     </View>
@@ -145,6 +136,6 @@ const styles = StyleSheet.create({
     color: colors.accent,
   },
   chevron: {
-    fontSize: 16,
+    fontSize: iconSize.sm,
   },
 });

@@ -4,6 +4,7 @@ import { artColorCacheStats, clearArtColorCache } from '@/utils/art-colors';
 
 import { feedCacheStats, clearFeedCache } from './jiosaavn';
 import { lyricsCacheStats, clearLyricsCache } from './lyrics';
+import { movieSongsCacheStats, clearMovieSongsCache } from './movie-songs';
 import { suggestCacheStats, clearSuggestCache } from './suggest';
 import {
   streamCacheStats,
@@ -83,8 +84,15 @@ export const JS_CACHES: CacheInfo[] = [
   {
     key: 'lyrics',
     label: 'Lyrics',
-    detail: 'Synced + plain lyrics · demand-only · cap 20',
+    detail: 'Genius + JioSaavn + Gaana lyrics · demand-only · cap 20',
     ...statsOf(lyricsCacheStats),
     clear: clearLyricsCache,
+  },
+  {
+    key: 'movie-songs',
+    label: 'Movie soundtracks',
+    detail: 'Film song lists · 30 min TTL · cap 40',
+    ...statsOf(movieSongsCacheStats),
+    clear: clearMovieSongsCache,
   },
 ];

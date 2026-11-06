@@ -1,46 +1,67 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import * as Updates from 'expo-updates';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
+import * as Updates from 'expo-updates';
 import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Alert, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+    ScrollView,
+    Share,
+    StyleSheet,
+    Switch,
+    Text,
+    TextInput,
+    View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { SleepTimerSheet } from '@/components/home/sleep-timer-sheet';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { useToast } from '@/components/toast';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import {
+    colors,
+    control,
+    icon as iconSize,
+    opacity,
+    radius,
+    spacing,
+    type,
+} from '@/constants/tokens';
+import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import { useNow } from '@/hooks/use-now';
 import { useDownloads } from '@/state/downloads';
 import { useFavorites } from '@/state/favorites';
 import { loadMemory } from '@/state/memory';
 import { usePlayStats } from '@/state/play-stats';
-import { useSavedPlaylists } from '@/state/playlists';
-import { clearSearchHistory } from '@/state/search-history';
-import {
-  applyLanguage,
-  COUNTRIES,
-  getAudioQuality,
-  getAutoplay,
-  LANGUAGES,
-  loadPreferences,
-  savePreferences,
-  setAudioQuality,
-  setAutoplay,
-  type AudioQuality,
-  type CountryCode,
-  type LanguageCode,
-} from '@/state/preferences';
 import { usePlayerActions, usePlayerPrefs, usePlayerQueue } from '@/state/player';
+import { useSavedPlaylists } from '@/state/playlists';
+import {
+    applyLanguage,
+    COUNTRIES,
+    getAudioQuality,
+    getAutoplay,
+    isPreferencesLoadFailed,
+    LANGUAGES,
+    loadPreferences,
+    savePreferences,
+    setAudioQuality,
+    setAutoplay,
+    type AudioQuality,
+    type CountryCode,
+    type LanguageCode,
+} from '@/state/preferences';
 import { resetAppData } from '@/state/reset';
+import { clearSearchHistory } from '@/state/search-history';
+import { confirm } from '@/utils/confirm';
 import { haptics } from '@/utils/haptics';
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return (
     <View style={styles.card}>
-      <Text style={styles.cardTitle}>{title}</Text>
+      <Text style={styles.cardTitle} accessibilityRole="header">
+        {title}
+      </Text>
       {children}
     </View>
   );
@@ -51,25 +72,39 @@ function RowButton({
   icon,
   tone = 'neutral',
   onPress,
+  role = 'button',
+  checked,
+  trailing,
 }: {
   label: string;
   icon: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
   tone?: 'neutral' | 'danger';
   onPress: () => void;
+  /** `switch` rows announce on/off state instead of pretending to navigate. */
+  role?: 'button' | 'switch' | 'link';
+  checked?: boolean;
+  trailing?: ReactNode;
 }) {
   return (
     <PressableScale
       onPress={onPress}
       style={[styles.rowButton, tone === 'danger' && styles.rowButtonDanger]}
-      accessibilityRole="button"
-      accessibilityLabel={label}>
-      <SymbolView name={icon} size={18} tintColor={tone === 'danger' ? colors.danger : colors.accent} />
-      <Text style={[styles.rowLabel, tone === 'danger' && styles.rowLabelDanger]}>{label}</Text>
+      accessibilityRole={role}
+      accessibilityLabel={label}
+      accessibilityState={role === 'switch' ? { checked } : undefined}>
       <SymbolView
-        name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
-        size={16}
-        tintColor={colors.textSecondary}
+        name={icon}
+        size={iconSize.sm}
+        tintColor={tone === 'danger' ? colors.danger : colors.accent}
       />
+      <Text style={[styles.rowLabel, tone === 'danger' && styles.rowLabelDanger]}>{label}</Text>
+      {trailing ?? (
+        <SymbolView
+          name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+          size={iconSize.sm}
+          tintColor={colors.textSecondary}
+        />
+      )}
     </PressableScale>
   );
 }
@@ -82,6 +117,7 @@ export default function SettingsScreen() {
   const downloads = useDownloads();
   const playStats = usePlayStats();
   const toast = useToast();
+  const bottomInset = useMiniPlayerInset();
   const [name, setName] = useState('');
   const [language, setLanguage] = useState<LanguageCode | null>(null);
   const [country, setCountry] = useState<CountryCode | null>(null);
@@ -95,7 +131,12 @@ export default function SettingsScreen() {
       if (cancelled) return;
       setQuality(getAudioQuality());
       setAutoplayState(getAutoplay());
-      if (!prefs) return;
+      if (!prefs) {
+        // `null` means either "no profile yet" or a failed read. Only the
+        // latter is worth announcing — otherwise the blank fields look lost.
+        if (isPreferencesLoadFailed()) toast('Could not load your settings', 'warning');
+        return;
+      }
       setName(prefs.name);
       setLanguage(prefs.language);
       setCountry(prefs.country);
@@ -103,7 +144,7 @@ export default function SettingsScreen() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [toast]);
 
   const close = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -137,35 +178,31 @@ export default function SettingsScreen() {
     toast(next ? 'Related songs autoplay on' : 'Related songs autoplay off');
   };
 
-  const clearHistory = () => {
-    Alert.alert('Clear search history?', 'Your recent searches will be removed.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Clear',
-        style: 'destructive',
-        onPress: () => {
-          clearSearchHistory()
-            .then(() => toast('Search history cleared'))
-            .catch(() => {
-              // history clear is best-effort
-            });
-        },
-      },
-    ]);
+  const clearHistory = async () => {
+    const ok = await confirm({
+      title: 'Clear search history?',
+      message: 'Your recent searches will be removed.',
+      confirmLabel: 'Clear',
+      destructive: true,
+    });
+    if (!ok) return;
+    clearSearchHistory()
+      .then(() => toast('Search history cleared'))
+      .catch(() => {
+        // history clear is best-effort
+      });
   };
 
-  const clearRecentlyPlayed = () => {
-    Alert.alert('Clear recently played?', 'Your play history will be removed.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Clear',
-        style: 'destructive',
-        onPress: () => {
-          player.clearHistory();
-          toast('Recently played cleared');
-        },
-      },
-    ]);
+  const clearRecentlyPlayed = async () => {
+    const ok = await confirm({
+      title: 'Clear recently played?',
+      message: 'Your play history will be removed.',
+      confirmLabel: 'Clear',
+      destructive: true,
+    });
+    if (!ok) return;
+    player.clearHistory();
+    toast('Recently played cleared');
   };
 
   const exportLibrary = async () => {
@@ -221,38 +258,31 @@ export default function SettingsScreen() {
         toast('You are on the latest version');
         return;
       }
-      Alert.alert('Update ready', 'Restart Eeshara to apply the update?', [
-        { text: 'Later', style: 'cancel' },
-        {
-          text: 'Restart',
-          onPress: () => {
-            Updates.reloadAsync().catch(() => toast('Could not restart'));
-          },
-        },
-      ]);
+      const restart = await confirm({
+        title: 'Update ready',
+        message: 'Restart Eeshara to apply the update?',
+        confirmLabel: 'Restart',
+        cancelLabel: 'Later',
+      });
+      if (!restart) return;
+      Updates.reloadAsync().catch(() => toast('Could not restart'));
     } catch {
       toast('Could not check for updates');
     }
   };
 
-  const resetApp = () => {
-    Alert.alert(
-      'Reset app?',
-      'This erases your name, language, region, search history, play history and favorites. You will go through setup again.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Reset',
-          style: 'destructive',
-          onPress: () => {
-            resetAppData().then(() => {
-              player.clearHistory();
-              router.replace('/');
-            });
-          },
-        },
-      ],
-    );
+  const resetApp = async () => {
+    const ok = await confirm({
+      title: 'Reset app?',
+      message:
+        'This erases your name, language, region, search history, play history and favorites. You will go through setup again.',
+      confirmLabel: 'Reset',
+      destructive: true,
+    });
+    if (!ok) return;
+    await resetAppData();
+    player.clearHistory();
+    router.replace('/');
   };
 
   const { sleepUntil, sleepEndOfTrack } = usePlayerPrefs();
@@ -267,9 +297,30 @@ export default function SettingsScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-      <ScreenHeader title="Settings" backLabel="Back to home" onBack={close} />
+      <ScreenHeader
+        title="Settings"
+        subtitle="Your library, your device"
+        backLabel="Back to home"
+        onBack={close}
+      />
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingBottom: spacing.xxl + bottomInset }]}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag">
+        <View style={styles.hero}>
+          <View style={styles.avatar}>
+            <Text style={styles.avatarLabel}>{(name.trim()[0] ?? 'E').toUpperCase()}</Text>
+          </View>
+          <View style={styles.heroText}>
+            <Text numberOfLines={1} style={styles.heroName}>
+              {name.trim() || 'Your profile'}
+            </Text>
+            <Text style={styles.heroMeta}>No account · nothing leaves this phone</Text>
+          </View>
+        </View>
+
         <Card title="Profile">
           <Text style={styles.label}>Your name</Text>
           <TextInput
@@ -285,7 +336,10 @@ export default function SettingsScreen() {
           />
 
           <Text style={[styles.label, styles.labelSpaced]}>Your language — applies instantly</Text>
-          <View style={styles.languageGrid}>
+          <View
+            style={styles.languageGrid}
+            accessibilityRole="radiogroup"
+            accessibilityLabel="Your language">
             {LANGUAGES.map((item) => (
               <PressableScale
                 key={item.code}
@@ -300,7 +354,7 @@ export default function SettingsScreen() {
                   language === item.code && styles.languageCardActive,
                 ]}
                 accessibilityRole="radio"
-                accessibilityState={{ selected: language === item.code }}>
+                accessibilityState={{ checked: language === item.code }}>
                 <Text style={styles.languageLabel}>{item.label}</Text>
                 <Text style={styles.languageNative}>{item.native}</Text>
               </PressableScale>
@@ -308,7 +362,10 @@ export default function SettingsScreen() {
           </View>
 
           <Text style={[styles.label, styles.labelSpaced]}>Your region</Text>
-          <View style={styles.languageGrid}>
+          <View
+            style={styles.languageGrid}
+            accessibilityRole="radiogroup"
+            accessibilityLabel="Your region">
             {COUNTRIES.map((item) => (
               <PressableScale
                 key={item.code}
@@ -318,7 +375,7 @@ export default function SettingsScreen() {
                   country === item.code && styles.languageCardActive,
                 ]}
                 accessibilityRole="radio"
-                accessibilityState={{ selected: country === item.code }}>
+                accessibilityState={{ checked: country === item.code }}>
                 <Text style={styles.languageLabel}>{item.label}</Text>
                 <Text style={styles.languageNative}>{item.native}</Text>
               </PressableScale>
@@ -355,12 +412,27 @@ export default function SettingsScreen() {
             onPress={() => router.push('/stats')}
           />
           <RowButton
-            label={`Autoplay related songs — ${autoplay ? 'On' : 'Off'}`}
+            label="Autoplay related songs"
             icon={{ ios: 'infinity', android: 'all_inclusive', web: 'all_inclusive' }}
             onPress={toggleAutoplay}
+            role="switch"
+            checked={autoplay}
+            trailing={
+              <View pointerEvents="none">
+                <Switch
+                  value={autoplay}
+                  trackColor={{ false: colors.surface3, true: colors.accent }}
+                  thumbColor={colors.onAccent}
+                  ios_backgroundColor={colors.surface3}
+                />
+              </View>
+            }
           />
           <Text style={[styles.label, styles.labelSpaced]}>JioSaavn audio quality</Text>
-          <View style={styles.languageGrid}>
+          <View
+            style={styles.languageGrid}
+            accessibilityRole="radiogroup"
+            accessibilityLabel="JioSaavn audio quality">
             {(
               [
                 { code: '320', label: 'High', native: '320 kbps' },
@@ -375,13 +447,29 @@ export default function SettingsScreen() {
                   quality === item.code && styles.languageCardActive,
                 ]}
                 accessibilityRole="radio"
-                accessibilityState={{ selected: quality === item.code }}>
+                accessibilityState={{ checked: quality === item.code }}>
                 <Text style={styles.languageLabel}>{item.label}</Text>
                 <Text style={styles.languageNative}>{item.native}</Text>
               </PressableScale>
             ))}
           </View>
           <Text style={styles.hint}>Applies to the next songs you play. YouTube streams are unaffected.</Text>
+        </Card>
+
+        <Card title="Assistant">
+          <RowButton
+            label="AI providers & keys"
+            icon={{ ios: 'key.fill', android: 'key', web: 'key' }}
+            onPress={() => router.push('/api-keys')}
+          />
+          <RowButton
+            label="Assistant persona"
+            icon={{ ios: 'person.crop.circle', android: 'account_circle', web: 'account_circle' }}
+            onPress={() => router.push('/persona')}
+          />
+          <Text style={styles.hint}>
+            Keys stay on this device. Persona shapes how the assistant replies.
+          </Text>
         </Card>
 
         <Card title="Data">
@@ -463,6 +551,37 @@ const styles = StyleSheet.create({
     gap: spacing.lg,
     paddingBottom: spacing.xxl,
   },
+  hero: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  avatar: {
+    width: 52,
+    height: 52,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.accentSoft,
+    borderWidth: 1,
+    borderColor: colors.accentBorder,
+  },
+  avatarLabel: {
+    ...type.display,
+    color: colors.accent,
+  },
+  heroText: {
+    flex: 1,
+    gap: 1,
+  },
+  heroName: {
+    ...type.title,
+    color: colors.text,
+  },
+  heroMeta: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+  },
   card: {
     borderRadius: radius.md,
     backgroundColor: colors.surface,
@@ -472,29 +591,25 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   cardTitle: {
-    ...type.label,
-    color: colors.textSecondary,
-    textTransform: 'uppercase',
-    letterSpacing: 1,
+    ...type.title,
+    color: colors.text,
     marginBottom: spacing.xs,
   },
   label: {
-    ...type.bodySm,
-    fontFamily: fonts.bodyMedium,
+    ...type.caption,
     color: colors.textSecondary,
   },
   labelSpaced: {
     marginTop: spacing.sm,
   },
   input: {
-    height: 48,
+    height: control.md,
     borderRadius: radius.sm,
     backgroundColor: colors.glass,
     borderWidth: 1,
     borderColor: colors.hairlineSoft,
     color: colors.text,
-    fontSize: 15,
-    fontFamily: fonts.body,
+    ...type.body,
     paddingHorizontal: spacing.md,
   },
   languageGrid: {
@@ -505,6 +620,8 @@ const styles = StyleSheet.create({
   languageCard: {
     flexGrow: 1,
     minWidth: '46%',
+    minHeight: control.md,
+    justifyContent: 'center',
     borderRadius: radius.sm,
     backgroundColor: colors.glass,
     borderWidth: 1,
@@ -517,8 +634,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accentSoft,
   },
   languageLabel: {
-    ...type.body,
-    fontFamily: fonts.bodySemiBold,
+    ...type.bodySemiBold,
     color: colors.text,
   },
   languageNative: {
@@ -527,7 +643,8 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   save: {
-    height: 44,
+    minHeight: control.md,
+    paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
     backgroundColor: colors.accent,
     alignItems: 'center',
@@ -535,23 +652,22 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   saveDisabled: {
-    opacity: 0.4,
+    opacity: opacity.disabled,
   },
   saveLabel: {
-    ...type.bodySm,
-    fontFamily: fonts.bodySemiBold,
+    ...type.button,
     color: colors.accentInk,
   },
   hint: {
     ...type.bodySm,
     color: colors.textSecondary,
-    opacity: 0.85,
   },
   rowButton: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    height: 48,
+    minHeight: control.md,
+    paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
     borderRadius: radius.sm,
     backgroundColor: colors.glass,
@@ -563,8 +679,7 @@ const styles = StyleSheet.create({
     borderColor: colors.dangerBorder,
   },
   rowLabel: {
-    ...type.body,
-    fontFamily: fonts.bodyMedium,
+    ...type.bodyMedium,
     color: colors.text,
     flex: 1,
   },
@@ -572,13 +687,11 @@ const styles = StyleSheet.create({
     color: colors.danger,
   },
   aboutRow: {
-    ...type.body,
-    fontFamily: fonts.bodyMedium,
+    ...type.bodyMedium,
     color: colors.text,
   },
   aboutBody: {
     ...type.bodySm,
     color: colors.textSecondary,
-    lineHeight: 18,
   },
 });

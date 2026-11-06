@@ -7,6 +7,15 @@ const NAMED_ENTITIES: Record<string, string> = {
   lt: '<',
   nbsp: ' ',
   quot: '"',
+  // Gaana lyric markup uses typographic entities (`&rsquo;`), and JioSaavn
+  // occasionally ships the same marks escaped in titles.
+  rsquo: '\u2019',
+  lsquo: '\u2018',
+  rdquo: '\u201d',
+  ldquo: '\u201c',
+  mdash: '\u2014',
+  ndash: '\u2013',
+  hellip: '\u2026',
 };
 
 /**

@@ -12,6 +12,8 @@ export type MenuOption = {
   label: string;
   icon: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
   onSelect: () => void;
+  /** Destructive actions render in the danger tone. */
+  tone?: 'danger';
 };
 
 type TrackMenuButtonProps = {
@@ -34,7 +36,7 @@ const HOLD_DELAY = 280;
 export function TrackMenuButton({
   options,
   accessibilityLabel,
-  trigger = 'hold',
+  trigger = 'tap',
 }: TrackMenuButtonProps) {
   const anchorRef = useRef<View>(null);
   const [position, setPosition] = useState<{ left: number; top: number; openedBelow: boolean } | null>(
@@ -98,10 +100,13 @@ export function TrackMenuButton({
                   <SymbolView
                     name={option.icon}
                     size={17}
-                    tintColor={colors.accent}
+                    tintColor={option.tone === 'danger' ? colors.danger : colors.accent}
                     style={styles.itemIcon}
                   />
-                  <Text style={styles.itemLabel}>{option.label}</Text>
+                  <Text
+                    style={[styles.itemLabel, option.tone === 'danger' && styles.itemLabelDanger]}>
+                    {option.label}
+                  </Text>
                 </PressableScale>
               ))}
             </Animated.View>
@@ -156,5 +161,8 @@ const styles = StyleSheet.create({
     ...type.body,
     fontFamily: fonts.bodyMedium,
     color: colors.text,
+  },
+  itemLabelDanger: {
+    color: colors.danger,
   },
 });
