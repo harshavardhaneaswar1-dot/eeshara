@@ -6,6 +6,7 @@ import type { Track } from '@/api/types';
 import { AnimatedSheet } from '@/components/animated-sheet';
 import { PressableScale } from '@/components/pressable-scale';
 import { useToast } from '@/components/toast';
+import { Chip } from '@/components/ui/chip';
 import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
 import { useSavedPlaylists } from '@/state/playlists';
 
@@ -15,24 +16,45 @@ type Props = {
   onClose: () => void;
 };
 
+type SortMode = 'recent' | 'name' | 'songs';
+
 /** Pick a custom playlist for a track, or create one on the spot. */
 export function PlaylistPickerSheet({ track, visible, onClose }: Props) {
   const { playlists, createPlaylist, addTrackToPlaylist, isTrackInPlaylist } = useSavedPlaylists();
   const toast = useToast();
   const [name, setName] = useState('');
+  const [duplicateId, setDuplicateId] = useState<string | null>(null);
+  const [sortBy, setSortBy] = useState<SortMode>('recent');
   const custom = playlists.filter((p) => p.kind === 'custom');
+  const ordered = [...custom].sort((a, b) => {
+    if (sortBy === 'name') return a.title.localeCompare(b.title);
+    if (sortBy === 'songs') return b.count - a.count || a.title.localeCompare(b.title);
+    return 0;
+  });
+
+  const close = () => {
+    setDuplicateId(null);
+    onClose();
+  };
+
+  const changeSort = (next: SortMode) => {
+    setSortBy(next);
+    setDuplicateId(null);
+  };
 
   const pick = (id: string, title: string) => {
     if (!track) return;
     if (isTrackInPlaylist(id, track.id)) {
-      toast('Already in that playlist');
-    } else if (addTrackToPlaylist(id, track)) {
+      setDuplicateId(id);
+      return;
+    }
+    if (addTrackToPlaylist(id, track)) {
       toast(`Added to ${title}`);
     } else {
       toast('Could not add track');
     }
     setName('');
-    onClose();
+    close();
   };
 
   const create = () => {
@@ -41,11 +63,11 @@ export function PlaylistPickerSheet({ track, visible, onClose }: Props) {
     addTrackToPlaylist(playlist.id, track);
     toast(`Created ${playlist.title}`);
     setName('');
-    onClose();
+    close();
   };
 
   return (
-    <AnimatedSheet visible={visible} onClose={onClose} maxHeight="70%">
+    <AnimatedSheet visible={visible} onClose={close} maxHeight="70%">
       <View style={styles.head}>
         <SymbolView
           name={{ ios: 'plus.circle.fill', android: 'add_circle', web: 'add_circle' }}
@@ -61,34 +83,85 @@ export function PlaylistPickerSheet({ track, visible, onClose }: Props) {
           {track.title} — {track.artist}
         </Text>
       )}
-      <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
+      {custom.length > 1 && (
+        <View style={styles.sortRow}>
+          <Text style={styles.sortLabel}>SORT</Text>
+          <Chip
+            label="Recent"
+            selected={sortBy === 'recent'}
+            onPress={() => changeSort('recent')}
+          />
+          <Chip label="Name" selected={sortBy === 'name'} onPress={() => changeSort('name')} />
+          <Chip label="Songs" selected={sortBy === 'songs'} onPress={() => changeSort('songs')} />
+        </View>
+      )}
+      <ScrollView
+        style={[styles.list, custom.length > 1 && styles.listWithSort]}
+        showsVerticalScrollIndicator={false}>
         {custom.length === 0 && (
           <Text style={styles.body}>No custom playlists yet — create one below.</Text>
         )}
-        {custom.map((p) => {
+        {ordered.map((p) => {
           const saved = track ? isTrackInPlaylist(p.id, track.id) : false;
           return (
-            <PressableScale
-              key={p.id}
-              onPress={() => pick(p.id, p.title)}
-              hitSlop={10}
-              style={styles.row}
-              accessibilityRole="button"
-              accessibilityLabel={`Add to ${p.title}${saved ? ', already added' : ''}`}>
-              <SymbolView
-                name={{ ios: 'music.note.list', android: 'queue_music', web: 'queue_music' }}
-                size={18}
-                tintColor={saved ? colors.accent : colors.textSecondary}
-              />
-              <View style={styles.rowText}>
-                <Text numberOfLines={1} style={styles.rowTitle}>
-                  {p.title}
-                </Text>
-                <Text style={styles.rowSub}>
-                  {p.count} songs{saved ? ' · added' : ''}
-                </Text>
-              </View>
-            </PressableScale>
+            <View key={p.id}>
+              <PressableScale
+                onPress={() => pick(p.id, p.title)}
+                hitSlop={10}
+                style={[styles.row, saved && styles.rowAdded]}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  saved
+                    ? `${p.title}, this track is already in this playlist`
+                    : `Add to ${p.title}`
+                }
+                accessibilityHint={saved ? 'Shows a duplicate warning' : undefined}>
+                <SymbolView
+                  name={{ ios: 'music.note.list', android: 'queue_music', web: 'queue_music' }}
+                  size={18}
+                  tintColor={saved ? colors.accent : colors.textSecondary}
+                />
+                <View style={styles.rowText}>
+                  <Text numberOfLines={1} style={styles.rowTitle}>
+                    {p.title}
+                  </Text>
+                  <Text style={[styles.rowSub, saved && styles.rowSubAdded]}>
+                    {p.count} {p.count === 1 ? 'song' : 'songs'}
+                    {saved ? ' · Added' : ''}
+                  </Text>
+                </View>
+                {saved && (
+                  <SymbolView
+                    name={{
+                      ios: 'checkmark.circle.fill',
+                      android: 'check_circle',
+                      web: 'check_circle',
+                    }}
+                    size={18}
+                    tintColor={colors.accent}
+                  />
+                )}
+              </PressableScale>
+              {saved && duplicateId === p.id && (
+                <View
+                  style={styles.duplicate}
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="polite">
+                  <SymbolView
+                    name={{
+                      ios: 'exclamationmark.circle.fill',
+                      android: 'error',
+                      web: 'error',
+                    }}
+                    size={16}
+                    tintColor={colors.warning}
+                  />
+                  <Text numberOfLines={2} style={styles.duplicateText}>
+                    “{p.title}” already has this track.
+                  </Text>
+                </View>
+              )}
+            </View>
           );
         })}
       </ScrollView>
@@ -130,8 +203,38 @@ const styles = StyleSheet.create({
     ...type.bodySm,
     color: colors.textSecondary,
   },
+  duplicate: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginVertical: spacing.xs,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.sm,
+    backgroundColor: colors.warningSoft,
+    borderWidth: 1,
+    borderColor: colors.warningBorder,
+  },
+  duplicateText: {
+    ...type.bodySm,
+    color: colors.warning,
+    flex: 1,
+  },
+  sortRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  sortLabel: {
+    ...type.label,
+    color: colors.textSecondary,
+  },
   list: {
     maxHeight: 260,
+  },
+  /** Keeps the sheet's total height stable when the sort row is visible. */
+  listWithSort: {
+    maxHeight: 216,
   },
   body: {
     ...type.bodySm,
@@ -147,6 +250,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
     borderRadius: radius.sm,
   },
+  rowAdded: {
+    backgroundColor: colors.accentFaint,
+  },
   rowText: {
     flex: 1,
     minWidth: 0,
@@ -159,6 +265,9 @@ const styles = StyleSheet.create({
   rowSub: {
     ...type.bodySm,
     color: colors.textSecondary,
+  },
+  rowSubAdded: {
+    color: colors.accent,
   },
   createRow: {
     flexDirection: 'row',

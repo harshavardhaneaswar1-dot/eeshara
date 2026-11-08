@@ -1,5 +1,5 @@
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
-import { useRef, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import { Dimensions, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
 
@@ -12,8 +12,19 @@ export type MenuOption = {
   label: string;
   icon: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
   onSelect: () => void;
-  /** Destructive actions render in the danger tone. */
-  tone?: 'danger';
+  /**
+   * One short supporting line under the label. Omit it and the item stays a
+   * single label row — no blank second line is reserved.
+   */
+  description?: string;
+  /**
+   * Heading for a run of adjacent options, e.g. "Queue" or "Go to". Adjacent
+   * options sharing a section render under one header; options without one
+   * render without a header. Destructive options always sort last.
+   */
+  section?: string;
+  /** Destructive actions render in the danger tone. Defaults to 'default'. */
+  tone?: 'default' | 'danger';
 };
 
 type TrackMenuButtonProps = {
@@ -27,11 +38,70 @@ type TrackMenuButtonProps = {
   trigger?: 'tap' | 'hold';
 };
 
+type MenuGroup = {
+  title?: string;
+  options: MenuOption[];
+};
+
 const MENU_WIDTH = 200;
+/** Wider only when an option adds a description or section header. */
+const MENU_WIDTH_DETAILED = 264;
 const MENU_ITEM_HEIGHT = 46;
+/** Description rows get room for two lines without shrinking the touch target. */
+const MENU_ITEM_DESCRIPTION_HEIGHT = 56;
+const SECTION_HEADER_HEIGHT = 26;
 const EDGE_MARGIN = 12;
 /** Hold duration before the menu opens. */
 const HOLD_DELAY = 280;
+
+function sectionTitle(section?: string): string | undefined {
+  const title = section?.trim();
+  return title ? title : undefined;
+}
+
+function optionDescription(option: MenuOption): string | undefined {
+  const description = option.description?.trim();
+  return description ? description : undefined;
+}
+
+/** Preserve the caller's order while keeping destructive actions at the end. */
+function orderOptions(options: MenuOption[]): MenuOption[] {
+  const hasDanger = options.some((option) => option.tone === 'danger');
+  if (!hasDanger) return options;
+  const safe = options.filter((option) => option.tone !== 'danger');
+  const danger = options.filter((option) => option.tone === 'danger');
+  return safe.length > 0 ? [...safe, ...danger] : options;
+}
+
+/**
+ * Collapse adjacent options that share a section into one group. Options
+ * without a section form unlabelled runs, so a menu that never passes section
+ * metadata still renders as one flat list.
+ */
+function groupOptions(options: MenuOption[]): MenuGroup[] {
+  const groups: MenuGroup[] = [];
+  for (const option of options) {
+    const title = sectionTitle(option.section);
+    const current = groups[groups.length - 1];
+    if (current && current.title === title) {
+      current.options.push(option);
+    } else {
+      groups.push({ title, options: [option] });
+    }
+  }
+  return groups;
+}
+
+function estimateMenuHeight(groups: MenuGroup[]): number {
+  let height = spacing.sm;
+  for (const group of groups) {
+    if (group.title) height += SECTION_HEADER_HEIGHT;
+    for (const option of group.options) {
+      height += optionDescription(option) ? MENU_ITEM_DESCRIPTION_HEIGHT : MENU_ITEM_HEIGHT;
+    }
+  }
+  return height;
+}
 
 export function TrackMenuButton({
   options,
@@ -43,14 +113,24 @@ export function TrackMenuButton({
     null,
   );
 
+  const orderedOptions = orderOptions(options);
+  const groups = groupOptions(orderedOptions);
+  const detailed = orderedOptions.some((option) =>
+    Boolean(optionDescription(option) || sectionTitle(option.section)),
+  );
+  const menuWidth = detailed ? MENU_WIDTH_DETAILED : MENU_WIDTH;
+  const menuHeight = estimateMenuHeight(groups);
+
   const open = () => {
     // Confirmation buzz: the press-in tick already played, this is the
     // "menu is up" moment after the hold completes.
     haptics.medium();
     anchorRef.current?.measureInWindow((x, y, w, h) => {
       const { width, height } = Dimensions.get('window');
-      const menuHeight = options.length * MENU_ITEM_HEIGHT + spacing.sm;
-      const left = Math.min(Math.max(x + w - MENU_WIDTH, EDGE_MARGIN), width - MENU_WIDTH - EDGE_MARGIN);
+      const left = Math.min(
+        Math.max(x + w - menuWidth, EDGE_MARGIN),
+        width - menuWidth - EDGE_MARGIN,
+      );
       const openedBelow = y + h + 6 + menuHeight <= height - EDGE_MARGIN;
       const top = openedBelow ? y + h + 6 : Math.max(y - 6 - menuHeight, EDGE_MARGIN);
       setPosition({ left, top, openedBelow });
@@ -85,29 +165,57 @@ export function TrackMenuButton({
           {position && (
             <Animated.View
               entering={(position.openedBelow ? FadeInDown : FadeInUp).duration(motion.micro)}
-              style={[styles.menu, { left: position.left, top: position.top }]}
+              style={[styles.menu, { left: position.left, top: position.top, width: menuWidth }]}
               accessibilityRole="menu">
-              {options.map((option, index) => (
-                <PressableScale
-                  key={option.key}
-                  onPress={() => {
-                    close();
-                    option.onSelect();
-                  }}
-                  style={[styles.item, index !== options.length - 1 && styles.itemDivider]}
-                  accessibilityRole="menuitem"
-                  accessibilityLabel={option.label}>
-                  <SymbolView
-                    name={option.icon}
-                    size={17}
-                    tintColor={option.tone === 'danger' ? colors.danger : colors.accent}
-                    style={styles.itemIcon}
-                  />
-                  <Text
-                    style={[styles.itemLabel, option.tone === 'danger' && styles.itemLabelDanger]}>
-                    {option.label}
-                  </Text>
-                </PressableScale>
+              {groups.map((group, groupIndex) => (
+                <Fragment key={`${group.title ?? 'group'}-${groupIndex}`}>
+                  {group.title ? (
+                    <Text style={styles.sectionHeader} accessibilityRole="header">
+                      {group.title}
+                    </Text>
+                  ) : null}
+                  {group.options.map((option, index) => {
+                    const description = optionDescription(option);
+                    return (
+                      <PressableScale
+                        key={option.key}
+                        onPress={() => {
+                          close();
+                          option.onSelect();
+                        }}
+                        style={[
+                          styles.item,
+                          description ? styles.itemWithDescription : null,
+                          index !== group.options.length - 1 && styles.itemDivider,
+                        ]}
+                        accessibilityRole="menuitem"
+                        accessibilityLabel={option.label}
+                        accessibilityHint={description}>
+                        <SymbolView
+                          name={option.icon}
+                          size={17}
+                          tintColor={option.tone === 'danger' ? colors.danger : colors.accent}
+                          style={styles.itemIcon}
+                        />
+                        <View style={styles.itemText}>
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.itemLabel,
+                              option.tone === 'danger' && styles.itemLabelDanger,
+                            ]}>
+                            {option.label}
+                          </Text>
+                          {description ? (
+                            <Text numberOfLines={1} style={styles.itemDescription}>
+                              {description}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </PressableScale>
+                    );
+                  })}
+                </Fragment>
               ))}
             </Animated.View>
           )}
@@ -135,7 +243,6 @@ const styles = StyleSheet.create({
   },
   menu: {
     position: 'absolute',
-    width: MENU_WIDTH,
     paddingVertical: spacing.xs / 2,
     borderRadius: radius.sm,
     backgroundColor: colors.glassStrong,
@@ -143,12 +250,23 @@ const styles = StyleSheet.create({
     borderColor: colors.hairlineSoft,
     ...shadow.floating,
   },
+  sectionHeader: {
+    ...type.overline,
+    height: SECTION_HEADER_HEIGHT,
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.sm,
+    color: colors.textSecondary,
+  },
   item: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    height: MENU_ITEM_HEIGHT,
+    minHeight: MENU_ITEM_HEIGHT,
     paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs / 2,
+  },
+  itemWithDescription: {
+    minHeight: MENU_ITEM_DESCRIPTION_HEIGHT,
   },
   itemDivider: {
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -157,6 +275,11 @@ const styles = StyleSheet.create({
   itemIcon: {
     width: 20,
   },
+  itemText: {
+    flex: 1,
+    minWidth: 0,
+    gap: spacing.xs / 2,
+  },
   itemLabel: {
     ...type.body,
     fontFamily: fonts.bodyMedium,
@@ -164,5 +287,9 @@ const styles = StyleSheet.create({
   },
   itemLabelDanger: {
     color: colors.danger,
+  },
+  itemDescription: {
+    ...type.bodySm,
+    color: colors.textSecondary,
   },
 });
