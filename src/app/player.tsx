@@ -1,3 +1,4 @@
+import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -5,6 +6,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -26,11 +28,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { formatTime } from '@/api/jiosaavn';
 import { getYouTubeStats, type YouTubeStats } from '@/api/youtube';
+import { AnimatedSheet } from '@/components/animated-sheet';
 import { ArtworkVisibilityProvider, VisibleArtworkImage } from '@/components/artwork-visibility';
 import { DownloadButton } from '@/components/download-button';
 import { SleepTimerSheet } from '@/components/home/sleep-timer-sheet';
 import { PlaylistPickerSheet } from '@/components/playlist-picker-sheet';
 import { PressableScale } from '@/components/pressable-scale';
+import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
 import {
   colors,
@@ -184,12 +188,15 @@ export default function PlayerScreen() {
     sleepUntil,
     sleepEndOfTrack,
     clearSleepTimer,
+    volume,
+    setVolume,
   } = usePlayer();
   // Songs after the current one — the badge counts these, not the whole order.
   const upcomingCount = Math.max(0, order.length - upNextIndex - 1);
   const upNext = order[upNextIndex + 1] ?? null;
   useClearImagesOnBlur();
   const { isFavorite, toggleFavorite } = useFavorites();
+  const toast = useToast();
   const { width, height } = useWindowDimensions();
   const [barWidth, setBarWidth] = useState(0);
   const [scrubFrac, setScrubFrac] = useState<number | null>(null);
@@ -212,6 +219,10 @@ export default function PlayerScreen() {
   const [sleepNow, setSleepNow] = useState(() => Date.now());
   const [sleepSheetVisible, setSleepSheetVisible] = useState(false);
   const [pickerVisible, setPickerVisible] = useState(false);
+  const [moreSheetVisible, setMoreSheetVisible] = useState(false);
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
+  // Last audible level, so mute is reversible without adding a slider dependency.
+  const [lastAudibleVolume, setLastAudibleVolume] = useState(1);
 
   const closePlayer = useCallback(() => {
     if (router.canGoBack()) {
@@ -263,6 +274,93 @@ export default function PlayerScreen() {
   // video letterboxed inside. Covering a square crops the bars off when the
   // image is zoomed by 4/3; cropped rather than shown with black bands.
   const artIsLetterboxed = /(?:hq|sd)default\.jpg/.test(track?.artwork ?? '');
+
+  // Only real, source-provided links — never a synthesised URL for a track
+  // that has no canonical page.
+  const trackLink = useMemo(() => {
+    if (!track) return null;
+    if (track.source === 'youtube') {
+      return track.videoId ? `https://music.youtube.com/watch?v=${track.videoId}` : null;
+    }
+    return track.permaUrl ? track.permaUrl : null;
+  }, [track]);
+
+  const trackDetails = useMemo(() => {
+    if (!track) return [];
+    const rows: { label: string; value: string }[] = [];
+    if (track.title) rows.push({ label: 'Title', value: track.title });
+    if (track.artist) rows.push({ label: 'Artist', value: track.artist });
+    if (track.album) rows.push({ label: 'Album', value: track.album });
+    if (track.year) rows.push({ label: 'Year', value: track.year });
+    rows.push({
+      label: 'Source',
+      value: track.source === 'youtube' ? 'YouTube' : 'JioSaavn',
+    });
+    if (track.duration > 0) rows.push({ label: 'Duration', value: formatTime(track.duration) });
+    if (typeof track.playCount === 'number') {
+      rows.push({ label: 'Play count', value: formatCount(track.playCount) });
+    }
+    return rows;
+  }, [track]);
+
+  const openMoreSheet = useCallback(() => {
+    haptics.medium();
+    setDetailsExpanded(false);
+    setMoreSheetVisible(true);
+  }, [setDetailsExpanded, setMoreSheetVisible]);
+
+  const shareTrack = useCallback(async () => {
+    if (!track) return;
+    haptics.medium();
+    const message = trackLink
+      ? `${track.title} by ${track.artist}\n${trackLink}`
+      : `${track.title} by ${track.artist}`;
+    try {
+      await Share.share({ title: track.title, message });
+    } catch {
+      toast('Could not open the share sheet', 'error');
+      return;
+    }
+    setMoreSheetVisible(false);
+  }, [track, trackLink, toast, setMoreSheetVisible]);
+
+  const copyTrackLink = useCallback(async () => {
+    if (!trackLink) return;
+    haptics.medium();
+    try {
+      const copied = await Clipboard.setStringAsync(trackLink);
+      if (!copied) {
+        toast('Could not copy link', 'error');
+        return;
+      }
+    } catch {
+      toast('Could not copy link', 'error');
+      return;
+    }
+    // Close first so the toast lands on the player, not behind the modal.
+    setMoreSheetVisible(false);
+    toast('Link copied');
+  }, [trackLink, toast, setMoreSheetVisible]);
+
+  const adjustVolume = useCallback(
+    (delta: number) => {
+      haptics.select();
+      const next = Math.round(Math.min(Math.max(volume + delta, 0), 1) * 10) / 10;
+      setVolume(next);
+      if (next > 0) setLastAudibleVolume(next);
+    },
+    [volume, setVolume],
+  );
+
+  const toggleMute = useCallback(() => {
+    haptics.medium();
+    if (volume > 0) {
+      setLastAudibleVolume(volume);
+      setVolume(0);
+    } else {
+      setVolume(Math.max(lastAudibleVolume, 0.1));
+    }
+  }, [volume, lastAudibleVolume, setVolume]);
 
   // YouTube likes/views
   const ytVideoId = track?.source === 'youtube' ? track.videoId : null;
@@ -788,22 +886,39 @@ export default function PlayerScreen() {
               )}
             </View>
 
-            <PressableScale
-              onPress={sleepActive ? clearSleepTimer : () => setSleepSheetVisible(true)}
-              hitSlop={10}
-              style={styles.headerButton}
-              accessibilityRole="button"
-              accessibilityLabel={sleepActive ? 'Cancel sleep timer' : 'Set sleep timer'}>
-              <SymbolView
-                name={
-                  sleepActive
-                    ? { ios: 'moon.fill', android: 'dark_mode', web: 'dark_mode' }
-                    : { ios: 'moon', android: 'dark_mode', web: 'dark_mode' }
-                }
-                size={20}
-                tintColor={sleepActive ? colors.accent : colors.textSecondary}
-              />
-            </PressableScale>
+            <View style={styles.headerActions}>
+              <PressableScale
+                onPress={openMoreSheet}
+                hitSlop={10}
+                style={styles.headerButton}
+                accessibilityRole="button"
+                accessibilityLabel={`More options for ${track.title}`}
+                accessibilityHint="Opens sharing, track details and volume controls">
+                <SymbolView
+                  name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
+                  size={22}
+                  tintColor={colors.textSecondary}
+                />
+              </PressableScale>
+              <PressableScale
+                onPress={() => setSleepSheetVisible(true)}
+                hitSlop={10}
+                style={styles.headerButton}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  sleepActive ? 'Change or cancel sleep timer' : 'Set sleep timer'
+                }>
+                <SymbolView
+                  name={
+                    sleepActive
+                      ? { ios: 'moon.fill', android: 'dark_mode', web: 'dark_mode' }
+                      : { ios: 'moon', android: 'dark_mode', web: 'dark_mode' }
+                  }
+                  size={20}
+                  tintColor={sleepActive ? colors.accent : colors.textSecondary}
+                />
+              </PressableScale>
+            </View>
           </View>
 
           {/* Scrollable body. The old fixed column clipped the transport and
@@ -852,12 +967,6 @@ export default function PlayerScreen() {
                     pointerEvents="none"
                   />
 
-                  <View style={styles.artSourceChip} pointerEvents="none">
-                    <Text style={styles.artSourceText}>
-                      {track.source === 'youtube' ? 'YOUTUBE' : 'JIOSAAVN'}
-                    </Text>
-                  </View>
-
                   {/* Frosted Floating Favorite Heart Button */}
                   <PressableScale
                     onPress={() => {
@@ -896,9 +1005,53 @@ export default function PlayerScreen() {
               <Text numberOfLines={2} style={styles.title} accessibilityRole="header">
                 {track.title}
               </Text>
-              <Text numberOfLines={1} style={[styles.artist, error && styles.errorText]}>
-                {phase === 'loading' ? 'Loading…' : error ?? track.artist}
-              </Text>
+              {error ? (
+                <View style={styles.playbackError} accessibilityLiveRegion="polite">
+                  <View style={styles.playbackErrorHead}>
+                    <SymbolView
+                      name={{
+                        ios: 'exclamationmark.triangle.fill',
+                        android: 'warning',
+                        web: 'warning',
+                      }}
+                      size={13}
+                      tintColor={colors.danger}
+                    />
+                    <Text style={styles.playbackErrorTitle}>Playback failed</Text>
+                  </View>
+                  <Text style={styles.playbackErrorBody}>{error}</Text>
+                  <PressableScale
+                    onPress={togglePlay}
+                    hitSlop={6}
+                    style={styles.playbackErrorRetry}
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry playback">
+                    <SymbolView
+                      name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }}
+                      size={13}
+                      tintColor={colors.accent}
+                    />
+                    <Text style={styles.playbackErrorRetryText}>Retry</Text>
+                  </PressableScale>
+                </View>
+              ) : phase === 'loading' ? (
+                <Text numberOfLines={1} style={styles.artist}>
+                  Loading…
+                </Text>
+              ) : (
+                <PressableScale
+                  onPress={() =>
+                    router.push({ pathname: '/artist', params: { name: track.artist } })
+                  }
+                  hitSlop={8}
+                  style={styles.artistLink}
+                  accessibilityRole="link"
+                  accessibilityLabel={`Open artist ${track.artist}`}>
+                  <Text numberOfLines={1} style={styles.artist}>
+                    {track.artist}
+                  </Text>
+                </PressableScale>
+              )}
               {!error && phase !== 'loading' && (track.album || track.year) && (
                 <Text numberOfLines={1} style={styles.album}>
                   {[track.album, track.year].filter(Boolean).join('  ·  ')}
@@ -1233,6 +1386,174 @@ export default function PlayerScreen() {
           </PressableScale>
           </GestureDetector>
         </Animated.View>
+      <AnimatedSheet
+        visible={moreSheetVisible}
+        onClose={() => setMoreSheetVisible(false)}
+        maxHeight="85%">
+        <View style={styles.moreHead}>
+          <SymbolView
+            name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
+            size={20}
+            tintColor={colors.accent}
+          />
+          <Text style={styles.moreTitle} accessibilityRole="header">
+            More
+          </Text>
+        </View>
+        <Text numberOfLines={1} style={styles.moreSubtitle}>
+          {track.title} — {track.artist}
+        </Text>
+
+        <ScrollView
+          style={[styles.moreScroll, { maxHeight: Math.max(240, height * 0.6) }]}
+          contentContainerStyle={styles.moreScrollContent}
+          showsVerticalScrollIndicator={false}
+          bounces={false}>
+          <View style={styles.moreActions}>
+            <PressableScale
+              onPress={() => {
+                void shareTrack();
+              }}
+              style={styles.sheetAction}
+              accessibilityRole="button"
+              accessibilityLabel={`Share ${track.title}`}
+              accessibilityHint="Opens the system share sheet">
+              <View style={styles.sheetActionIcon}>
+                <SymbolView
+                  name={{ ios: 'square.and.arrow.up', android: 'share', web: 'share' }}
+                  size={18}
+                  tintColor={colors.accent}
+                />
+              </View>
+              <Text style={styles.sheetActionLabel}>Share track</Text>
+            </PressableScale>
+
+            {trackLink ? (
+              <PressableScale
+                onPress={() => {
+                  void copyTrackLink();
+                }}
+                style={styles.sheetAction}
+                accessibilityRole="button"
+                accessibilityLabel={`Copy link to ${track.title}`}
+                accessibilityHint="Copies the track link to the clipboard">
+                <View style={styles.sheetActionIcon}>
+                  <SymbolView
+                    name={{ ios: 'link', android: 'link', web: 'link' }}
+                    size={18}
+                    tintColor={colors.accent}
+                  />
+                </View>
+                <Text style={styles.sheetActionLabel}>Copy link</Text>
+              </PressableScale>
+            ) : null}
+
+            <PressableScale
+              onPress={() => {
+                haptics.select();
+                setDetailsExpanded((open) => !open);
+              }}
+              style={styles.sheetAction}
+              accessibilityRole="button"
+              accessibilityLabel="Track details"
+              accessibilityHint={
+                detailsExpanded ? 'Collapses track information' : 'Expands track information'
+              }
+              accessibilityState={{ expanded: detailsExpanded }}>
+              <View style={styles.sheetActionIcon}>
+                <SymbolView
+                  name={{ ios: 'info.circle', android: 'info', web: 'info' }}
+                  size={18}
+                  tintColor={colors.accent}
+                />
+              </View>
+              <Text style={styles.sheetActionLabel}>Track details</Text>
+              <SymbolView
+                name={
+                  detailsExpanded
+                    ? { ios: 'chevron.up', android: 'expand_less', web: 'expand_less' }
+                    : { ios: 'chevron.down', android: 'expand_more', web: 'expand_more' }
+                }
+                size={16}
+                tintColor={colors.textSecondary}
+              />
+            </PressableScale>
+
+            {detailsExpanded ? (
+              <View style={styles.detailsPanel}>
+                {trackDetails.map((row, index) => (
+                  <View
+                    key={row.label}
+                    accessible
+                    accessibilityLabel={`${row.label}: ${row.value}`}
+                    style={[styles.detailRow, index > 0 && styles.detailRowDivider]}>
+                    <Text style={styles.detailLabel}>{row.label}</Text>
+                    <Text numberOfLines={3} style={styles.detailValue}>
+                      {row.value}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+          </View>
+
+          <View style={styles.volumePanel}>
+            <View style={styles.volumeHead}>
+              <PressableScale
+                onPress={toggleMute}
+                hitSlop={4}
+                style={styles.volumeStep}
+                accessibilityRole="button"
+                accessibilityLabel={volume > 0 ? 'Mute' : 'Unmute'}
+                accessibilityHint={
+                  volume > 0 ? 'Mutes playback' : 'Restores the previous volume'
+                }>
+                <SymbolView
+                  name={
+                    volume > 0
+                      ? { ios: 'speaker.wave.2.fill', android: 'volume_up', web: 'volume_up' }
+                      : { ios: 'speaker.slash.fill', android: 'volume_off', web: 'volume_off' }
+                  }
+                  size={20}
+                  tintColor={volume > 0 ? colors.text : colors.textSecondary}
+                />
+              </PressableScale>
+              <View style={styles.volumeText}>
+                <Text style={styles.volumeLabel}>Volume</Text>
+                <Text style={styles.volumeValue}>
+                  {volume > 0 ? `${Math.round(volume * 100)}%` : 'Muted'}
+                </Text>
+              </View>
+              <PressableScale
+                onPress={() => adjustVolume(-0.1)}
+                disabled={volume <= 0}
+                hitSlop={4}
+                style={[styles.volumeStep, volume <= 0 && styles.volumeStepDisabled]}
+                accessibilityRole="button"
+                accessibilityLabel="Volume down by 10 percent">
+                <Text style={styles.volumeStepText}>−</Text>
+              </PressableScale>
+              <PressableScale
+                onPress={() => adjustVolume(0.1)}
+                disabled={volume >= 1}
+                hitSlop={4}
+                style={[styles.volumeStep, volume >= 1 && styles.volumeStepDisabled]}
+                accessibilityRole="button"
+                accessibilityLabel="Volume up by 10 percent">
+                <Text style={styles.volumeStepText}>+</Text>
+              </PressableScale>
+            </View>
+            <View
+              style={styles.volumeMeter}
+              accessible
+              accessibilityRole="progressbar"
+              accessibilityLabel="Volume level"
+              accessibilityValue={{ min: 0, max: 100, now: Math.round(volume * 100) }}>
+              <View style={[styles.volumeMeterFill, { width: `${volume * 100}%` }]} />
+            </View>
+          </View>
+        </ScrollView>
+      </AnimatedSheet>
       <SleepTimerSheet visible={sleepSheetVisible} onClose={() => setSleepSheetVisible(false)} />
       <PlaylistPickerSheet
         track={track}
@@ -1292,6 +1613,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.pill,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
   },
   headerCenter: {
     position: 'absolute',
@@ -1394,22 +1720,6 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
   },
-  artSourceChip: {
-    position: 'absolute',
-    top: spacing.md,
-    left: spacing.md,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 3,
-    borderRadius: radius.pill,
-    backgroundColor: overlay.media,
-    borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-  },
-  artSourceText: {
-    ...type.overline,
-    color: colors.text,
-    letterSpacing: 1,
-  },
   artFill: {
     width: '100%',
     height: '100%',
@@ -1463,6 +1773,10 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     textAlign: 'center',
   },
+  artistLink: {
+    alignSelf: 'center',
+    maxWidth: '100%',
+  },
   album: {
     ...type.bodySm,
     color: colors.textSecondary,
@@ -1485,8 +1799,45 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     fontVariant: ['tabular-nums'],
   },
-  errorText: {
+  playbackError: {
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
+    maxWidth: 320,
+  },
+  playbackErrorHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  playbackErrorTitle: {
+    ...type.bodySemiBold,
     color: colors.danger,
+  },
+  playbackErrorBody: {
+    ...type.bodySm,
+    color: colors.text,
+    textAlign: 'center',
+  },
+  playbackErrorRetry: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 32,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accentFaint,
+    borderWidth: 1,
+    borderColor: colors.accentLine,
+  },
+  playbackErrorRetryText: {
+    ...type.label,
+    color: colors.accent,
   },
   waveArea: {
     width: '100%',
@@ -1602,6 +1953,138 @@ const styles = StyleSheet.create({
   actionPillText: {
     ...type.label,
     color: colors.textSecondary,
+  },
+  moreHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  moreTitle: {
+    ...type.heading,
+    color: colors.text,
+    flex: 1,
+  },
+  moreSubtitle: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+  },
+  moreScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  moreScrollContent: {
+    gap: spacing.sm,
+    paddingBottom: spacing.xs,
+  },
+  moreActions: {
+    gap: spacing.sm,
+  },
+  sheetAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    minHeight: 48,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.sm,
+    backgroundColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  sheetActionIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.accentSoft,
+  },
+  sheetActionLabel: {
+    ...type.bodyMedium,
+    color: colors.text,
+    flex: 1,
+  },
+  detailsPanel: {
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+    backgroundColor: colors.glass,
+    paddingHorizontal: spacing.md,
+  },
+  detailRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  detailRowDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.hairlineSoft,
+  },
+  detailLabel: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+    minWidth: 68,
+  },
+  detailValue: {
+    ...type.bodyMedium,
+    color: colors.text,
+    flex: 1,
+    textAlign: 'right',
+  },
+  volumePanel: {
+    padding: spacing.sm,
+    borderRadius: radius.sm,
+    backgroundColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+    gap: spacing.sm,
+  },
+  volumeHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  volumeStep: {
+    width: control.md,
+    height: control.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  volumeStepDisabled: {
+    opacity: 0.4,
+  },
+  volumeStepText: {
+    ...type.title,
+    color: colors.text,
+  },
+  volumeText: {
+    flex: 1,
+    minWidth: 0,
+  },
+  volumeLabel: {
+    ...type.bodyMedium,
+    color: colors.text,
+  },
+  volumeValue: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+    fontVariant: ['tabular-nums'],
+  },
+  volumeMeter: {
+    height: 4,
+    borderRadius: radius.progress,
+    backgroundColor: colors.hairlineSoft,
+    overflow: 'hidden',
+  },
+  volumeMeterFill: {
+    height: '100%',
+    borderRadius: radius.progress,
+    backgroundColor: colors.accent,
   },
   queueBar: {
     width: '100%',
