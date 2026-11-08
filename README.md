@@ -23,29 +23,35 @@ Then press `a` for Android, `i` for iOS, or `w` for web. A development build (`n
 | `npm start` | Start the Expo dev server |
 | `npm run android` / `ios` / `web` | Start on a specific platform |
 | `npm run lint` | ESLint via `expo lint` |
+| `npm run typecheck` | TypeScript, no emit |
 
-Type checking is not wired to a script — run it directly:
-
-```bash
-npx tsc --noEmit
-```
+CI runs `npm ci`, `npx patch-package`, `npx tsc --noEmit`, then publishes an EAS
+update or builds the release APK (`.github/workflows/`).
 
 ## Project structure
 
 ```
 src/
-  app/          Expo Router screens (flat stack: index → setup → home,
-                plus charts, playlist, settings, and player/queue modals)
+  app/          Expo Router screens — (tabs) holds Home, Search, Chat,
+                Files, Library; pushed routes cover player, queue, lyrics,
+                artist, playlist, charts, stats, settings, and the viewers
   api/          Network layer — jiosaavn.ts (DES-decrypted streams),
-                youtube.ts (InnerTube), stream.ts, related.ts, playlist-link.ts
-  state/        React Context providers — player engine, favorites,
-                saved playlists, preferences, history, reset
-  components/   Shared UI (track rows, mini-player, home/library blocks)
-  hooks/        Search pipeline, home feed, picks, theme
-  utils/        Search ranking, dedupe/merge, artwork color extraction
+                youtube.ts (InnerTube), stream.ts, chat-ai.ts, web-search.ts
+  state/        React Context providers and AsyncStorage stores — player
+                engine, favorites, playlists, downloads, chat sessions,
+                preferences, history, reset
+  components/   Shared UI — track rows, mini-player, home/library blocks,
+                assistant chat, file viewer, settings primitives
+  hooks/        Search pipeline, home feed, picks, trending, now clock
+  utils/        Search ranking, dedupe/merge, artwork cache/colors,
+                lock-screen controls, stats summaries
   constants/    tokens.ts — the design system (colors, spacing, type)
-scripts/        Offline search-quality harnesses (run with `npx tsx`)
+modules/        recent-files — local Expo module (Android MediaStore)
+scripts/        Offline API checks and search harnesses (`npx tsx`)
 ```
+
+The Files tab relies on a local Expo module under `modules/recent-files`, so it
+needs a development or release build — Expo Go does not include it.
 
 Path alias: `@/*` → `./src/*`.
 
