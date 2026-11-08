@@ -422,36 +422,6 @@ export default function FilesRoute() {
         </ScrollView>
       ) : (
         <>
-          {groups.length > 0 ? (
-            <View style={styles.groupSection}>
-              <Text style={styles.sectionLabel}>Groups</Text>
-              <ScrollView
-                style={styles.groupScroll}
-                contentContainerStyle={styles.groupList}
-                nestedScrollEnabled
-                showsVerticalScrollIndicator={false}>
-                {groups.map((group) => (
-                  <GroupRow
-                    key={group.id}
-                    group={group}
-                    expanded={expandedGroupId === group.id}
-                    onToggle={() =>
-                      setExpandedGroupId((current) => (current === group.id ? null : group.id))
-                    }
-                    onOpenFile={openSearchFile}
-                  />
-                ))}
-              </ScrollView>
-            </View>
-          ) : (
-            <View style={styles.tipCard}>
-              <SymbolView name={FOLDER_ICON} size={18} tintColor={colors.accent} />
-              <Text style={styles.tipText}>
-                Hold any file for two seconds to see its details and add it to a group.
-              </Text>
-            </View>
-          )}
-
           <View
             style={styles.sortGrid}
             accessibilityRole="radiogroup"
@@ -481,6 +451,36 @@ export default function FilesRoute() {
               );
             })}
           </View>
+
+          {groups.length > 0 ? (
+            <View style={styles.groupSection}>
+              <Text style={styles.sectionLabel}>Groups</Text>
+              <ScrollView
+                style={styles.groupScroll}
+                contentContainerStyle={styles.groupList}
+                nestedScrollEnabled
+                showsVerticalScrollIndicator={false}>
+                {groups.map((group) => (
+                  <GroupRow
+                    key={group.id}
+                    group={group}
+                    expanded={expandedGroupId === group.id}
+                    onToggle={() =>
+                      setExpandedGroupId((current) => (current === group.id ? null : group.id))
+                    }
+                    onOpenFile={openSearchFile}
+                  />
+                ))}
+              </ScrollView>
+            </View>
+          ) : (
+            <View style={styles.tipCard}>
+              <SymbolView name={FOLDER_ICON} size={18} tintColor={colors.accent} />
+              <Text style={styles.tipText}>
+                Hold any file for 1.5 seconds to see its details and add it to a group.
+              </Text>
+            </View>
+          )}
         </>
       )}
     </>

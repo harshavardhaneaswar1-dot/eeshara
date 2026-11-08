@@ -140,12 +140,12 @@ function FileRow({
           longPressed.current = false;
         }, 0);
       }}
-      delayLongPress={2000}
+      delayLongPress={1500}
       style={styles.row}
       accessibilityRole="button"
       accessibilityLabel={`Open ${item.name}`}
       accessibilityHint={
-        onLongPress ? 'Hold for two seconds for file details and groups' : undefined
+        onLongPress ? 'Hold for 1.5 seconds for file details and groups' : undefined
       }>
       <View style={[styles.fileIcon, { backgroundColor: visual.background }]}>
         <SymbolView name={visual.icon} size={22} tintColor={visual.tint} />
