@@ -3,9 +3,11 @@ import { File as ExpoFile } from 'expo-file-system';
 import { useLocalSearchParams } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
+  Keyboard,
   Modal,
   ScrollView,
   StyleSheet,
@@ -17,12 +19,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as XLSX from 'xlsx';
 
+import { FileLoadingSkeleton } from '@/components/files/file-loading-skeleton';
 import { sampleFileContent } from '@/components/files/sample-files';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { colors, overlay, radius, spacing, type } from '@/constants/tokens';
-import { fileKind } from '@/state/recent-files';
+import { fileExtension, fileKind } from '@/state/recent-files';
 
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;
 const MAX_SHEET_BYTES = 20 * 1024 * 1024;
@@ -30,6 +33,12 @@ const MAX_ROWS = 200;
 const MAX_COLS = 24;
 const CELL_WIDTH = 112;
 const ROW_NUMBER_WIDTH = 40;
+/** Find-in-document needs at least two characters to be useful. */
+const MIN_QUERY = 2;
+/** Highlighting stops here so a common word cannot create thousands of spans. */
+const MAX_HIGHLIGHTS = 200;
+/** Cells that only ever hold numbers are right-aligned, as in any sheet app. */
+const NUMERIC_CELL = /^[-+]?(?:[$€£₹]\s?)?[\d,]+(?:\.\d+)?%?$/;
 
 type SheetPreview = {
   name: string;
@@ -41,6 +50,10 @@ type SheetPreview = {
 };
 
 type Status = 'loading' | 'ready' | 'error';
+
+type TextSegment = { text: string; match: boolean };
+
+type TextSearch = { segments: TextSegment[] | null; count: number };
 
 type ExpoPdfModule = typeof import('@kishannareshpal/expo-pdf');
 
@@ -122,47 +135,121 @@ function parseWorkbook(bytes: Uint8Array): SheetPreview[] {
 }
 
 function SheetTable({ sheet }: { sheet: SheetPreview }) {
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const scale = Math.min(Math.max(fontScale, 1), 1.8);
   const cellWidth = Math.round(CELL_WIDTH * scale);
   const rowNumberWidth = Math.round(ROW_NUMBER_WIDTH * scale);
+  const headerRef = useRef<ScrollView>(null);
+  const [atEnd, setAtEnd] = useState(false);
+
+  const tableWidth = rowNumberWidth + cellWidth * sheet.columns;
+  const canScrollSideways = tableWidth > width;
+
+  // A column is numeric when every filled cell in the sampled rows parses as a
+  // number. One stray label is enough to keep the column left-aligned.
+  const numericColumns = useMemo(() => {
+    const numeric = Array.from({ length: sheet.columns }, () => true);
+    const seen = Array.from({ length: sheet.columns }, () => false);
+
+    for (const row of sheet.rows.slice(0, 40)) {
+      for (let index = 0; index < sheet.columns; index += 1) {
+        const value = row[index]?.trim() ?? '';
+        if (!value) continue;
+        seen[index] = true;
+        if (!NUMERIC_CELL.test(value)) numeric[index] = false;
+      }
+    }
+
+    return numeric.map((isNumeric, index) => isNumeric && seen[index]);
+  }, [sheet]);
+
+  const handleScroll = (x: number) => {
+    // The header lives outside the row scroller so it can stay pinned while
+    // scrolling vertically; mirror the horizontal offset by hand.
+    headerRef.current?.scrollTo({ x, animated: false });
+    const maxX = Math.max(0, tableWidth - width);
+    const nextAtEnd = x >= maxX - spacing.sm;
+    setAtEnd((previous) => (previous === nextAtEnd ? previous : nextAtEnd));
+  };
 
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator>
-      <View>
-        <View style={[styles.tableRow, styles.tableHeaderRow]}>
-          <Text
-            style={[
-              styles.cell,
-              styles.rowNumberCell,
-              styles.headerCell,
-              { width: rowNumberWidth },
-            ]}>
-            #
-          </Text>
-          {Array.from({ length: sheet.columns }, (_, index) => (
-            <Text key={index} style={[styles.cell, styles.headerCell, { width: cellWidth }]}>
-              {columnLabel(sheet.startColumn + index)}
-            </Text>
-          ))}
-        </View>
-        {sheet.rows.map((row, rowIndex) => (
-          <View key={rowIndex} style={[styles.tableRow, rowIndex % 2 === 1 && styles.tableRowAlt]}>
-            <Text style={[styles.cell, styles.rowNumberCell, { width: rowNumberWidth }]}>
-              {sheet.startRow + rowIndex + 1}
-            </Text>
-            {row.map((cell, columnIndex) => (
+    <View style={styles.tableHost}>
+      <ScrollView
+        style={styles.tableScroll}
+        contentContainerStyle={styles.tableContent}
+        stickyHeaderIndices={[0]}
+        showsVerticalScrollIndicator={false}>
+        <View style={styles.tableHead}>
+          <ScrollView
+            ref={headerRef}
+            horizontal
+            scrollEnabled={false}
+            showsHorizontalScrollIndicator={false}>
+            <View style={[styles.tableRow, styles.tableHeaderRow]}>
               <Text
-                key={columnIndex}
-                numberOfLines={2}
-                style={[styles.cell, { width: cellWidth }]}>
-                {cell}
+                style={[
+                  styles.cell,
+                  styles.rowNumberCell,
+                  styles.headerCell,
+                  { width: rowNumberWidth },
+                ]}
+                accessibilityRole="header">
+                #
               </Text>
+              {Array.from({ length: sheet.columns }, (_, index) => (
+                <Text
+                  key={index}
+                  style={[styles.cell, styles.headerCell, { width: cellWidth }]}
+                  accessibilityRole="header">
+                  {columnLabel(sheet.startColumn + index)}
+                </Text>
+              ))}
+            </View>
+          </ScrollView>
+        </View>
+        <ScrollView
+          horizontal
+          onScroll={(event) => handleScroll(event.nativeEvent.contentOffset.x)}
+          scrollEventThrottle={16}
+          showsHorizontalScrollIndicator>
+          <View>
+            {sheet.rows.map((row, rowIndex) => (
+              <View
+                key={rowIndex}
+                style={[styles.tableRow, rowIndex % 2 === 1 && styles.tableRowAlt]}>
+                <Text
+                  style={[styles.cell, styles.rowNumberCell, { width: rowNumberWidth }]}>
+                  {sheet.startRow + rowIndex + 1}
+                </Text>
+                {row.map((cell, columnIndex) => (
+                  <Text
+                    key={columnIndex}
+                    numberOfLines={2}
+                    style={[
+                      styles.cell,
+                      { width: cellWidth },
+                      numericColumns[columnIndex] && styles.cellNumeric,
+                    ]}>
+                    {cell}
+                  </Text>
+                ))}
+              </View>
             ))}
           </View>
-        ))}
-      </View>
-    </ScrollView>
+        </ScrollView>
+      </ScrollView>
+
+      {canScrollSideways && !atEnd && (
+        <View pointerEvents="none" style={styles.tableCue}>
+          <SymbolView
+            name={{ ios: 'arrow.right', android: 'arrow_forward', web: 'arrow_forward' }}
+            size={12}
+            tintColor={colors.accent}
+          />
+          <Text style={styles.tableCueText}>More columns</Text>
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -178,6 +265,7 @@ export default function FileViewerScreen() {
   const size = Number(firstParam(params.size)) || 0;
   const modifiedAt = Number(firstParam(params.modifiedAt)) || 0;
   const kind = fileKind(name);
+  const extension = fileExtension(name).toUpperCase();
 
   const [status, setStatus] = useState<Status>(uri ? 'loading' : 'error');
   const [errorMessage, setErrorMessage] = useState(uri ? '' : 'The file link is missing.');
@@ -196,6 +284,12 @@ export default function FileViewerScreen() {
   const [isPasswordModalVisible, setIsPasswordModalVisible] = useState(false);
   const [passwordError, setPasswordError] = useState('');
   const [copied, setCopied] = useState(false);
+
+  // Find in document (text files only)
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
+  const announcedStatus = useRef<Status | null>(null);
 
   useEffect(() => {
     if (!uri || kind === 'pdf') return;
@@ -251,17 +345,94 @@ export default function FileViewerScreen() {
     };
   }, [uri, kind, size, retryToken]);
 
+  // The skeleton and error card are silent to a screen reader on their own.
+  // Announce each state transition once so opening a file is never a black box.
+  useEffect(() => {
+    if (!uri || announcedStatus.current === status) return;
+    announcedStatus.current = status;
+
+    if (status === 'loading') {
+      AccessibilityInfo.announceForAccessibility(`Opening ${name}`);
+    } else if (status === 'ready') {
+      AccessibilityInfo.announceForAccessibility(`${name} opened`);
+    } else {
+      AccessibilityInfo.announceForAccessibility(`Could not open ${name}. ${errorMessage}`);
+    }
+  }, [errorMessage, name, status, uri]);
+
+  const textStats = useMemo(() => {
+    const trimmed = text.trim();
+    return {
+      words: trimmed ? trimmed.split(/\s+/).length : 0,
+      lines: text ? text.split(/\r\n|\r|\n/).length : 0,
+      hasContent: trimmed.length > 0,
+    };
+  }, [text]);
+
+  const textSearch = useMemo<TextSearch>(() => {
+    const needle = searchOpen ? deferredQuery.trim().toLowerCase() : '';
+    if (needle.length < MIN_QUERY || !text) return { segments: null, count: 0 };
+
+    const haystack = text.toLowerCase();
+    const segments: TextSegment[] = [];
+    let count = 0;
+    let cursor = 0;
+    let matchAt = haystack.indexOf(needle);
+
+    while (matchAt !== -1) {
+      count += 1;
+      if (count <= MAX_HIGHLIGHTS) {
+        if (matchAt > cursor) {
+          segments.push({ text: text.slice(cursor, matchAt), match: false });
+        }
+        segments.push({ text: text.slice(matchAt, matchAt + needle.length), match: true });
+        cursor = matchAt + needle.length;
+      }
+      matchAt = haystack.indexOf(needle, matchAt + needle.length);
+    }
+
+    if (segments.length > 0) {
+      segments.push({ text: text.slice(cursor), match: false });
+    }
+
+    return { segments: segments.length > 0 ? segments : null, count };
+  }, [deferredQuery, searchOpen, text]);
+
   const subtitle = useMemo(() => {
-    if (kind === 'pdf') {
-      const pageInfo = totalPages > 0 ? `${totalPages} pages` : 'PDF';
-      return [pageInfo, formatSize(size)].filter(Boolean).join(' · ');
+    const typeLabel =
+      extension || (kind === 'pdf' ? 'PDF' : kind === 'sheet' ? 'Spreadsheet' : 'Text');
+    const parts: string[] = [typeLabel];
+
+    if (kind === 'pdf' && totalPages > 0) {
+      parts.push(`${totalPages} ${totalPages === 1 ? 'page' : 'pages'}`);
     }
-    if (kind === 'sheet') {
-      const sheetLabel = sheets.length > 1 ? `${sheets.length} sheets` : 'Spreadsheet';
-      return [sheetLabel, formatSize(size)].filter(Boolean).join(' · ');
+    if (kind === 'sheet' && sheets.length > 1) {
+      parts.push(`${sheets.length} sheets`);
     }
-    return ['Text', formatSize(size)].filter(Boolean).join(' · ');
-  }, [kind, sheets.length, size, totalPages]);
+    if (kind === 'text' && textStats.words > 0) {
+      parts.push(`${textStats.words.toLocaleString()} words`);
+    }
+    parts.push(formatSize(size));
+
+    return parts.filter(Boolean).join(' · ');
+  }, [extension, kind, sheets.length, size, textStats.words, totalPages]);
+
+  const reload = () => {
+    setErrorMessage('');
+    setStatus('loading');
+    setRetryToken((token) => token + 1);
+  };
+
+  const closeFind = () => {
+    setSearchOpen(false);
+    setQuery('');
+    Keyboard.dismiss();
+  };
+
+  const toggleFind = () => {
+    if (searchOpen) closeFind();
+    else setSearchOpen(true);
+  };
 
   const handleShare = async () => {
     if (!uri) return;
@@ -279,6 +450,7 @@ export default function FileViewerScreen() {
     if (!text) return;
     await Clipboard.setStringAsync(text);
     setCopied(true);
+    AccessibilityInfo.announceForAccessibility('Text copied to clipboard');
     setTimeout(() => setCopied(false), 2000);
   };
 
@@ -286,8 +458,7 @@ export default function FileViewerScreen() {
     setPassword(passwordInput);
     setPasswordError('');
     setIsPasswordModalVisible(false);
-    setStatus('loading');
-    setRetryToken((t) => t + 1);
+    reload();
   };
 
   const active = sheets[activeSheet];
@@ -300,28 +471,40 @@ export default function FileViewerScreen() {
         subtitle={modifiedAt ? `${subtitle} · ${new Date(modifiedAt).toLocaleDateString()}` : subtitle}
         right={
           uri ? (
-            <PressableScale
-              onPress={handleShare}
-              hitSlop={10}
-              style={styles.headerActionButton}
-              accessibilityRole="button"
-              accessibilityLabel="Share or open document">
-              <SymbolView
-                name={{ ios: 'square.and.arrow.up', android: 'share', web: 'share' }}
-                size={20}
-                tintColor={colors.accent}
-              />
-            </PressableScale>
+            <>
+              {kind === 'text' && status === 'ready' && textStats.hasContent ? (
+                <PressableScale
+                  onPress={toggleFind}
+                  hitSlop={10}
+                  style={styles.headerActionButton}
+                  accessibilityRole="button"
+                  accessibilityLabel={searchOpen ? 'Close find in document' : 'Find in document'}
+                  accessibilityState={{ expanded: searchOpen }}>
+                  <SymbolView
+                    name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+                    size={20}
+                    tintColor={searchOpen ? colors.accent : colors.text}
+                  />
+                </PressableScale>
+              ) : null}
+              <PressableScale
+                onPress={handleShare}
+                hitSlop={10}
+                style={styles.headerActionButton}
+                accessibilityRole="button"
+                accessibilityLabel="Share or open document">
+                <SymbolView
+                  name={{ ios: 'square.and.arrow.up', android: 'share', web: 'share' }}
+                  size={20}
+                  tintColor={colors.accent}
+                />
+              </PressableScale>
+            </>
           ) : undefined
         }
       />
 
-      {status === 'loading' && kind !== 'pdf' && (
-        <View style={styles.center}>
-          <ActivityIndicator color={colors.accent} />
-          <Text style={styles.loadingLabel}>Opening file…</Text>
-        </View>
-      )}
+      {status === 'loading' && kind !== 'pdf' && <FileLoadingSkeleton kind={kind} />}
 
       {status === 'error' && (
         <View style={styles.center}>
@@ -331,15 +514,7 @@ export default function FileViewerScreen() {
             title="Could not open this file"
             body={errorMessage}
             actionLabel={uri ? 'Try again' : undefined}
-            onAction={
-              uri
-                ? () => {
-                    setErrorMessage('');
-                    setStatus('loading');
-                    setRetryToken((token) => token + 1);
-                  }
-                : undefined
-            }
+            onAction={uri ? reload : undefined}
           />
           {uri && (
             <PressableScale
@@ -417,70 +592,152 @@ export default function FileViewerScreen() {
           {/* Floating Controls HUD for PDF */}
           {status === 'ready' && (
             <View style={styles.pdfFloatingHud}>
+              <View style={styles.pdfHudRow}>
+                {totalPages > 0 && (
+                  <View
+                    style={styles.pageBadge}
+                    accessible
+                    accessibilityLabel={`Page ${currentPage} of ${totalPages}`}>
+                    <Text style={styles.pageBadgeText}>
+                      {currentPage} / {totalPages}
+                    </Text>
+                  </View>
+                )}
+
+                <View style={styles.hudActions}>
+                  <PressableScale
+                    onPress={() => setIsHorizontal((prev) => !prev)}
+                    hitSlop={5}
+                    style={[styles.hudButton, isHorizontal && styles.hudButtonActive]}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      isHorizontal ? 'Switch to vertical scroll' : 'Switch to horizontal swipe'
+                    }>
+                    <SymbolView
+                      name={{
+                        ios: isHorizontal ? 'book.pages' : 'scroll',
+                        android: isHorizontal ? 'view_carousel' : 'swap_vert',
+                        web: isHorizontal ? 'view_carousel' : 'swap_vert',
+                      }}
+                      size={18}
+                      tintColor={isHorizontal ? colors.accent : colors.text}
+                    />
+                  </PressableScale>
+
+                  <PressableScale
+                    onPress={() => setIsInverted((prev) => !prev)}
+                    hitSlop={5}
+                    style={[styles.hudButton, isInverted && styles.hudButtonActive]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Toggle dark mode colors">
+                    <SymbolView
+                      name={{
+                        ios: 'circle.lefthalf.filled',
+                        android: 'contrast',
+                        web: 'contrast',
+                      }}
+                      size={18}
+                      tintColor={isInverted ? colors.accent : colors.text}
+                    />
+                  </PressableScale>
+                </View>
+              </View>
+
               {totalPages > 0 && (
-                <View style={styles.pageBadge}>
-                  <Text style={styles.pageBadgeText}>
-                    {currentPage} / {totalPages}
-                  </Text>
+                <View
+                  style={styles.pdfProgressTrack}
+                  accessibilityRole="progressbar"
+                  accessibilityLabel="Reading progress"
+                  accessibilityValue={{ min: 1, max: totalPages, now: currentPage }}>
+                  <View
+                    style={[
+                      styles.pdfProgressFill,
+                      {
+                        width: `${Math.round((currentPage / totalPages) * 100)}%` as `${number}%`,
+                      },
+                    ]}
+                  />
                 </View>
               )}
-
-              <View style={styles.hudActions}>
-                <PressableScale
-                  onPress={() => setIsHorizontal((prev) => !prev)}
-                  style={[styles.hudButton, isHorizontal && styles.hudButtonActive]}
-                  accessibilityRole="button"
-                  accessibilityLabel={isHorizontal ? 'Switch to vertical scroll' : 'Switch to horizontal swipe'}>
-                  <SymbolView
-                    name={{
-                      ios: isHorizontal ? 'book.pages' : 'scroll',
-                      android: isHorizontal ? 'view_carousel' : 'swap_vert',
-                      web: isHorizontal ? 'view_carousel' : 'swap_vert',
-                    }}
-                    size={18}
-                    tintColor={isHorizontal ? colors.accent : colors.text}
-                  />
-                </PressableScale>
-
-                <PressableScale
-                  onPress={() => setIsInverted((prev) => !prev)}
-                  style={[styles.hudButton, isInverted && styles.hudButtonActive]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Toggle dark mode colors">
-                  <SymbolView
-                    name={{
-                      ios: 'circle.lefthalf.filled',
-                      android: 'contrast',
-                      web: 'contrast',
-                    }}
-                    size={18}
-                    tintColor={isInverted ? colors.accent : colors.text}
-                  />
-                </PressableScale>
-              </View>
             </View>
           )}
         </View>
       )}
 
       {status === 'ready' && kind === 'text' && (
-        <View style={styles.textContainer}>
-          <ScrollView
-            style={styles.textScroll}
-            contentContainerStyle={styles.textContent}
-            showsVerticalScrollIndicator={false}>
-            <Text selectable style={styles.text}>
-              {text || 'This file is empty.'}
-            </Text>
-          </ScrollView>
+        textStats.hasContent ? (
+          <View style={styles.textContainer}>
+            {searchOpen && (
+              <View style={styles.findBar}>
+                <SymbolView
+                  name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+                  size={16}
+                  tintColor={colors.textSecondary}
+                />
+                <TextInput
+                  autoFocus
+                  value={query}
+                  onChangeText={setQuery}
+                  placeholder="Find in document"
+                  placeholderTextColor={colors.textSecondary}
+                  style={styles.findInput}
+                  accessibilityLabel="Find in document"
+                  autoCorrect={false}
+                  autoCapitalize="none"
+                  returnKeyType="search"
+                />
+                {query.trim().length >= MIN_QUERY && (
+                  <Text style={styles.findCount} accessibilityLiveRegion="polite">
+                    {textSearch.count === 0
+                      ? 'No matches'
+                      : `${textSearch.count.toLocaleString()} ${
+                          textSearch.count === 1 ? 'match' : 'matches'
+                        }`}
+                  </Text>
+                )}
+                <PressableScale
+                  onPress={closeFind}
+                  hitSlop={6}
+                  style={styles.findClose}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close find in document">
+                  <SymbolView
+                    name={{ ios: 'xmark.circle.fill', android: 'close', web: 'close' }}
+                    size={18}
+                    tintColor={colors.textSecondary}
+                  />
+                </PressableScale>
+              </View>
+            )}
 
-          {text ? (
+            <ScrollView
+              style={styles.textScroll}
+              contentContainerStyle={styles.textContent}
+              showsVerticalScrollIndicator={false}>
+              <Text selectable style={styles.text}>
+                {textSearch.segments
+                  ? textSearch.segments.map((segment, index) =>
+                      segment.match ? (
+                        <Text key={index} style={styles.searchHit}>
+                          {segment.text}
+                        </Text>
+                      ) : (
+                        segment.text
+                      ),
+                    )
+                  : text}
+              </Text>
+            </ScrollView>
+
             <View style={styles.textFooter}>
+              <Text numberOfLines={1} style={styles.textStats}>
+                {textStats.words.toLocaleString()} words · {textStats.lines.toLocaleString()} lines
+              </Text>
               <PressableScale
                 onPress={handleCopyText}
                 style={styles.copyButton}
                 accessibilityRole="button"
-                accessibilityLabel="Copy text to clipboard">
+                accessibilityLabel={`Copy all text, ${textStats.words.toLocaleString()} words`}>
                 <SymbolView
                   name={{
                     ios: copied ? 'checkmark' : 'doc.on.doc',
@@ -490,13 +747,25 @@ export default function FileViewerScreen() {
                   size={16}
                   tintColor={copied ? colors.success : colors.text}
                 />
-                <Text style={[styles.copyButtonText, copied && styles.copyButtonTextSuccess]}>
+                <Text
+                  style={[styles.copyButtonText, copied && styles.copyButtonTextSuccess]}
+                  accessibilityLiveRegion="polite">
                   {copied ? 'Copied' : 'Copy all'}
                 </Text>
               </PressableScale>
             </View>
-          ) : null}
-        </View>
+          </View>
+        ) : (
+          <View style={styles.center}>
+            <EmptyBlock
+              icon={{ ios: 'doc.text', android: 'description', web: 'description' }}
+              title="This file is empty"
+              body="There is nothing to read here. Reload it after saving content, or share the file as-is."
+              actionLabel="Reload"
+              onAction={reload}
+            />
+          </View>
+        )
       )}
 
       {status === 'ready' && kind === 'sheet' && active && (
@@ -548,7 +817,11 @@ export default function FileViewerScreen() {
         animationType="fade"
         onRequestClose={() => setIsPasswordModalVisible(false)}>
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+          <View
+            style={styles.modalCard}
+            accessibilityViewIsModal
+            importantForAccessibility="yes"
+            accessibilityLabel="Password required">
             <View style={styles.modalIcon}>
               <SymbolView
                 name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
@@ -556,7 +829,9 @@ export default function FileViewerScreen() {
                 tintColor={colors.accent}
               />
             </View>
-            <Text style={styles.modalTitle}>Password Required</Text>
+            <Text style={styles.modalTitle} accessibilityRole="header">
+              Password Required
+            </Text>
             <Text style={styles.modalSubtitle}>
               This document is protected. Enter the password to unlock it.
             </Text>
@@ -570,19 +845,32 @@ export default function FileViewerScreen() {
               onChangeText={setPasswordInput}
               onSubmitEditing={handleUnlockPassword}
               style={styles.modalInput}
+              accessibilityLabel="Document password"
+              returnKeyType="go"
             />
 
-            {passwordError ? <Text style={styles.modalError}>{passwordError}</Text> : null}
+            {passwordError ? (
+              <Text style={styles.modalError} accessibilityLiveRegion="assertive">
+                {passwordError}
+              </Text>
+            ) : null}
 
             <View style={styles.modalActions}>
               <PressableScale
-                onPress={() => setIsPasswordModalVisible(false)}
-                style={styles.modalCancelButton}>
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setIsPasswordModalVisible(false);
+                }}
+                style={styles.modalCancelButton}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel and close password prompt">
                 <Text style={styles.modalCancelText}>Cancel</Text>
               </PressableScale>
               <PressableScale
                 onPress={handleUnlockPassword}
-                style={styles.modalSubmitButton}>
+                style={styles.modalSubmitButton}
+                accessibilityRole="button"
+                accessibilityLabel="Unlock document">
                 <Text style={styles.modalSubmitText}>Unlock</Text>
               </PressableScale>
             </View>
@@ -655,12 +943,11 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: spacing.lg,
     alignSelf: 'center',
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
+    gap: 6,
     paddingHorizontal: spacing.md,
     paddingVertical: 6,
-    borderRadius: radius.pill,
+    borderRadius: radius.lg,
     backgroundColor: colors.surfaceRaised,
     borderWidth: 1,
     borderColor: colors.hairline,
@@ -669,6 +956,23 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.35,
     shadowRadius: 10,
     elevation: 8,
+  },
+  pdfHudRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  pdfProgressTrack: {
+    alignSelf: 'stretch',
+    height: 3,
+    borderRadius: radius.pill,
+    backgroundColor: colors.glassWeak,
+    overflow: 'hidden',
+  },
+  pdfProgressFill: {
+    height: '100%',
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
   },
   pageBadge: {
     paddingHorizontal: spacing.sm,
@@ -699,6 +1003,43 @@ const styles = StyleSheet.create({
     borderColor: colors.accentBorder,
   },
   textContainer: {
+    flex: 1,
+  },
+  findBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.hairlineSoft,
+    backgroundColor: colors.surface,
+  },
+  findInput: {
+    flex: 1,
+    minHeight: 32,
+    padding: 0,
+    color: colors.text,
+    ...type.body,
+  },
+  findCount: {
+    ...type.micro,
+    color: colors.textSecondary,
+  },
+  findClose: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.pill,
+  },
+  searchHit: {
+    backgroundColor: colors.accentFaint,
+    color: colors.accent,
+  },
+  textStats: {
+    ...type.bodySm,
+    color: colors.textSecondary,
     flex: 1,
   },
   textScroll: {
@@ -778,6 +1119,40 @@ const styles = StyleSheet.create({
   },
   tableRow: {
     flexDirection: 'row',
+  },
+  tableHost: {
+    flex: 1,
+    position: 'relative',
+  },
+  tableScroll: {
+    flex: 1,
+  },
+  tableContent: {
+    paddingBottom: spacing.xxl,
+  },
+  tableHead: {
+    backgroundColor: colors.surfaceRaised,
+  },
+  cellNumeric: {
+    textAlign: 'right',
+  },
+  tableCue: {
+    position: 'absolute',
+    right: spacing.md,
+    bottom: spacing.lg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: colors.accentLine,
+  },
+  tableCueText: {
+    ...type.micro,
+    color: colors.accent,
   },
   tableHeaderRow: {
     backgroundColor: colors.surfaceRaised,
