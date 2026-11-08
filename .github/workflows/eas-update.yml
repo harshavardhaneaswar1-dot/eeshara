@@ -61,12 +61,27 @@ jobs:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
 
+      - name: Ensure update channel exists
+        run: |
+          CHANNEL="${{ github.event_name == 'push' && 'production' || github.event.inputs.channel }}"
+          if ! npx eas-cli channel:view "$CHANNEL" --non-interactive >/dev/null 2>&1; then
+            npx eas-cli channel:create "$CHANNEL" --non-interactive
+          fi
+
       - name: Publish EAS Update (Automatic push)
         if: github.event_name == 'push'
         run: |
-          npx eas-cli update --auto --non-interactive
+          npx eas-cli update \
+            --channel production \
+            --environment production \
+            --message "Update from ${GITHUB_SHA::7} on master" \
+            --non-interactive
 
       - name: Publish EAS Update (Manual dispatch)
         if: github.event_name == 'workflow_dispatch'
         run: |
-          npx eas-cli update --channel ${{ github.event.inputs.channel }} --message "${{ github.event.inputs.message }}" --non-interactive
+          npx eas-cli update \
+            --channel "${{ github.event.inputs.channel }}" \
+            --environment "${{ github.event.inputs.channel }}" \
+            --message "${{ github.event.inputs.message }}" \
+            --non-interactive

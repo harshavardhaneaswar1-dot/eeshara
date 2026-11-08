@@ -62,7 +62,10 @@
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/10aae8de-3cc0-43a4-94a2-e80d179e5a9b"
+      "url": "https://u.expo.dev/10aae8de-3cc0-43a4-94a2-e80d179e5a9b",
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      }
     },
     "ios": {
       "bundleIdentifier": "com.harsha.music",
