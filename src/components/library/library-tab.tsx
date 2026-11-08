@@ -44,6 +44,7 @@ import { useSavedPlaylists, type SavedPlaylist } from '@/state/playlists';
 import { confirm } from '@/utils/confirm';
 import { openSavedPlaylist } from '@/utils/open-saved-playlist';
 import {
+  distinctArtistCount,
   formatListeningTime,
   listeningSeconds as totalListeningSeconds,
   rankTopArtists,
@@ -542,6 +543,7 @@ function StatCell({ label, value }: { label: string; value: string }) {
 function StatsPane() {
   const { topTracks, counts, distinctTracks, totalPlays } = usePlayStats();
   const topArtists = useMemo(() => rankTopArtists(topTracks, counts, 5), [counts, topTracks]);
+  const artistCount = useMemo(() => distinctArtistCount(topTracks), [topTracks]);
   const maxPlays = topArtists[0]?.plays ?? 1;
   const listenedSeconds = useMemo(
     () => totalListeningSeconds(topTracks, counts),
@@ -571,7 +573,7 @@ function StatsPane() {
           <View style={styles.statDivider} />
           <StatCell label="Songs" value={String(distinctTracks)} />
           <View style={styles.statDivider} />
-          <StatCell label="Artists" value={String(topArtists.length)} />
+          <StatCell label="Artists" value={String(artistCount)} />
         </View>
       </View>
 

@@ -15,6 +15,7 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { getAllTrendingSongs } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
+import { EmptyBlock } from '@/components/home/empty-block';
 import { SkeletonRows } from '@/components/home/skeleton-shelf';
 import { PlaylistPickerSheet } from '@/components/playlist-picker-sheet';
 import { PressableScale } from '@/components/pressable-scale';
@@ -40,6 +41,20 @@ const SOURCE_OPTIONS: { key: SearchSource; label: string; hint: string }[] = [
   { key: 'jiosaavn', label: 'JioSaavn', hint: 'High-quality audio, ranked by language' },
   { key: 'youtube', label: 'YouTube', hint: 'Largest catalog, ranked by views' },
 ];
+
+/**
+ * The search APIs surface raw fetch failures, so both platforms' wording —
+ * "Network request failed" on native, "Failed to fetch" on web — plus the
+ * usual socket codes mean the request never reached the server. A timeout is
+ * deliberately excluded: the server may simply be slow, so that stays a
+ * generic search failure rather than a false offline claim.
+ */
+function isOfflineError(message: string | null): boolean {
+  if (!message) return false;
+  return /network request failed|failed to fetch|load failed|network ?error|no internet|internet connection|offline|econn\w*|enotfound|eai_again|net::err_/i.test(
+    message,
+  );
+}
 
 export function SearchTab() {
   const [searchFocused, setSearchFocused] = useState(false);
@@ -118,36 +133,32 @@ export function SearchTab() {
       if (search.history.length === 0) {
         return (
           <View style={styles.emptyState}>
-            <View style={styles.emptyIcon}>
-              <SymbolView
-                name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
-                size={28}
-                tintColor={colors.textSecondary}
+            <View style={styles.emptyCard}>
+              <EmptyBlock
+                icon={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+                title="Find your next song"
+                body="Search for artists, albums, or tracks in any language."
               />
-            </View>
-            <Text style={styles.emptyTitle}>Find your next song</Text>
-            <Text style={styles.emptyBody}>
-              Search for artists, albums, or tracks in any language.
-            </Text>
-            {trendingTerms.length > 0 && (
-              <View style={styles.suggestWrap}>
-                <Text style={styles.suggestLabel}>Trending now</Text>
-                <View style={styles.suggestRow}>
-                  {trendingTerms.map((item) => (
-                    <PressableScale
-                      key={item}
-                      onPress={() => handleSearchPick(item)}
-                      style={styles.suggestChip}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Search ${item}`}>
-                      <Text numberOfLines={1} style={styles.suggestText}>
-                        {item}
-                      </Text>
-                    </PressableScale>
-                  ))}
+              {trendingTerms.length > 0 && (
+                <View style={styles.suggestWrap}>
+                  <Text style={styles.suggestLabel}>Trending now</Text>
+                  <View style={styles.suggestRow}>
+                    {trendingTerms.map((item) => (
+                      <PressableScale
+                        key={item}
+                        onPress={() => handleSearchPick(item)}
+                        style={styles.suggestChip}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Search ${item}`}>
+                        <Text numberOfLines={1} style={styles.suggestText}>
+                          {item}
+                        </Text>
+                      </PressableScale>
+                    ))}
+                  </View>
                 </View>
-              </View>
-            )}
+              )}
+            </View>
           </View>
         );
       }
@@ -208,28 +219,31 @@ export function SearchTab() {
     }
 
     if (search.status === 'error') {
+      const offline = isOfflineError(search.error);
       return (
-        <View style={styles.emptyState}>
-          <View style={styles.emptyIcon}>
-            <SymbolView
-              name={{
-                ios: 'wifi.exclamationmark',
-                android: 'signal_wifi_statusbar_connected_no_internet_4',
-                web: 'cloud_off',
-              }}
-              size={28}
-              tintColor={colors.textSecondary}
+        <View style={styles.emptyState} accessibilityLiveRegion="polite">
+          <View style={styles.emptyCard}>
+            <EmptyBlock
+              tone={offline ? 'neutral' : 'danger'}
+              icon={
+                offline
+                  ? {
+                      ios: 'wifi.exclamationmark',
+                      android: 'signal_wifi_statusbar_connected_no_internet_4',
+                      web: 'cloud_off',
+                    }
+                  : { ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' }
+              }
+              title={offline ? "You're offline" : 'Search failed'}
+              body={
+                offline
+                  ? 'Check your connection and try again.'
+                  : (search.error ?? 'Something went wrong.')
+              }
+              actionLabel="Retry search"
+              onAction={search.retry}
             />
           </View>
-          <Text style={styles.emptyTitle}>Search failed</Text>
-          <Text style={styles.emptyBody}>{search.error ?? 'Something went wrong.'}</Text>
-          <PressableScale
-            onPress={search.retry}
-            style={styles.retryButton}
-            accessibilityRole="button"
-            accessibilityLabel="Retry search">
-            <Text style={styles.retryLabel}>Try again</Text>
-          </PressableScale>
         </View>
       );
     }
@@ -249,36 +263,32 @@ export function SearchTab() {
         .slice(0, 3);
       return (
         <View style={styles.emptyState}>
-          <View style={styles.emptyIcon}>
-            <SymbolView
-              name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
-              size={28}
-              tintColor={colors.textSecondary}
+          <View style={styles.emptyCard}>
+            <EmptyBlock
+              icon={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
+              title={`No results for “${search.query.trim()}”`}
+              body="Try another spelling or search a different source."
             />
-          </View>
-          <Text style={styles.emptyTitle}>No results</Text>
-          <Text style={styles.emptyBody}>
-            Nothing found for “{search.query.trim()}”. Try another spelling.
-          </Text>
-          {suggestions.length > 0 && (
-            <View style={styles.suggestWrap}>
-              <Text style={styles.suggestLabel}>Try a recent search</Text>
-              <View style={styles.suggestRow}>
-                {suggestions.map((item) => (
-                  <PressableScale
-                    key={item}
-                    onPress={() => handleSearchPick(item)}
-                    style={styles.suggestChip}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Search ${item}`}>
-                    <Text numberOfLines={1} style={styles.suggestText}>
-                      {item}
-                    </Text>
-                  </PressableScale>
-                ))}
+            {suggestions.length > 0 && (
+              <View style={styles.suggestWrap}>
+                <Text style={styles.suggestLabel}>Try a recent search</Text>
+                <View style={styles.suggestRow}>
+                  {suggestions.map((item) => (
+                    <PressableScale
+                      key={item}
+                      onPress={() => handleSearchPick(item)}
+                      style={styles.suggestChip}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Search ${item}`}>
+                      <Text numberOfLines={1} style={styles.suggestText}>
+                        {item}
+                      </Text>
+                    </PressableScale>
+                  ))}
+                </View>
               </View>
-            </View>
-          )}
+            )}
+          </View>
         </View>
       );
     }
@@ -583,40 +593,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.xl,
   },
-  emptyIcon: {
-    width: 64,
-    height: 64,
-    borderRadius: radius.pill,
-    backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.lg,
-  },
-  emptyTitle: {
-    ...type.heading,
-    color: colors.text,
-    marginBottom: 6,
-    textAlign: 'center',
-  },
-  emptyBody: {
-    ...type.bodySm,
-    color: colors.textSecondary,
-    textAlign: 'center',
-  },
-  retryButton: {
-    minHeight: 44,
-    justifyContent: 'center',
-    marginTop: spacing.lg,
-    paddingHorizontal: spacing.xl,
-    borderRadius: radius.pill,
-    backgroundColor: colors.accent,
-  },
-  retryLabel: {
-    ...type.button,
-    color: colors.accentInk,
+  emptyCard: {
+    width: '100%',
+    maxWidth: 420,
   },
   suggestWrap: {
     marginTop: spacing.xl,

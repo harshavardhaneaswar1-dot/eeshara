@@ -78,6 +78,7 @@ export default function ArtistScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [moreError, setMoreError] = useState<string | null>(null);
+  const [retryToken, setRetryToken] = useState(0);
   const [pickerTrack, setPickerTrack] = useState<Track | null>(null);
 
   // Artist switch resets the screen during render (React's adjust-state-during-
@@ -114,7 +115,7 @@ export default function ArtistScreen() {
     return () => {
       cancelled = true;
     };
-  }, [name]);
+  }, [name, retryToken]);
 
   const loadMore = useCallback(() => {
     if (!catalog || catalog.key !== name || busy || !catalog.hasMore || error) return;
@@ -143,6 +144,13 @@ export default function ArtistScreen() {
         setBusy(false);
       });
   }, [busy, catalog, error, name]);
+
+  const retryInitialLoad = () => {
+    setCatalog(null);
+    setError(null);
+    setMoreError(null);
+    setRetryToken((token) => token + 1);
+  };
 
   const playAt = (list: Track[], index: number) => {
     if (list.length === 0) return;
@@ -269,6 +277,8 @@ export default function ArtistScreen() {
               icon={{ ios: 'exclamationmark.triangle', android: 'error_outline', web: 'error_outline' }}
               title="Couldn't load artist"
               body={error}
+              actionLabel="Try again"
+              onAction={retryInitialLoad}
             />
           </View>
         </Animated.View>

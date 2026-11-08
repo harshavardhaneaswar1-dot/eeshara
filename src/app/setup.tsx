@@ -167,10 +167,6 @@ export default function SetupScreen() {
                   tintColor={colors.text}
                 />
               </PressableScale>
-              <View style={styles.dots}>
-                <View style={styles.dotInactive} />
-                <View style={styles.dotActive} />
-              </View>
             </Animated.View>
 
             <Animated.View style={[styles.hero, heroStyle]}>
@@ -281,7 +277,6 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.sm,
   },
@@ -291,23 +286,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  dots: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  dotInactive: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: colors.hairlineSoft,
-  },
-  dotActive: {
-    width: 18,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: colors.accent,
   },
   hero: {
     alignItems: 'center',

@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { EmptyBlock } from '@/components/home/empty-block';
 import { ScreenHeader } from '@/components/screen-header';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
@@ -31,13 +32,28 @@ export default function PersonaScreen() {
   const bottomInset = useMiniPlayerInset();
   const [persona, setPersona] = useState<Persona>({ name: '', description: '' });
   const [loading, setLoading] = useState(true);
+  /**
+   * `loadPersona` currently resolves to the empty default when stored data is
+   * unreadable, without exposing a failure flag. Keep the form locked unless the
+   * load actually resolved so the defaults can never silently replace a persona.
+   */
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [retryToken, setRetryToken] = useState(0);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     loadPersona()
       .then((data) => {
-        if (!cancelled) setPersona(data);
+        if (cancelled) return;
+        setPersona(data);
+        setLoaded(true);
+      })
+      .catch(() => {
+        // The store does not throw today, but if it ever does, do not show an
+        // editable empty form that could overwrite the stored persona.
+        if (!cancelled) setLoadError(true);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -45,10 +61,10 @@ export default function PersonaScreen() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [retryToken]);
 
   const handleSave = async () => {
-    if (saving) return;
+    if (saving || !loaded) return;
     setSaving(true);
     try {
       await savePersona({ name: persona.name.trim(), description: persona.description.trim() });
@@ -68,6 +84,22 @@ export default function PersonaScreen() {
         {loading ? (
           <View style={styles.centered}>
             <ActivityIndicator color={colors.accent} />
+          </View>
+        ) : loadError ? (
+          <View style={[styles.centered, styles.errorWrap]}>
+            <EmptyBlock
+              tone="danger"
+              icon={{ ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' }}
+              title="Couldn't load persona"
+              body="Your saved persona could not be read. Try again before saving so it isn't overwritten."
+              actionLabel="Try again"
+              onAction={() => {
+                setLoading(true);
+                setLoadError(false);
+                setLoaded(false);
+                setRetryToken((token) => token + 1);
+              }}
+            />
           </View>
         ) : (
           <KeyboardAvoidingView
@@ -142,7 +174,7 @@ export default function PersonaScreen() {
                 label={saving ? 'Saving…' : 'Save persona'}
                 size="lg"
                 loading={saving}
-                disabled={saving}
+                disabled={saving || !loaded}
                 onPress={handleSave}
                 icon={
                   <SymbolView
@@ -184,6 +216,9 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  errorWrap: {
+    paddingHorizontal: spacing.lg,
   },
   content: {
     paddingHorizontal: spacing.lg,

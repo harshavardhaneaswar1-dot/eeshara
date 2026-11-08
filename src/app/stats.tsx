@@ -37,6 +37,7 @@ import {
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import { usePlayStats } from '@/state/play-stats';
 import {
+  distinctArtistCount,
   formatListeningTime,
   listeningSeconds as totalListeningSeconds,
   rankTopArtists,
@@ -48,6 +49,7 @@ export default function StatsScreen() {
   const bottomInset = useMiniPlayerInset();
 
   const topArtists = rankTopArtists(topTracks, counts, 10);
+  const artistCount = distinctArtistCount(topTracks);
   const maxArtistPlays = topArtists[0]?.plays ?? 1;
   const listenedSeconds = totalListeningSeconds(topTracks, counts);
 
@@ -91,7 +93,7 @@ export default function StatsScreen() {
             </View>
             <View style={styles.heroStatDivider} />
             <View style={styles.heroStat}>
-              <Text style={styles.heroStatValue}>{topArtists.length}</Text>
+              <Text style={styles.heroStatValue}>{artistCount}</Text>
               <Text style={styles.heroStatLabel}>Artists</Text>
             </View>
           </View>

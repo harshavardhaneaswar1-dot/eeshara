@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { JS_CACHES } from '@/api/cache-inventory';
 import { PressableScale } from '@/components/pressable-scale';
-import { RamTag, ResourceStats } from '@/components/ram-tag';
+import { RamTag } from '@/components/ram-tag';
 import { ScreenHeader } from '@/components/screen-header';
 import { useToast } from '@/components/toast';
 import { colors, control, radius, spacing, type } from '@/constants/tokens';
@@ -19,10 +19,50 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 }
 
+/** Plain-language names for the cache rows shown in Settings. */
+const CACHE_COPY: Record<string, { label: string; detail: string }> = {
+  feeds: {
+    label: 'Home feed',
+    detail: 'Trending, charts and playlists',
+  },
+  previews: {
+    label: 'Playlist previews',
+    detail: 'Artwork and track previews for your playlists',
+  },
+  streams: {
+    label: 'Playback links',
+    detail: 'Links that help songs start quickly',
+  },
+  ytstats: {
+    label: 'Song popularity',
+    detail: 'Likes and play counts shown on songs',
+  },
+  suggest: {
+    label: 'Search suggestions',
+    detail: 'Suggestions based on what you have searched for',
+  },
+  artcolor: {
+    label: 'Artwork colors',
+    detail: 'Colors matched to album art',
+  },
+  moodmeta: {
+    label: 'Mood covers',
+    detail: 'Artwork for mood playlists',
+  },
+  lyrics: {
+    label: 'Lyrics',
+    detail: 'Lyrics you have opened',
+  },
+  'movie-songs': {
+    label: 'Movie soundtracks',
+    detail: 'Song lists for movie soundtracks',
+  },
+};
+
 /**
- * Live cache inspector: entry counts + estimated bytes for every in-memory
- * JS cache, plus the native image caches (the real RAM owners — expo-image
- * gives no size readout, only clear).
+ * Storage settings: a plain-language summary of cached data plus the controls
+ * to clear it. Image caches live beside the in-memory JS caches because they
+ * are the other files the app can reclaim.
  */
 export default function CacheScreen() {
   const toast = useToast();
@@ -30,23 +70,26 @@ export default function CacheScreen() {
   const [, setTick] = useState(0);
   const refresh = useCallback(() => setTick((t) => t + 1), []);
 
-  // Chrome-only JS heap readout: splits "tab is huge" into JS heap vs
-  // everything else (decoded images, GPU, browser cache). Refreshes per render.
+  // Chrome-only memory readout. Native has no equivalent, so the row stays hidden.
   const heap =
     typeof performance !== 'undefined' &&
     (performance as unknown as { memory?: { usedJSHeapSize?: number } }).memory
       ?.usedJSHeapSize;
+
+  const totalBytes = JS_CACHES.reduce((sum, item) => sum + item.bytes(), 0);
+
   const clearOne = (label: string, clear: () => void) => {
     clear();
     haptics.light();
-    toast(`Cleared ${label}`);
+    toast(`${label} cleared`);
     refresh();
   };
 
   const clearAll = async () => {
     const ok = await confirm({
-      title: 'Clear all caches?',
-      message: 'Feeds, stats and suggestions reload from the network.',
+      title: 'Clear app cache?',
+      message:
+        'Saved data and temporary files will be removed. They reload when you need them, and your playlists, favorites and downloads stay.',
       confirmLabel: 'Clear all',
       destructive: true,
     });
@@ -55,7 +98,7 @@ export default function CacheScreen() {
     Image.clearMemoryCache().catch(() => {});
     Image.clearDiskCache().catch(() => {});
     haptics.medium();
-    toast('All caches cleared');
+    toast('App cache cleared');
     refresh();
   };
 
@@ -63,55 +106,66 @@ export default function CacheScreen() {
     (disk ? Image.clearDiskCache() : Image.clearMemoryCache())
       .then(() => {
         haptics.light();
-        toast(disk ? 'Image disk cache cleared' : 'Image memory cleared — this frees RAM now');
+        toast(disk ? 'Saved artwork cleared' : 'Artwork cleared from memory');
       })
-      .catch(() => toast('Could not clear image cache'));
+      .catch(() => toast('Could not clear artwork'));
   };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-      <ScreenHeader title="Caches" backLabel="Back" />
+      <ScreenHeader title="Storage" subtitle="Saved data and temporary files" backLabel="Back" />
       <ScrollView
         contentContainerStyle={[styles.content, { paddingBottom: spacing.xxl + bottomInset }]}
         showsVerticalScrollIndicator={false}>
-        <Text style={styles.note}>
-          JS caches below are tiny by design (capped). If RAM climbs, the native image memory
-          cache is the usual owner — clear it here and watch the number drop.
+        <View
+          style={styles.summary}
+          accessible
+          accessibilityLabel={`App cache ${formatBytes(totalBytes)}. Saved data and temporary files.`}>
+          <Text style={styles.summaryLabel}>App cache</Text>
+          <Text style={styles.summaryValue}>{formatBytes(totalBytes)}</Text>
+          <Text style={styles.summaryHint}>
+            Saved data and temporary files that help Eeshara open faster. Artwork is stored
+            separately.
+          </Text>
+        </View>
+
+        <Text style={styles.sectionTitle} accessibilityRole="header">
+          Saved data
         </Text>
-        {typeof heap === 'number' && (
-          <View style={styles.row}>
-            <View style={styles.rowText}>
-              <Text style={styles.rowTitle}>App RAM (live)</Text>
-              <Text style={styles.rowSub}>Tab JS heap — updates every 2s, excludes images/GPU</Text>
+        {JS_CACHES.map((item) => {
+          const copy = CACHE_COPY[item.key] ?? item;
+          const entries = item.entries();
+          return (
+            <View key={item.key} style={styles.row}>
+              <View style={styles.rowText}>
+                <Text style={styles.rowTitle}>{copy.label}</Text>
+                <Text style={styles.rowSub}>{copy.detail}</Text>
+                <Text style={styles.rowStats}>
+                  {entries === 0
+                    ? 'Empty'
+                    : `${entries} ${entries === 1 ? 'item' : 'items'} · ${formatBytes(item.bytes())}`}
+                </Text>
+              </View>
+              <PressableScale
+                onPress={() => clearOne(copy.label, item.clear)}
+                hitSlop={10}
+                style={styles.clearButton}
+                accessibilityRole="button"
+                accessibilityLabel={`Clear ${copy.label}`}>
+                <Text style={styles.clearLabel}>Clear</Text>
+              </PressableScale>
             </View>
-            <RamTag />
-            <ResourceStats />
-          </View>
-        )}
-        {JS_CACHES.map((item) => (
-          <View key={item.key} style={styles.row}>
-            <View style={styles.rowText}>
-              <Text style={styles.rowTitle}>{item.label}</Text>
-              <Text style={styles.rowSub}>{item.detail}</Text>
-              <Text style={styles.rowStats}>
-                {item.entries()} entries · ~{formatBytes(item.bytes())}
-              </Text>
-            </View>
-            <PressableScale
-              onPress={() => clearOne(item.label, item.clear)}
-              hitSlop={10}
-              style={styles.clearButton}
-              accessibilityRole="button"
-              accessibilityLabel={`Clear ${item.label}`}>
-              <Text style={styles.clearLabel}>Clear</Text>
-            </PressableScale>
-          </View>
-        ))}
+          );
+        })}
+
+        <Text style={styles.sectionTitle} accessibilityRole="header">
+          Images
+        </Text>
         <View style={styles.row}>
           <View style={styles.rowText}>
-            <Text style={styles.rowTitle}>Image memory</Text>
-            <Text style={styles.rowSub}>Native decoded artworks · no size readout</Text>
-            <Text style={styles.rowStats}>frees RAM immediately</Text>
+            <Text style={styles.rowTitle}>Artwork in memory</Text>
+            <Text style={styles.rowSub}>Loaded images used for quick display</Text>
+            <Text style={styles.rowStats}>Frees memory immediately</Text>
           </View>
           <PressableScale
             onPress={() => clearImages(false)}
@@ -124,8 +178,8 @@ export default function CacheScreen() {
         </View>
         <View style={styles.row}>
           <View style={styles.rowText}>
-            <Text style={styles.rowTitle}>Image disk</Text>
-            <Text style={styles.rowSub}>Persisted artwork files · refetch on view</Text>
+            <Text style={styles.rowTitle}>Saved artwork</Text>
+            <Text style={styles.rowSub}>Stored on this device and reloaded when needed</Text>
           </View>
           <PressableScale
             onPress={() => clearImages(true)}
@@ -136,6 +190,22 @@ export default function CacheScreen() {
             <Text style={styles.clearLabel}>Clear</Text>
           </PressableScale>
         </View>
+
+        {typeof heap === 'number' ? (
+          <>
+            <Text style={styles.sectionTitle} accessibilityRole="header">
+              Memory
+            </Text>
+            <View style={styles.row}>
+              <View style={styles.rowText}>
+                <Text style={styles.rowTitle}>Memory in use</Text>
+                <Text style={styles.rowSub}>Live app memory. Images and graphics are not included.</Text>
+              </View>
+              <RamTag />
+            </View>
+          </>
+        ) : null}
+
         <PressableScale
           onPress={clearAll}
           hitSlop={10}
@@ -144,6 +214,9 @@ export default function CacheScreen() {
           accessibilityLabel="Clear all caches">
           <Text style={styles.clearAllLabel}>Clear all</Text>
         </PressableScale>
+        <Text style={styles.footer}>
+          Clearing removes temporary files only. Your playlists, favorites and downloads stay.
+        </Text>
       </ScrollView>
     </SafeAreaView>
   );
@@ -159,10 +232,32 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     paddingBottom: spacing.xxl,
   },
-  note: {
+  summary: {
+    padding: spacing.lg,
+    borderRadius: radius.md,
+    backgroundColor: colors.accentSoft,
+    borderWidth: 1,
+    borderColor: colors.accentBorder,
+    gap: spacing.xs,
+  },
+  summaryLabel: {
+    ...type.label,
+    color: colors.accent,
+    textTransform: 'uppercase',
+  },
+  summaryValue: {
+    ...type.displayLg,
+    color: colors.text,
+    fontVariant: ['tabular-nums'],
+  },
+  summaryHint: {
     ...type.bodySm,
     color: colors.textSecondary,
-    marginBottom: spacing.sm,
+  },
+  sectionTitle: {
+    ...type.label,
+    color: colors.textSecondary,
+    marginTop: spacing.sm,
   },
   row: {
     flexDirection: 'row',
@@ -219,5 +314,11 @@ const styles = StyleSheet.create({
   clearAllLabel: {
     ...type.button,
     color: colors.danger,
+  },
+  footer: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    paddingHorizontal: spacing.md,
   },
 });

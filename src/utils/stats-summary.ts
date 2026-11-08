@@ -43,3 +43,11 @@ export function listeningSeconds(topTracks: Track[], counts: Record<string, numb
     0,
   );
 }
+
+/**
+ * Distinct artists in the kept catalog. Do not use the ranked list length:
+ * `rankTopArtists` is capped for display, so a capped list under-reports.
+ */
+export function distinctArtistCount(topTracks: Track[]): number {
+  return new Set(topTracks.map((track) => track.artist)).size;
+}
