@@ -1,10 +1,10 @@
 import Constants from 'expo-constants';
-import { router } from 'expo-router';
-import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
-import * as Updates from 'expo-updates';
+import { router, useIsFocused } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
+    BackHandler,
+    Platform,
     ScrollView,
     Share,
     StyleSheet,
@@ -19,10 +19,10 @@ import { SleepTimerSheet } from '@/components/home/sleep-timer-sheet';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { useToast } from '@/components/toast';
+import { SettingsGroup, SettingsRow } from '@/components/ui';
 import {
     colors,
     control,
-    icon as iconSize,
     opacity,
     radius,
     spacing,
@@ -56,59 +56,6 @@ import { clearSearchHistory } from '@/state/search-history';
 import { confirm } from '@/utils/confirm';
 import { haptics } from '@/utils/haptics';
 
-function Card({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <View style={styles.card}>
-      <Text style={styles.cardTitle} accessibilityRole="header">
-        {title}
-      </Text>
-      {children}
-    </View>
-  );
-}
-
-function RowButton({
-  label,
-  icon,
-  tone = 'neutral',
-  onPress,
-  role = 'button',
-  checked,
-  trailing,
-}: {
-  label: string;
-  icon: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
-  tone?: 'neutral' | 'danger';
-  onPress: () => void;
-  /** `switch` rows announce on/off state instead of pretending to navigate. */
-  role?: 'button' | 'switch' | 'link';
-  checked?: boolean;
-  trailing?: ReactNode;
-}) {
-  return (
-    <PressableScale
-      onPress={onPress}
-      style={[styles.rowButton, tone === 'danger' && styles.rowButtonDanger]}
-      accessibilityRole={role}
-      accessibilityLabel={label}
-      accessibilityState={role === 'switch' ? { checked } : undefined}>
-      <SymbolView
-        name={icon}
-        size={iconSize.sm}
-        tintColor={tone === 'danger' ? colors.danger : colors.accent}
-      />
-      <Text style={[styles.rowLabel, tone === 'danger' && styles.rowLabelDanger]}>{label}</Text>
-      {trailing ?? (
-        <SymbolView
-          name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
-          size={iconSize.sm}
-          tintColor={colors.textSecondary}
-        />
-      )}
-    </PressableScale>
-  );
-}
-
 export default function SettingsScreen() {
   const player = usePlayerActions();
   const playerQueue = usePlayerQueue();
@@ -118,12 +65,14 @@ export default function SettingsScreen() {
   const playStats = usePlayStats();
   const toast = useToast();
   const bottomInset = useMiniPlayerInset();
+  const isFocused = useIsFocused();
   const [name, setName] = useState('');
   const [language, setLanguage] = useState<LanguageCode | null>(null);
   const [country, setCountry] = useState<CountryCode | null>(null);
   const [quality, setQuality] = useState<AudioQuality>('320');
   const [autoplay, setAutoplayState] = useState(getAutoplay());
   const [timerVisible, setTimerVisible] = useState(false);
+  const [baseline, setBaseline] = useState<{ name: string; country: CountryCode } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -140,21 +89,63 @@ export default function SettingsScreen() {
       setName(prefs.name);
       setLanguage(prefs.language);
       setCountry(prefs.country);
+      setBaseline({ name: prefs.name.trim(), country: prefs.country });
     });
     return () => {
       cancelled = true;
     };
   }, [toast]);
 
-  const close = useCallback(() => {
+  // Language applies instantly, so only the name and region are pending edits.
+  const dirty =
+    baseline !== null && (name.trim() !== baseline.name || country !== baseline.country);
+  const canSave = Boolean(language && country && name.trim().length > 0 && dirty);
+
+  const confirmDiscard = useCallback(
+    () =>
+      confirm({
+        title: 'Discard changes?',
+        message: "Your profile edits haven't been saved.",
+        confirmLabel: 'Discard',
+        cancelLabel: 'Keep editing',
+        destructive: true,
+      }),
+    [],
+  );
+
+  const leave = useCallback(() => {
     if (router.canGoBack()) router.back();
     else router.replace('/home');
   }, []);
 
+  const close = useCallback(async () => {
+    if (dirty) {
+      const discard = await confirmDiscard();
+      if (!discard) return;
+    }
+    leave();
+  }, [confirmDiscard, dirty, leave]);
+
+  // Android hardware back gets the same guard as the header button. Returning
+  // `true` keeps the navigator from popping while the dialog is deciding.
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!dirty || !isFocused) return false;
+      void confirmDiscard().then((discard) => {
+        if (discard) leave();
+      });
+      return true;
+    });
+    return () => subscription.remove();
+  }, [confirmDiscard, dirty, isFocused, leave]);
+
   const save = async () => {
     if (!language || !country || name.trim().length === 0) return;
+    const trimmedName = name.trim();
     try {
-      await savePreferences(name.trim(), language, country);
+      await savePreferences(trimmedName, language, country);
+      setBaseline({ name: trimmedName, country });
       haptics.success();
       toast('Saved');
     } catch {
@@ -243,32 +234,7 @@ export default function SettingsScreen() {
   };
 
   const checkForUpdates = async () => {
-    if (!Updates.isEnabled) {
-      toast('Updates are available in the installed app, not the dev build');
-      return;
-    }
-    try {
-      const check = await Updates.checkForUpdateAsync();
-      if (!check.isAvailable) {
-        toast('You are on the latest version');
-        return;
-      }
-      const fetched = await Updates.fetchUpdateAsync();
-      if (!fetched.isNew) {
-        toast('You are on the latest version');
-        return;
-      }
-      const restart = await confirm({
-        title: 'Update ready',
-        message: 'Restart Eeshara to apply the update?',
-        confirmLabel: 'Restart',
-        cancelLabel: 'Later',
-      });
-      if (!restart) return;
-      Updates.reloadAsync().catch(() => toast('Could not restart'));
-    } catch {
-      toast('Could not check for updates');
-    }
+    router.push('/updates');
   };
 
   const resetApp = async () => {
@@ -321,7 +287,7 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        <Card title="Profile">
+        <SettingsGroup title="Profile">
           <Text style={styles.label}>Your name</Text>
           <TextInput
             value={name}
@@ -384,34 +350,36 @@ export default function SettingsScreen() {
 
           <PressableScale
             onPress={save}
-            disabled={!language || !country || name.trim().length === 0}
+            disabled={!canSave}
             haptic={false}
-            style={[
-              styles.save,
-              (!language || !country || name.trim().length === 0) && styles.saveDisabled,
-            ]}
+            style={[styles.save, !canSave && styles.saveDisabled]}
             accessibilityRole="button"
             accessibilityLabel="Save profile">
             <Text style={styles.saveLabel}>Save changes</Text>
           </PressableScale>
+          {dirty ? (
+            <Text style={[styles.hint, styles.hintWarning]} accessibilityLiveRegion="polite">
+              Unsaved changes
+            </Text>
+          ) : null}
           <Text style={styles.hint}>
             Your language decides which playlists the home page builds. Your region tunes which
             songs are available.
           </Text>
-        </Card>
+        </SettingsGroup>
 
-        <Card title="Playback">
-          <RowButton
+        <SettingsGroup title="Playback">
+          <SettingsRow
             label={sleepLabel}
             icon={{ ios: 'moon.zzz.fill', android: 'bedtime', web: 'bedtime' }}
             onPress={() => setTimerVisible(true)}
           />
-          <RowButton
+          <SettingsRow
             label="Listening stats"
             icon={{ ios: 'chart.bar.fill', android: 'insert_chart', web: 'insert_chart' }}
             onPress={() => router.push('/stats')}
           />
-          <RowButton
+          <SettingsRow
             label="Autoplay related songs"
             icon={{ ios: 'infinity', android: 'all_inclusive', web: 'all_inclusive' }}
             onPress={toggleAutoplay}
@@ -454,15 +422,15 @@ export default function SettingsScreen() {
             ))}
           </View>
           <Text style={styles.hint}>Applies to the next songs you play. YouTube streams are unaffected.</Text>
-        </Card>
+        </SettingsGroup>
 
-        <Card title="Assistant">
-          <RowButton
+        <SettingsGroup title="Assistant">
+          <SettingsRow
             label="AI providers & keys"
             icon={{ ios: 'key.fill', android: 'key', web: 'key' }}
             onPress={() => router.push('/api-keys')}
           />
-          <RowButton
+          <SettingsRow
             label="Assistant persona"
             icon={{ ios: 'person.crop.circle', android: 'account_circle', web: 'account_circle' }}
             onPress={() => router.push('/persona')}
@@ -470,45 +438,45 @@ export default function SettingsScreen() {
           <Text style={styles.hint}>
             Keys stay on this device. Persona shapes how the assistant replies.
           </Text>
-        </Card>
+        </SettingsGroup>
 
-        <Card title="Data">
-          <RowButton
+        <SettingsGroup title="Data">
+          <SettingsRow
             label="Clear search history"
             icon={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
             onPress={clearHistory}
           />
-          <RowButton
+          <SettingsRow
             label="Clear recently played"
             icon={{ ios: 'clock.arrow.circlepath', android: 'history', web: 'history' }}
             onPress={clearRecentlyPlayed}
           />
-          <RowButton
+          <SettingsRow
             label="Memory notes"
             icon={{ ios: 'brain', android: 'psychology', web: 'psychology' }}
             onPress={() => router.push('/memory')}
           />
-          <RowButton
+          <SettingsRow
             label="Share library"
             icon={{ ios: 'square.and.arrow.up', android: 'share', web: 'share' }}
             onPress={() => {
               void exportLibrary();
             }}
           />
-          <RowButton
+          <SettingsRow
             label="Caches & memory"
             icon={{ ios: 'archivebox.fill', android: 'storage', web: 'storage' }}
             onPress={() => router.push('/cache')}
           />
-          <RowButton
+          <SettingsRow
             label="Reset app"
             icon={{ ios: 'trash', android: 'delete', web: 'delete' }}
             tone="danger"
             onPress={resetApp}
           />
-        </Card>
+        </SettingsGroup>
 
-        <Card title="About">
+        <SettingsGroup title="About">
           <Text style={styles.aboutRow}>Music · version {Constants.expoConfig?.version ?? '1.0.0'}</Text>
           <Text style={styles.aboutBody}>
             Streams from JioSaavn and YouTube. No account, no ads — your library stays on this
@@ -518,22 +486,22 @@ export default function SettingsScreen() {
             Playback powered by Expo Audio. Lyrics by JioSaavn. Charts and search results belong to
             their respective owners.
           </Text>
-          <RowButton
-            label="Check for updates"
+          <SettingsRow
+            label="App updates"
             icon={{ ios: 'arrow.triangle.2.circlepath', android: 'sync', web: 'sync' }}
             onPress={checkForUpdates}
           />
-          <RowButton
+          <SettingsRow
             label="JioSaavn terms"
             icon={{ ios: 'doc.text', android: 'description', web: 'description' }}
             onPress={() => WebBrowser.openBrowserAsync('https://www.jiosaavn.com/corporate/terms-of-use')}
           />
-          <RowButton
+          <SettingsRow
             label="YouTube terms"
             icon={{ ios: 'doc.text', android: 'description', web: 'description' }}
             onPress={() => WebBrowser.openBrowserAsync('https://www.youtube.com/t/terms')}
           />
-        </Card>
+        </SettingsGroup>
       </ScrollView>
 
       <SleepTimerSheet visible={timerVisible} onClose={() => setTimerVisible(false)} />
@@ -581,19 +549,6 @@ const styles = StyleSheet.create({
   heroMeta: {
     ...type.bodySm,
     color: colors.textSecondary,
-  },
-  card: {
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    padding: spacing.lg,
-    gap: spacing.sm,
-  },
-  cardTitle: {
-    ...type.title,
-    color: colors.text,
-    marginBottom: spacing.xs,
   },
   label: {
     ...type.caption,
@@ -662,29 +617,8 @@ const styles = StyleSheet.create({
     ...type.bodySm,
     color: colors.textSecondary,
   },
-  rowButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    minHeight: control.md,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.sm,
-    backgroundColor: colors.glass,
-    borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-  },
-  rowButtonDanger: {
-    backgroundColor: colors.dangerSoft,
-    borderColor: colors.dangerBorder,
-  },
-  rowLabel: {
-    ...type.bodyMedium,
-    color: colors.text,
-    flex: 1,
-  },
-  rowLabelDanger: {
-    color: colors.danger,
+  hintWarning: {
+    color: colors.warning,
   },
   aboutRow: {
     ...type.bodyMedium,

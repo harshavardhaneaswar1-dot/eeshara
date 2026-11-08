@@ -9,4 +9,5 @@ export { Button, type ButtonSize, type ButtonVariant } from './button';
 export { Chip } from './chip';
 export { IconButton } from './icon-button';
 export { Screen } from './screen';
+export { SettingsGroup, SettingsRow, type SettingsRowProps } from './settings-group';
 export { Surface } from './surface';
