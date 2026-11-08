@@ -100,8 +100,12 @@ function cellText(value: unknown): string {
   return String(value);
 }
 
-function parseWorkbook(bytes: Uint8Array): SheetPreview[] {
-  const workbook = XLSX.read(bytes, { type: 'array' });
+function parseWorkbook(data: Uint8Array | string): SheetPreview[] {
+  // Bundled sample sheets arrive as text; real files arrive as bytes.
+  const workbook = XLSX.read(
+    data,
+    typeof data === 'string' ? { type: 'string' } : { type: 'array' },
+  );
   return workbook.SheetNames.map((name) => {
     const sheet = workbook.Sheets[name];
     if (!sheet || !sheet['!ref']) {
@@ -298,10 +302,15 @@ export default function FileViewerScreen() {
 
     const read = async () => {
       try {
-        const sample = kind === 'text' ? sampleFileContent(uri) : null;
+        const sample = sampleFileContent(uri);
         if (sample !== null) {
           if (!cancelled) {
-            setText(sample);
+            if (kind === 'text') {
+              setText(sample);
+            } else {
+              setSheets(parseWorkbook(sample));
+              setActiveSheet(0);
+            }
             setStatus('ready');
           }
           return;

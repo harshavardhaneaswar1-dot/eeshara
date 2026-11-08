@@ -24,7 +24,7 @@ import {
   type FileKind,
   type RecentFile,
 } from '@/state/recent-files';
-import { createSampleFiles } from './sample-files';
+import { createSampleFiles, isSampleFile } from './sample-files';
 
 type LoadMode = 'initial' | 'refresh' | 'silent';
 
@@ -318,16 +318,24 @@ export function FilesTab() {
 
   const sections = useMemo(() => {
     const buckets = new Map<string, RecentFile[]>();
+    const sampleFiles: RecentFile[] = [];
     for (const file of filteredFiles) {
+      if (isSampleFile(file.uri)) {
+        sampleFiles.push(file);
+        continue;
+      }
       const label = dayLabel(file.modifiedAt);
       const bucket = buckets.get(label);
       if (bucket) bucket.push(file);
       else buckets.set(label, [file]);
     }
-    return SECTION_ORDER.filter((label) => buckets.has(label)).map((label) => ({
+    const dated = SECTION_ORDER.filter((label) => buckets.has(label)).map((label) => ({
       title: label,
       data: buckets.get(label) ?? [],
     }));
+    return sampleFiles.length > 0
+      ? [{ title: 'Sample files', data: sampleFiles }, ...dated]
+      : dated;
   }, [filteredFiles]);
 
   const support = recentFilesSupport();
@@ -476,6 +484,37 @@ export function FilesTab() {
             counts={filterCounts}
             onChange={setActiveFilter}
           />
+          {support === 'ready' && !granted ? (
+            <View style={styles.accessBanner}>
+              <View style={styles.bannerCopy}>
+                <Text style={styles.bannerTitle}>Samples are ready to open</Text>
+                <Text style={styles.bannerBody}>
+                  Allow file access to list your own PDFs, sheets and text files too.
+                </Text>
+              </View>
+              <PressableScale
+                onPress={openFileAccessSettings}
+                style={styles.bannerButton}
+                accessibilityRole="button"
+                accessibilityLabel="Allow Android file access">
+                <Text style={styles.bannerButtonLabel}>Allow</Text>
+              </PressableScale>
+            </View>
+          ) : null}
+          {error ? (
+            <View style={[styles.accessBanner, styles.errorBanner]}>
+              <Text numberOfLines={2} style={styles.bannerBody}>
+                {error}
+              </Text>
+              <PressableScale
+                onPress={() => void load('refresh')}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Try reading files again">
+                <Text style={styles.bannerAction}>Try again</Text>
+              </PressableScale>
+            </View>
+          ) : null}
         </View>
       }
       renderSectionHeader={({ section }) => (
@@ -618,6 +657,49 @@ const styles = StyleSheet.create({
   listHeaderCount: {
     ...type.bodySm,
     color: colors.textSecondary,
+  },
+  accessBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginHorizontal: spacing.md,
+    marginTop: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  bannerCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  bannerTitle: {
+    ...type.bodyMedium,
+    color: colors.text,
+  },
+  bannerBody: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+  },
+  bannerButton: {
+    minHeight: control.md,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bannerButtonLabel: {
+    ...type.button,
+    color: colors.accentInk,
+  },
+  errorBanner: {
+    borderColor: colors.danger,
+  },
+  bannerAction: {
+    ...type.bodyMedium,
+    color: colors.accent,
   },
   sectionTitle: {
     ...type.overline,
