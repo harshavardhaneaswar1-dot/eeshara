@@ -1,18 +1,34 @@
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
-import { useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { useMemo, useState } from 'react';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AnimatedSheet } from '@/components/animated-sheet';
+import {
+  fileKindLabel,
+  formatFullDate,
+  formatSize,
+  formatWhen,
+  openRecentFile,
+  visualFor,
+} from '@/components/files/file-meta';
 import { FilesTab, type FileSort } from '@/components/files/files-tab';
+import { isSampleFile } from '@/components/files/sample-files';
 import { PressableScale } from '@/components/pressable-scale';
 import { TabScreen } from '@/components/tabs/tab-screen';
+import { useToast } from '@/components/toast';
 import { colors, control, fonts, radius, spacing, type } from '@/constants/tokens';
+import { useFileGroups, type FileGroup } from '@/state/file-groups';
+import { fileKind, type RecentFile } from '@/state/recent-files';
+
+type IconName = { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
 
 type SortOption = {
   id: FileSort;
   label: string;
-  icon: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
+  icon: IconName;
 };
+
+type SheetMode = 'menu' | 'file' | 'groups' | 'create';
 
 const SORT_OPTIONS: SortOption[] = [
   {
@@ -37,12 +53,605 @@ const SORT_OPTIONS: SortOption[] = [
   },
 ];
 
+const FOLDER_ICON: IconName = { ios: 'folder.fill', android: 'folder', web: 'folder' };
+const FOLDER_PLUS_ICON: IconName = {
+  ios: 'folder.badge.plus',
+  android: 'create_new_folder',
+  web: 'create_new_folder',
+};
+const CREATE_ICON: IconName = { ios: 'plus.circle.fill', android: 'add_circle', web: 'add_circle' };
+
+function SheetHeader({
+  title,
+  caption,
+  onBack,
+}: {
+  title: string;
+  caption?: string;
+  onBack?: () => void;
+}) {
+  return (
+    <View style={styles.sheetHead}>
+      <View style={styles.sheetHeadRow}>
+        {onBack ? (
+          <PressableScale
+            onPress={onBack}
+            hitSlop={10}
+            style={styles.sheetIconButton}
+            accessibilityRole="button"
+            accessibilityLabel="Back">
+            <SymbolView
+              name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
+              size={20}
+              tintColor={colors.text}
+            />
+          </PressableScale>
+        ) : null}
+        <View style={styles.sheetHeadText}>
+          <Text numberOfLines={1} style={styles.sheetTitle} accessibilityRole="header">
+            {title}
+          </Text>
+          {caption ? (
+            <Text numberOfLines={1} style={styles.sheetCaption}>
+              {caption}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function GroupRow({
+  group,
+  expanded,
+  onToggle,
+  onOpenFile,
+}: {
+  group: FileGroup;
+  expanded: boolean;
+  onToggle: () => void;
+  onOpenFile: (file: RecentFile) => void;
+}) {
+  const count = group.files.length;
+  return (
+    <View style={styles.groupCard}>
+      <PressableScale
+        onPress={onToggle}
+        style={styles.groupRow}
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        accessibilityLabel={`${group.name}, ${count} ${count === 1 ? 'file' : 'files'}`}
+        accessibilityHint={expanded ? 'Collapses this group' : 'Shows the files in this group'}>
+        <View style={styles.groupIcon}>
+          <SymbolView name={FOLDER_ICON} size={18} tintColor={colors.accent} />
+        </View>
+        <View style={styles.rowText}>
+          <Text numberOfLines={1} style={styles.groupName}>
+            {group.name}
+          </Text>
+          <Text style={styles.groupMeta}>
+            {count} {count === 1 ? 'file' : 'files'}
+          </Text>
+        </View>
+        <SymbolView
+          name={
+            expanded
+              ? { ios: 'chevron.up', android: 'expand_less', web: 'expand_less' }
+              : { ios: 'chevron.down', android: 'expand_more', web: 'expand_more' }
+          }
+          size={18}
+          tintColor={colors.textSecondary}
+        />
+      </PressableScale>
+      {expanded ? (
+        <View style={styles.groupFiles}>
+          {count === 0 ? (
+            <Text style={styles.groupEmpty}>No files in this group yet.</Text>
+          ) : (
+            group.files.map((file) => (
+              <PressableScale
+                key={file.uri}
+                onPress={() => onOpenFile(file)}
+                style={styles.groupFileRow}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${file.name}`}>
+                <SymbolView name={visualFor(fileKind(file.name)).icon} size={15} tintColor={colors.textSecondary} />
+                <Text numberOfLines={1} style={styles.groupFileName}>
+                  {file.name}
+                </Text>
+              </PressableScale>
+            ))
+          )}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function FileResultRow({
+  file,
+  onPress,
+}: {
+  file: RecentFile;
+  onPress: () => void;
+}) {
+  const visual = visualFor(fileKind(file.name));
+  const meta = [file.folder, formatSize(file.size), formatWhen(file.modifiedAt)]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <PressableScale
+      onPress={onPress}
+      style={styles.fileResult}
+      accessibilityRole="button"
+      accessibilityLabel={`Open ${file.name}`}>
+      <View style={[styles.fileResultIcon, { backgroundColor: visual.background }]}>
+        <SymbolView name={visual.icon} size={18} tintColor={visual.tint} />
+      </View>
+      <View style={styles.rowText}>
+        <Text numberOfLines={1} style={styles.fileResultName}>
+          {file.name}
+        </Text>
+        {meta ? (
+          <Text numberOfLines={1} style={styles.fileResultMeta}>
+            {meta}
+          </Text>
+        ) : null}
+      </View>
+      <SymbolView
+        name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+        size={16}
+        tintColor={colors.textSecondary}
+      />
+    </PressableScale>
+  );
+}
+
+function ActionTile({
+  label,
+  icon,
+  onPress,
+}: {
+  label: string;
+  icon: IconName;
+  onPress: () => void;
+}) {
+  return (
+    <PressableScale
+      onPress={onPress}
+      style={styles.actionTile}
+      accessibilityRole="button"
+      accessibilityLabel={label}>
+      <View style={styles.actionIcon}>
+        <SymbolView name={icon} size={16} tintColor={colors.accent} />
+      </View>
+      <Text numberOfLines={2} style={styles.actionLabel}>
+        {label}
+      </Text>
+    </PressableScale>
+  );
+}
+
+function InfoRow({ label, value, selectable }: { label: string; value: string; selectable?: boolean }) {
+  return (
+    <View style={styles.infoRow}>
+      <Text style={styles.infoLabel}>{label}</Text>
+      <Text selectable={selectable} style={styles.infoValue}>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
 export default function FilesRoute() {
   const [menuVisible, setMenuVisible] = useState(false);
+  const [mode, setMode] = useState<SheetMode>('menu');
   const [sort, setSort] = useState<FileSort>('newest');
-  // Component-only for now: the query is held here and wired to the list later.
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
+  const [knownFiles, setKnownFiles] = useState<RecentFile[]>([]);
+  const [activeFile, setActiveFile] = useState<RecentFile | null>(null);
+  const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null);
+  const [groupName, setGroupName] = useState('');
+  const { groups, createGroup, addFileToGroup, isFileInGroup } = useFileGroups();
+  const toast = useToast();
+
+  const openMenu = () => {
+    setActiveFile(null);
+    setMode('menu');
+    setQuery('');
+    setGroupName('');
+    setExpandedGroupId(null);
+    setMenuVisible(true);
+  };
+
+  const openFileDetails = (file: RecentFile) => {
+    setActiveFile(file);
+    setMode('file');
+    setQuery('');
+    setGroupName('');
+    setExpandedGroupId(null);
+    setMenuVisible(true);
+  };
+
+  const closeSheet = () => setMenuVisible(false);
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const searching = normalizedQuery.length > 0;
+
+  const matchingGroups = useMemo(() => {
+    if (!searching) return [];
+    return groups.filter((group) => group.name.toLowerCase().includes(normalizedQuery));
+  }, [groups, normalizedQuery, searching]);
+
+  // Search everything the user can see: the current Files list plus files kept
+  // inside a group even if they have since dropped out of the recent list.
+  const searchableFiles = useMemo(() => {
+    const byUri = new Map<string, RecentFile>();
+    for (const file of knownFiles) byUri.set(file.uri, file);
+    for (const group of groups) {
+      for (const file of group.files) {
+        if (!byUri.has(file.uri)) byUri.set(file.uri, file);
+      }
+    }
+    return [...byUri.values()];
+  }, [groups, knownFiles]);
+
+  const matchingFiles = useMemo(() => {
+    if (!searching) return [];
+    return [...searchableFiles]
+      .filter((file) => file.name.toLowerCase().includes(normalizedQuery))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  }, [searchableFiles, normalizedQuery, searching]);
+
+  const activeGroups = useMemo(
+    () =>
+      activeFile
+        ? groups.filter((group) => group.files.some((file) => file.uri === activeFile.uri))
+        : [],
+    [groups, activeFile],
+  );
+
+  const openSearchFile = (file: RecentFile) => {
+    setMenuVisible(false);
+    openRecentFile(file);
+  };
+
+  const addActiveFileToGroup = (group: FileGroup) => {
+    if (!activeFile) return;
+    if (addFileToGroup(group.id, activeFile)) {
+      toast(`Added to ${group.name}`);
+      closeSheet();
+    } else {
+      toast(`Already in ${group.name}`, 'warning');
+    }
+  };
+
+  const createGroupForActiveFile = () => {
+    if (!activeFile) return;
+    const fallback = `New group ${groups.length + 1}`;
+    const group = createGroup(groupName.trim() || fallback, activeFile);
+    toast(`Created ${group.name}`);
+    setGroupName('');
+    closeSheet();
+  };
+
+  const renderMenu = () => (
+    <>
+      <SheetHeader title="Files" caption="Search files and groups." />
+
+      <View style={[styles.searchField, searchFocused && styles.searchFieldFocused]}>
+        <SymbolView
+          name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+          size={16}
+          tintColor={colors.textSecondary}
+        />
+        <TextInput
+          style={styles.searchInput}
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search files and groups"
+          placeholderTextColor={colors.textSecondary}
+          accessibilityLabel="Search files and groups"
+          autoCorrect={false}
+          autoCapitalize="none"
+          returnKeyType="search"
+          onFocus={() => setSearchFocused(true)}
+          onBlur={() => setSearchFocused(false)}
+        />
+        {query.length > 0 ? (
+          <PressableScale
+            onPress={() => setQuery('')}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Clear search text">
+            <SymbolView
+              name={{ ios: 'xmark.circle.fill', android: 'close', web: 'close' }}
+              size={18}
+              tintColor={colors.textSecondary}
+            />
+          </PressableScale>
+        ) : null}
+      </View>
+
+      {searching ? (
+        <ScrollView
+          style={styles.resultScroll}
+          contentContainerStyle={styles.resultContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
+          {matchingGroups.length > 0 ? (
+            <>
+              <Text style={styles.sectionLabel}>Groups</Text>
+              {matchingGroups.map((group) => (
+                <GroupRow
+                  key={group.id}
+                  group={group}
+                  expanded={expandedGroupId === group.id}
+                  onToggle={() =>
+                    setExpandedGroupId((current) => (current === group.id ? null : group.id))
+                  }
+                  onOpenFile={openSearchFile}
+                />
+              ))}
+            </>
+          ) : null}
+
+          {matchingFiles.length > 0 ? (
+            <>
+              <Text style={styles.sectionLabel}>Files</Text>
+              {matchingFiles.map((file) => (
+                <FileResultRow key={file.uri} file={file} onPress={() => openSearchFile(file)} />
+              ))}
+            </>
+          ) : null}
+
+          {matchingGroups.length === 0 && matchingFiles.length === 0 ? (
+            <View style={styles.searchEmpty}>
+              <SymbolView
+                name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+                size={22}
+                tintColor={colors.textSecondary}
+              />
+              <Text style={styles.searchEmptyText}>
+                No groups or files match “{query.trim()}”.
+              </Text>
+            </View>
+          ) : null}
+        </ScrollView>
+      ) : (
+        <>
+          {groups.length > 0 ? (
+            <View style={styles.groupSection}>
+              <Text style={styles.sectionLabel}>Groups</Text>
+              <ScrollView
+                style={styles.groupScroll}
+                contentContainerStyle={styles.groupList}
+                nestedScrollEnabled
+                showsVerticalScrollIndicator={false}>
+                {groups.map((group) => (
+                  <GroupRow
+                    key={group.id}
+                    group={group}
+                    expanded={expandedGroupId === group.id}
+                    onToggle={() =>
+                      setExpandedGroupId((current) => (current === group.id ? null : group.id))
+                    }
+                    onOpenFile={openSearchFile}
+                  />
+                ))}
+              </ScrollView>
+            </View>
+          ) : (
+            <View style={styles.tipCard}>
+              <SymbolView name={FOLDER_ICON} size={18} tintColor={colors.accent} />
+              <Text style={styles.tipText}>
+                Hold any file for two seconds to see its details and add it to a group.
+              </Text>
+            </View>
+          )}
+
+          <View
+            style={styles.sortGrid}
+            accessibilityRole="radiogroup"
+            accessibilityLabel="Sort files">
+            {SORT_OPTIONS.map((option) => {
+              const selected = sort === option.id;
+              return (
+                <PressableScale
+                  key={option.id}
+                  onPress={() => {
+                    setSort(option.id);
+                    setMenuVisible(false);
+                  }}
+                  style={[styles.sortTile, selected && styles.sortTileSelected]}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={`Sort ${option.label}`}>
+                  <View style={styles.sortTileIcon}>
+                    <SymbolView name={option.icon} size={15} tintColor={colors.accent} />
+                  </View>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.sortTileLabel, selected && styles.sortTileLabelSelected]}>
+                    {option.label}
+                  </Text>
+                </PressableScale>
+              );
+            })}
+          </View>
+        </>
+      )}
+    </>
+  );
+
+  const renderFileDetails = (file: RecentFile) => {
+    const visual = visualFor(fileKind(file.name));
+    return (
+      <>
+        <SheetHeader title="File details" onBack={() => setMode('menu')} />
+
+        <View style={styles.fileIdentity}>
+          <View style={[styles.fileIdentityIcon, { backgroundColor: visual.background }]}>
+            <SymbolView name={visual.icon} size={26} tintColor={visual.tint} />
+          </View>
+          <View style={styles.fileIdentityText}>
+            <Text numberOfLines={2} style={styles.fileIdentityName}>
+              {file.name}
+            </Text>
+            <Text style={styles.fileIdentityKind}>{fileKindLabel(file.name)}</Text>
+          </View>
+        </View>
+
+        <ScrollView
+          style={styles.detailScroll}
+          contentContainerStyle={styles.detailContent}
+          showsVerticalScrollIndicator={false}>
+          <View style={styles.infoCard}>
+            <InfoRow label="Type" value={fileKindLabel(file.name)} />
+            <InfoRow label="Size" value={formatSize(file.size) || 'Unknown'} />
+            <InfoRow label="Modified" value={formatFullDate(file.modifiedAt)} />
+            <InfoRow label="Folder" value={file.folder || 'Unknown'} />
+            <InfoRow
+              label="Location"
+              value={isSampleFile(file.uri) ? 'Bundled sample' : 'On this device'}
+            />
+            <InfoRow label="MIME type" value={file.mimeType || 'Unknown'} />
+            <InfoRow
+              label="Groups"
+              value={
+                activeGroups.length > 0
+                  ? activeGroups.map((group) => group.name).join(', ')
+                  : 'Not in a group yet'
+              }
+            />
+            <InfoRow label="Path" value={file.uri} selectable />
+          </View>
+
+          <View style={styles.actionGrid}>
+            <ActionTile
+              label="Add to group"
+              icon={FOLDER_PLUS_ICON}
+              onPress={() => setMode('groups')}
+            />
+            <ActionTile
+              label="Create a group"
+              icon={CREATE_ICON}
+              onPress={() => {
+                setGroupName('');
+                setMode('create');
+              }}
+            />
+          </View>
+        </ScrollView>
+      </>
+    );
+  };
+
+  const renderGroupPicker = (file: RecentFile) => (
+    <>
+      <SheetHeader
+        title="Add to group"
+        caption={file.name}
+        onBack={() => setMode('file')}
+      />
+
+      {groups.length === 0 ? (
+        <View style={styles.emptyGroups}>
+          <SymbolView name={FOLDER_ICON} size={24} tintColor={colors.textSecondary} />
+          <Text style={styles.emptyGroupsText}>
+            No groups yet. Create one and this file goes in first.
+          </Text>
+        </View>
+      ) : (
+        <ScrollView
+          style={styles.pickerScroll}
+          contentContainerStyle={styles.groupList}
+          showsVerticalScrollIndicator={false}>
+          {groups.map((group) => {
+            const added = isFileInGroup(group.id, file.uri);
+            const count = group.files.length;
+            return (
+              <PressableScale
+                key={group.id}
+                onPress={() => addActiveFileToGroup(group)}
+                style={[styles.pickerRow, added && styles.pickerRowAdded]}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  added
+                    ? `${group.name}, this file is already in the group`
+                    : `Add to ${group.name}`
+                }>
+                <View style={styles.groupIcon}>
+                  <SymbolView name={FOLDER_ICON} size={18} tintColor={colors.accent} />
+                </View>
+                <View style={styles.rowText}>
+                  <Text numberOfLines={1} style={styles.groupName}>
+                    {group.name}
+                  </Text>
+                  <Text style={[styles.groupMeta, added && styles.groupMetaAdded]}>
+                    {count} {count === 1 ? 'file' : 'files'}
+                    {added ? ' · Added' : ''}
+                  </Text>
+                </View>
+                <SymbolView
+                  name={
+                    added
+                      ? { ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }
+                      : CREATE_ICON
+                  }
+                  size={18}
+                  tintColor={added ? colors.accent : colors.textSecondary}
+                />
+              </PressableScale>
+            );
+          })}
+        </ScrollView>
+      )}
+
+      <PressableScale
+        onPress={() => {
+          setGroupName('');
+          setMode('create');
+        }}
+        style={styles.createRowButton}
+        accessibilityRole="button"
+        accessibilityLabel="Create a new group">
+        <SymbolView name={CREATE_ICON} size={18} tintColor={colors.accent} />
+        <Text style={styles.createRowLabel}>Create a new group</Text>
+      </PressableScale>
+    </>
+  );
+
+  const renderCreateGroup = (file: RecentFile) => (
+    <>
+      <SheetHeader
+        title="Create a group"
+        caption={file.name}
+        onBack={() => setMode('groups')}
+      />
+      <TextInput
+        value={groupName}
+        onChangeText={setGroupName}
+        placeholder="Group name"
+        placeholderTextColor={colors.textSecondary}
+        maxLength={60}
+        autoFocus
+        style={styles.createInput}
+        accessibilityLabel="New group name"
+        returnKeyType="done"
+        onSubmitEditing={createGroupForActiveFile}
+      />
+      <PressableScale
+        onPress={createGroupForActiveFile}
+        style={styles.primaryButton}
+        accessibilityRole="button"
+        accessibilityLabel="Create group and add this file">
+        <Text style={styles.primaryButtonLabel}>Create and add file</Text>
+      </PressableScale>
+    </>
+  );
 
   return (
     <>
@@ -51,7 +660,7 @@ export default function FilesRoute() {
           <View style={styles.headerRow}>
             <View style={styles.headerLeft}>
               <PressableScale
-                onPress={() => setMenuVisible(true)}
+                onPress={openMenu}
                 hitSlop={10}
                 style={styles.menuButton}
                 accessibilityRole="button"
@@ -68,80 +677,21 @@ export default function FilesRoute() {
             </View>
           </View>
         }>
-        <FilesTab sort={sort} />
+        <FilesTab
+          sort={sort}
+          onFileLongPress={openFileDetails}
+          onFilesChange={setKnownFiles}
+        />
       </TabScreen>
 
-      <AnimatedSheet
-        visible={menuVisible}
-        onClose={() => setMenuVisible(false)}
-        maxHeight="60%">
-        <View style={styles.sheetHead}>
-          <Text style={styles.sheetTitle} accessibilityRole="header">
-            Sort files
-          </Text>
-          <Text style={styles.sheetCaption}>Search or choose the order of the Files list.</Text>
-        </View>
-
-        <View style={[styles.searchField, searchFocused && styles.searchFieldFocused]}>
-          <SymbolView
-            name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
-            size={16}
-            tintColor={colors.textSecondary}
-          />
-          <TextInput
-            style={styles.searchInput}
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search files"
-            placeholderTextColor={colors.textSecondary}
-            accessibilityLabel="Search files"
-            autoCorrect={false}
-            autoCapitalize="none"
-            returnKeyType="search"
-            onFocus={() => setSearchFocused(true)}
-            onBlur={() => setSearchFocused(false)}
-          />
-          {query.length > 0 ? (
-            <PressableScale
-              onPress={() => setQuery('')}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel="Clear search text">
-              <SymbolView
-                name={{ ios: 'xmark.circle.fill', android: 'close', web: 'close' }}
-                size={18}
-                tintColor={colors.textSecondary}
-              />
-            </PressableScale>
-          ) : null}
-        </View>
-
-        <View style={styles.sortGrid} accessibilityRole="radiogroup" accessibilityLabel="Sort files">
-          {SORT_OPTIONS.map((option) => {
-            const selected = sort === option.id;
-            return (
-              <PressableScale
-                key={option.id}
-                onPress={() => {
-                  setSort(option.id);
-                  setMenuVisible(false);
-                }}
-                style={[styles.sortTile, selected && styles.sortTileSelected]}
-                accessibilityRole="radio"
-                accessibilityState={{ selected }}
-                accessibilityLabel={`Sort ${option.label}`}>
-                <View style={styles.sortTileIcon}>
-                  <SymbolView name={option.icon} size={15} tintColor={colors.accent} />
-                </View>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.sortTileLabel, selected && styles.sortTileLabelSelected]}>
-                  {option.label}
-                </Text>
-              </PressableScale>
-            );
-          })}
-        </View>
+      <AnimatedSheet visible={menuVisible} onClose={closeSheet} maxHeight="82%">
+        {mode === 'file' && activeFile
+          ? renderFileDetails(activeFile)
+          : mode === 'groups' && activeFile
+            ? renderGroupPicker(activeFile)
+            : mode === 'create' && activeFile
+              ? renderCreateGroup(activeFile)
+              : renderMenu()}
       </AnimatedSheet>
     </>
   );
@@ -174,6 +724,23 @@ const styles = StyleSheet.create({
   sheetHead: {
     gap: 2,
   },
+  sheetHeadRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  sheetHeadText: {
+    flex: 1,
+    gap: 1,
+  },
+  sheetIconButton: {
+    width: 36,
+    height: 36,
+    marginLeft: -spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.pill,
+  },
   sheetTitle: {
     ...type.title,
     color: colors.text,
@@ -203,6 +770,143 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontFamily: fonts.body,
     padding: 0,
+  },
+  sectionLabel: {
+    ...type.overline,
+    color: colors.textSecondary,
+    textTransform: 'uppercase',
+    paddingHorizontal: spacing.xs,
+  },
+  groupSection: {
+    gap: spacing.xs,
+  },
+  groupScroll: {
+    maxHeight: 220,
+  },
+  groupList: {
+    gap: spacing.sm,
+  },
+  groupCard: {
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+    overflow: 'hidden',
+  },
+  groupRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    minHeight: 56,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  groupIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.accentFaint,
+  },
+  rowText: {
+    flex: 1,
+    gap: 2,
+  },
+  groupName: {
+    ...type.bodyMedium,
+    color: colors.text,
+  },
+  groupMeta: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+  },
+  groupMetaAdded: {
+    color: colors.accent,
+  },
+  groupFiles: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.hairlineSoft,
+    paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.sm,
+  },
+  groupFileRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 38,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.sm,
+  },
+  groupFileName: {
+    ...type.bodySm,
+    color: colors.text,
+    flex: 1,
+  },
+  groupEmpty: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
+  resultScroll: {
+    maxHeight: 340,
+  },
+  resultContent: {
+    gap: spacing.xs,
+    paddingBottom: spacing.xs,
+  },
+  fileResult: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    minHeight: 52,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  fileResultIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fileResultName: {
+    ...type.bodyMedium,
+    color: colors.text,
+  },
+  fileResultMeta: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+  },
+  searchEmpty: {
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.xl,
+  },
+  searchEmptyText: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+    textAlign: 'center',
+  },
+  tipCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  tipText: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+    flex: 1,
   },
   sortGrid: {
     flexDirection: 'row',
@@ -241,5 +945,161 @@ const styles = StyleSheet.create({
   },
   sortTileLabelSelected: {
     color: colors.accent,
+  },
+  fileIdentity: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  fileIdentityIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fileIdentityText: {
+    flex: 1,
+    gap: 2,
+  },
+  fileIdentityName: {
+    ...type.heading,
+    color: colors.text,
+  },
+  fileIdentityKind: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+  },
+  detailScroll: {
+    flexGrow: 0,
+    maxHeight: 420,
+  },
+  detailContent: {
+    gap: spacing.md,
+    paddingBottom: spacing.xs,
+  },
+  infoCard: {
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.md,
+  },
+  infoLabel: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+    width: 78,
+  },
+  infoValue: {
+    ...type.bodySm,
+    color: colors.text,
+    flex: 1,
+    textAlign: 'right',
+  },
+  actionGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  actionTile: {
+    flexGrow: 1,
+    flexBasis: '48%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 56,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  actionIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.accentFaint,
+  },
+  actionLabel: {
+    ...type.bodyMedium,
+    color: colors.text,
+    flex: 1,
+  },
+  pickerScroll: {
+    maxHeight: 280,
+  },
+  pickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    minHeight: 56,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  pickerRowAdded: {
+    backgroundColor: colors.accentFaint,
+    borderColor: colors.accentBorder,
+  },
+  emptyGroups: {
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.xl,
+    paddingHorizontal: spacing.lg,
+  },
+  emptyGroupsText: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+    textAlign: 'center',
+  },
+  createRowButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    minHeight: control.md,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.accentFaint,
+    borderWidth: 1,
+    borderColor: colors.accentBorder,
+  },
+  createRowLabel: {
+    ...type.bodyMedium,
+    color: colors.accent,
+  },
+  createInput: {
+    height: 48,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.md,
+    backgroundColor: colors.glass,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+    color: colors.text,
+    ...type.body,
+  },
+  primaryButton: {
+    minHeight: control.md,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryButtonLabel: {
+    ...type.button,
+    color: colors.accentInk,
   },
 });

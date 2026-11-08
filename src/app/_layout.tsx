@@ -29,6 +29,7 @@ import { ToastProvider } from '@/components/toast';
 import { colors, control, radius, spacing, type } from '@/constants/tokens';
 import { DownloadsProvider } from '@/state/downloads';
 import { FavoritesProvider } from '@/state/favorites';
+import { FileGroupsProvider } from '@/state/file-groups';
 import { PlayStatsProvider } from '@/state/play-stats';
 import { PlayerProvider } from '@/state/player';
 import { SavedPlaylistsProvider } from '@/state/playlists';
@@ -147,6 +148,7 @@ export default function RootLayout() {
           <PlayerProvider>
             <DownloadsProvider>
               <SavedPlaylistsProvider>
+                <FileGroupsProvider>
                 <ToastProvider>
                 <AnimatedSplashOverlay />
                 <Stack
@@ -179,6 +181,7 @@ export default function RootLayout() {
                   </View>
                 )}
                 </ToastProvider>
+                </FileGroupsProvider>
               </SavedPlaylistsProvider>
             </DownloadsProvider>
           </PlayerProvider>

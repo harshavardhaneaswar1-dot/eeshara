@@ -1,6 +1,5 @@
-import { router } from 'expo-router';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
   RefreshControl,
@@ -15,6 +14,7 @@ import { EmptyBlock } from '@/components/home/empty-block';
 import { SkeletonRows } from '@/components/home/skeleton-shelf';
 import { PressableScale } from '@/components/pressable-scale';
 import { colors, control, layout, radius, spacing, type } from '@/constants/tokens';
+import { haptics } from '@/utils/haptics';
 import {
   fileKind,
   isFileAccessGranted,
@@ -24,15 +24,15 @@ import {
   type FileKind,
   type RecentFile,
 } from '@/state/recent-files';
+import {
+  formatSize,
+  formatWhen,
+  openRecentFile,
+  visualFor,
+} from './file-meta';
 import { createSampleFiles, isSampleFile } from './sample-files';
 
 type LoadMode = 'initial' | 'refresh' | 'silent';
-
-type FileVisual = {
-  icon: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
-  tint: string;
-  background: string;
-};
 
 type FilterKind = 'all' | FileKind;
 
@@ -102,60 +102,69 @@ function dayLabel(ms: number): string {
   return 'Older';
 }
 
-function formatWhen(ms: number): string {
-  if (!ms) return 'Unknown date';
-  const date = new Date(ms);
-  const now = new Date();
-  if (startOfDay(ms) === startOfDay(now.getTime())) {
-    return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  }
-  return date.toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',
-  });
-}
+function FileRow({
+  item,
+  onLongPress,
+}: {
+  item: RecentFile;
+  onLongPress?: (file: RecentFile) => void;
+}) {
+  const longPressed = useRef(false);
+  const visual = visualFor(fileKind(item.name));
+  const meta = [item.folder, formatSize(item.size), formatWhen(item.modifiedAt)]
+    .filter(Boolean)
+    .join(' · ');
 
-function formatSize(bytes: number): string {
-  if (bytes <= 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
-function visualFor(kind: FileKind): FileVisual {
-  switch (kind) {
-    case 'pdf':
-      return {
-        icon: { ios: 'doc.richtext', android: 'picture_as_pdf', web: 'picture_as_pdf' },
-        tint: colors.ytRed,
-        background: colors.ytSoft,
-      };
-    case 'sheet':
-      return {
-        icon: { ios: 'tablecells', android: 'table_chart', web: 'table_chart' },
-        tint: colors.success,
-        background: colors.successSoft,
-      };
-    default:
-      return {
-        icon: { ios: 'doc.text', android: 'description', web: 'description' },
-        tint: colors.accent,
-        background: colors.accentFaint,
-      };
-  }
-}
-
-function openFile(file: RecentFile) {
-  router.push({
-    pathname: '/file-viewer',
-    params: {
-      uri: file.uri,
-      name: file.name,
-      size: String(file.size),
-      modifiedAt: String(file.modifiedAt),
-    },
-  });
+  return (
+    <PressableScale
+      onPress={() => {
+        // A completed long-press already opened the details sheet; ignore the
+        // release's tap so it does not also launch the viewer underneath.
+        if (longPressed.current) return;
+        openRecentFile(item);
+      }}
+      onLongPress={
+        onLongPress
+          ? () => {
+              longPressed.current = true;
+              haptics.medium();
+              onLongPress(item);
+            }
+          : undefined
+      }
+      onPressOut={() => {
+        if (!longPressed.current) return;
+        // Clear after the current event batch: onPress still fires on release
+        // and must see the flag, while the next tap must not.
+        setTimeout(() => {
+          longPressed.current = false;
+        }, 0);
+      }}
+      delayLongPress={2000}
+      style={styles.row}
+      accessibilityRole="button"
+      accessibilityLabel={`Open ${item.name}`}
+      accessibilityHint={
+        onLongPress ? 'Hold for two seconds for file details and groups' : undefined
+      }>
+      <View style={[styles.fileIcon, { backgroundColor: visual.background }]}>
+        <SymbolView name={visual.icon} size={22} tintColor={visual.tint} />
+      </View>
+      <View style={styles.rowText}>
+        <Text numberOfLines={1} style={styles.fileName}>
+          {item.name}
+        </Text>
+        <Text numberOfLines={1} style={styles.fileMeta}>
+          {meta}
+        </Text>
+      </View>
+      <SymbolView
+        name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+        size={18}
+        tintColor={colors.textSecondary}
+      />
+    </PressableScale>
+  );
 }
 
 function FilterBar({
@@ -256,7 +265,17 @@ const filterStyles = StyleSheet.create({
   },
 });
 
-export function FilesTab({ sort = 'newest' }: { sort?: FileSort }) {
+export function FilesTab({
+  sort = 'newest',
+  onFileLongPress,
+  onFilesChange,
+}: {
+  sort?: FileSort;
+  /** Opens the file details sheet after a two-second hold. */
+  onFileLongPress?: (file: RecentFile) => void;
+  /** Lets the route search every listed file without owning the loader. */
+  onFilesChange?: (files: RecentFile[]) => void;
+}) {
   // TEMP fixtures (see sample-files.ts): dev-only in-memory text files.
   const [samples] = useState(createSampleFiles);
   const [granted, setGranted] = useState(() => isFileAccessGranted());
@@ -321,6 +340,10 @@ export function FilesTab({ sort = 'newest' }: { sort?: FileSort }) {
     const seen = new Set(samples.map((sample) => sample.uri));
     return [...samples, ...files.filter((file) => !seen.has(file.uri))];
   }, [files, samples]);
+
+  useEffect(() => {
+    onFilesChange?.(displayFiles);
+  }, [displayFiles, onFilesChange]);
 
   // Per-kind counts for the filter badges.
   const filterCounts = useMemo<Record<FilterKind, number>>(() => {
@@ -554,36 +577,7 @@ export function FilesTab({ sort = 'newest' }: { sort?: FileSort }) {
       renderSectionHeader={({ section }) => (
         <Text style={styles.sectionTitle}>{section.title}</Text>
       )}
-      renderItem={({ item }) => {
-        const visual = visualFor(fileKind(item.name));
-        const meta = [item.folder, formatSize(item.size), formatWhen(item.modifiedAt)]
-          .filter(Boolean)
-          .join(' · ');
-        return (
-          <PressableScale
-            onPress={() => openFile(item)}
-            style={styles.row}
-            accessibilityRole="button"
-            accessibilityLabel={`Open ${item.name}`}>
-            <View style={[styles.fileIcon, { backgroundColor: visual.background }]}>
-              <SymbolView name={visual.icon} size={22} tintColor={visual.tint} />
-            </View>
-            <View style={styles.rowText}>
-              <Text numberOfLines={1} style={styles.fileName}>
-                {item.name}
-              </Text>
-              <Text numberOfLines={1} style={styles.fileMeta}>
-                {meta}
-              </Text>
-            </View>
-            <SymbolView
-              name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
-              size={18}
-              tintColor={colors.textSecondary}
-            />
-          </PressableScale>
-        );
-      }}
+      renderItem={({ item }) => <FileRow item={item} onLongPress={onFileLongPress} />}
       ItemSeparatorComponent={() => <View style={styles.separator} />}
       ListEmptyComponent={
         activeFilter !== 'all' ? (
