@@ -1,3 +1,4 @@
+import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -19,6 +20,7 @@ import Sortable from 'react-native-sortables';
 import { ArtworkVisibilityProvider } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
 import { QueueEmpty } from '@/components/queue/queue-empty';
+import { QueueNowPlaying } from '@/components/queue/queue-now-playing';
 import { QUEUE_ROW_HEIGHT, QueueRow } from '@/components/queue/queue-row';
 import { colors, radius, shadow, spacing, type } from '@/constants/tokens';
 import { usePlayerActions, usePlayerQueue } from '@/state/player';
@@ -31,12 +33,12 @@ import { prefetchArtwork } from '@/utils/visible-artwork';
 const DISMISS_DISTANCE = 110;
 const DISMISS_SPRING = { damping: 26, stiffness: 300, mass: 0.7 } as const;
 
-/** Gap between bordered queue cards. */
+/** Gap between queue tiles. */
 const QUEUE_ROW_GAP = 8;
 
 /**
- * Staggered reveal on open. The player now pushes this page the instant the
- * swipe commits, so the page paints fully-formed and reads as a hard cut. The
+ * Staggered reveal on open. The player pushes this page the instant the swipe
+ * commits, so the page paints fully-formed and reads as a hard cut. The
  * cascade gives that arrival somewhere to go.
  *
  * Only the first REVEAL_COUNT rows animate — everything below is off-screen,
@@ -83,6 +85,14 @@ const QUEUE_ITEM_EXITING: EntryExitAnimationFunction = () => {
   };
 };
 
+function queueSummary(count: number, seconds: number): string {
+  if (count === 0) return 'Nothing up next';
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return `${count} ${count === 1 ? 'song' : 'songs'} left, ${minutes} ${
+    minutes === 1 ? 'minute' : 'minutes'
+  }`;
+}
+
 /**
  * Full-screen queue page — opened by tapping (or swiping up on) the UP NEXT
  * header of the player. Three ways out: the grabber's own drag-down, the
@@ -90,23 +100,30 @@ const QUEUE_ITEM_EXITING: EntryExitAnimationFunction = () => {
  * down too. Nothing on the list may host a gesture handler — a page-wide one
  * swallows the ScrollView's touches and the list stops moving.
  *
- * Renders the order progressively (played + current + upcoming), not just the tail:
- *   order[i]        absolute position i — tap plays that track (playAt)
- *   i < upNextIndex played, dimmed, draggable, not swipeable
- *   i === upNextIndex playing, accent tint, draggable
- *   i > upNextIndex upcoming, draggable + swipe to remove
+ * The page reads as a running order, not a history:
+ *   - the playing song is pinned above the list, with its live progress;
+ *   - only the songs still ahead are listed, numbered from 1;
+ *   - dragging a row reports a position inside that tail, offset by the
+ *     current index before it reaches moveOrder;
+ *   - swiping a row removes it; clearing asks first because playback stops.
  *
- * Drags report absolute positions straight into moveOrder — no conversion.
- * Every row's grip is live, including the current song: the playing index
- * re-anchors by object identity, so the highlight follows wherever it goes.
- * Swipe-to-remove stays upcoming-only (removing the playing song would orphan
- * the player state). No local copy of the order is kept anywhere.
+ * Keeping played rows out of the list means the current song can never drift
+ * below the fold. The player's previous action still covers history.
  */
 export default function QueueScreen() {
   const { playAt, moveOrder, removeFromQueue, clearQueue } = usePlayerActions();
   const { order, upNextIndex } = usePlayerQueue();
-  // Songs after the current one — the badge counts these, not the whole list.
-  const upcomingCount = Math.max(0, order.length - upNextIndex - 1);
+  const current = order[upNextIndex] ?? null;
+  // The visible running order: everything after the playing song. `upNextIndex`
+  // is always a valid index into a non-empty order, so this slice is safe.
+  const upcoming = useMemo(() => order.slice(upNextIndex + 1), [order, upNextIndex]);
+  const upcomingSeconds = useMemo(
+    () => upcoming.reduce((total, item) => total + item.duration, 0),
+    [upcoming],
+  );
+  const subtitle =
+    order.length === 0 ? 'Nothing queued yet' : queueSummary(upcoming.length, upcomingSeconds);
+
   // Phase 1: rows mount with text + fallback art only. Phase 2 waits for the
   // staggered reveal to finish, THEN prefetches and flips real artwork in.
   // Firing earlier dumped artwork onto rows that were still fading, which read
@@ -117,9 +134,9 @@ export default function QueueScreen() {
   // Row range allowed to hold a decoded image. Starts at the reveal window and
   // follows the scroll position; everything outside renders its note glyph.
   const [artWindow, setArtWindow] = useState({ start: 0, end: REVEAL_COUNT });
-  const visibleOrder = useMemo(
-    () => order.slice(0, Math.min(order.length, renderLimit)),
-    [order, renderLimit],
+  const visibleUpcoming = useMemo(
+    () => upcoming.slice(0, Math.min(upcoming.length, renderLimit)),
+    [upcoming, renderLimit],
   );
   // The reveal timer outlives an idle callback the cleanup already cancels, so
   // it needs a handle of its own — without it every reorder left a ~680ms timer
@@ -131,7 +148,7 @@ export default function QueueScreen() {
     const start = requestIdleCallback(
       () => {
         if (cancelled) return;
-        prefetchArtwork(order.slice(0, REVEAL_COUNT).map((item) => rowArtwork(item.artwork)));
+        prefetchArtwork(upcoming.slice(0, REVEAL_COUNT).map((item) => rowArtwork(item.artwork)));
         // Let the prefetch land (or time out) before mounting real artwork.
         revealTimerRef.current = setTimeout(() => {
           revealTimerRef.current = null;
@@ -148,7 +165,7 @@ export default function QueueScreen() {
         revealTimerRef.current = null;
       }
     };
-  }, [order]);
+  }, [upcoming]);
   const dragY = useSharedValue(0);
   // Sortable auto-scroll drives our scroll view, so it needs an animated ref.
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
@@ -158,8 +175,8 @@ export default function QueueScreen() {
   // resolves against the content-sized measuring parent, so rows came out at
   // content width — narrow cards, durations pushed out. An explicit numeric
   // width measures identically for every row. It mirrors the Flex's own
-  // horizontal padding so cards align edge to edge.
-  const rowWidth = Math.max(0, windowWidth - spacing.sm * 2);
+  // horizontal padding so tiles align edge to edge.
+  const rowWidth = Math.max(0, windowWidth - spacing.lg * 2);
   // One shared slot style for every row: a fresh array per row per render
   // gives the native side a new style object to diff on every queue change.
   const slotStyle = useMemo(
@@ -269,162 +286,196 @@ export default function QueueScreen() {
     <ArtworkVisibilityProvider>
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <Animated.View style={[styles.flex, containerStyle]}>
-        <GestureDetector gesture={dismissGesture}>
-          <View style={styles.handleZone} accessibilityLabel="Drag down to close queue">
-            <View style={styles.grabber} />
-          </View>
-        </GestureDetector>
+          <LinearGradient
+            colors={[colors.ambientVioletSoft, colors.ambientViolet]}
+            start={{ x: 0.15, y: 0 }}
+            end={{ x: 0.85, y: 0.7 }}
+            style={styles.topWash}
+            pointerEvents="none"
+          />
 
-        <GestureDetector gesture={headerDismissGesture}>
-          <View style={styles.header}>
-          <Text style={styles.title} accessibilityRole="header">
-            UP NEXT
-          </Text>
-          {upcomingCount > 0 && (
-            <View style={styles.countBadge}>
-              <Text style={styles.count}>{upcomingCount}</Text>
+          <GestureDetector gesture={dismissGesture}>
+            <View style={styles.handleZone} accessibilityLabel="Drag down to close queue">
+              <View style={styles.grabber} />
             </View>
-          )}
-          <View style={styles.headerSpacer} />
-          <PressableScale
-            onPress={close}
-            hitSlop={12}
-            style={styles.closeButton}
-            accessibilityRole="button"
-            accessibilityLabel="Close queue">
-            <SymbolView
-              name={{ ios: 'chevron.down', android: 'keyboard_arrow_down', web: 'expand_more' }}
-              size={22}
-              tintColor={colors.text}
-            />
-          </PressableScale>
-          </View>
-        </GestureDetector>
-
-        {order.length === 0 ? (
-          <GestureDetector gesture={headerDismissGesture}>
-            <QueueEmpty />
           </GestureDetector>
-        ) : (
-          <Animated.ScrollView
-            ref={scrollRef}
-            onScroll={handleScroll}
-            showsVerticalScrollIndicator={false}
-            scrollEventThrottle={16}
-            contentContainerStyle={styles.listContent}>
-            {/* Children ARE the items — Sortable.Flex has no data/renderItem.
-                So the order of these children is `order`, which makes
-                fromIndex/toIndex absolute positions handed straight to
-                moveOrder — no conversion. */}
-            <Sortable.Flex
-              flexDirection="column"
-              width="fill"
-              // Gaps add real height — without accounting for them the last
-              // row clips once rowGap separates the cards.
-              height={
-                visibleOrder.length * QUEUE_ROW_HEIGHT +
-                Math.max(0, visibleOrder.length - 1) * QUEUE_ROW_GAP
-              }
-              rowGap={QUEUE_ROW_GAP}
-              paddingHorizontal={spacing.sm}
-              // Makes Sortable.Handle the only thing that can start a drag, so
-              // the row's tap-to-play is never stolen.
-              customHandle
-              strategy="insert"
-              // Auto-scroll needs our scrollable's animated ref.
-              scrollableRef={scrollRef}
-              autoScrollEnabled
-              autoScrollDirection="vertical"
-              activeItemScale={1.02}
-              // No mount cascade: the default entering scales+fades every
-              // row over 300ms, so opening the page felt slow while 20+
-              // rows settled. Rows render instantly; the fast delete fade
-              // below is untouched.
-              itemEntering={null}
-              itemExiting={QUEUE_ITEM_EXITING}
-              itemsLayoutTransitionMode="all"
-              onDragStart={() => haptics.light()}
-              onDragEnd={({ fromIndex, toIndex }) => {
-                haptics.medium();
-                // Absolute positions straight in — every row moves, the
-                // highlight follows by object identity.
-                moveOrder(fromIndex, toIndex);
-              }}>
-              {visibleOrder.map((item, index) => {
-                const isCurrent = index === upNextIndex;
-                const isPlayed = index < upNextIndex;
-                const isUpcoming = !isPlayed && !isCurrent;
-                return (
-                  <View key={item.id} style={slotStyle}>
-                    {/* Rows past the reveal window mount plain — they're off
-                        screen and animating them is wasted work. Rows are keyed
-                        by track id, so a reorder or delete re-renders rather
-                        than remounts and never replays the cascade. */}
-                    <Animated.View
-                      style={styles.rowReveal}
-                      entering={
-                        index < REVEAL_COUNT
-                          ? FadeInDown.delay(index * REVEAL_STEP).duration(REVEAL_DURATION)
-                          : undefined
-                      }>
-                      <QueueRow
-                        track={item}
-                        swipeable={isUpcoming}
-                        artEnabled={
-                          artworkReady && index >= artWindow.start && index < artWindow.end
-                        }
-                        // Both callbacks and `track` stay identical through
-                        // queue mutations (positions resolve by id inside the
-                        // player), so memo skips every row a delete didn't
-                        // actually change — no full-list re-render on removal.
-                        onPlay={playAt}
-                        onRemove={removeFromQueue}
-                        isCurrent={isCurrent}
-                        isPlayed={isPlayed}
-                      />
-                    </Animated.View>
-                  </View>
-                );
-              })}
-            </Sortable.Flex>
 
-            <View style={styles.footer}>
-              {order.length > visibleOrder.length && (
-                <PressableScale
-                  onPress={() => {
-                    haptics.light();
-                    setRenderLimit((limit) =>
-                      Math.min(order.length, limit + QUEUE_RENDER_CHUNK),
-                    );
-                  }}
-                  style={styles.showMoreButton}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Show more queue songs, ${order.length - visibleOrder.length} remaining`}>
-                  <Text style={styles.showMoreText}>
-                    Show {Math.min(QUEUE_RENDER_CHUNK, order.length - visibleOrder.length)} more
-                  </Text>
-                </PressableScale>
-              )}
+          <GestureDetector gesture={headerDismissGesture}>
+            <View style={styles.header}>
+              <View style={styles.headerText}>
+                <Text style={styles.title} accessibilityRole="header">
+                  Queue
+                </Text>
+                <Text numberOfLines={1} style={styles.subtitle}>
+                  {subtitle}
+                </Text>
+              </View>
               <PressableScale
-                onPress={() => {
-                  void handleClear();
-                }}
-                hitSlop={8}
-                style={styles.clearButton}
+                onPress={close}
+                hitSlop={12}
+                style={styles.closeButton}
                 accessibilityRole="button"
-                accessibilityLabel="Clear queue"
-                accessibilityHint="Asks for confirmation before removing all songs">
+                accessibilityLabel="Close queue">
                 <SymbolView
-                  name={{ ios: 'trash', android: 'delete_outline', web: 'delete_outline' }}
-                  size={15}
-                  tintColor={colors.danger}
+                  name={{ ios: 'chevron.down', android: 'keyboard_arrow_down', web: 'expand_more' }}
+                  size={22}
+                  tintColor={colors.text}
                 />
-                <Text style={styles.clearText}>Clear queue</Text>
               </PressableScale>
             </View>
-          </Animated.ScrollView>
-        )}
-      </Animated.View>
+          </GestureDetector>
+
+          {order.length === 0 ? (
+            <GestureDetector gesture={headerDismissGesture}>
+              <QueueEmpty />
+            </GestureDetector>
+          ) : (
+            <>
+              {current && <QueueNowPlaying track={current} onOpen={close} />}
+
+              <Animated.ScrollView
+                ref={scrollRef}
+                style={styles.flex}
+                onScroll={handleScroll}
+                showsVerticalScrollIndicator={false}
+                scrollEventThrottle={16}
+                contentContainerStyle={styles.listContent}>
+                <View style={styles.sectionRow}>
+                  <Text style={styles.sectionTitle}>Up next</Text>
+                </View>
+
+                {visibleUpcoming.length > 0 ? (
+                  /* Children ARE the items — Sortable.Flex has no data/renderItem.
+                     So the order of these children is the running order, and the
+                     dragged indexes are relative to the tail. The offset below
+                     turns them back into absolute order positions. */
+                  <Sortable.Flex
+                    flexDirection="column"
+                    width="fill"
+                    // Gaps add real height — without accounting for them the last
+                    // row clips once rowGap separates the tiles.
+                    height={
+                      visibleUpcoming.length * QUEUE_ROW_HEIGHT +
+                      Math.max(0, visibleUpcoming.length - 1) * QUEUE_ROW_GAP
+                    }
+                    rowGap={QUEUE_ROW_GAP}
+                    paddingHorizontal={spacing.lg}
+                    // Makes Sortable.Handle the only thing that can start a drag,
+                    // so the row's tap-to-play is never stolen.
+                    customHandle
+                    strategy="insert"
+                    // Auto-scroll needs our scrollable's animated ref.
+                    scrollableRef={scrollRef}
+                    autoScrollEnabled
+                    autoScrollDirection="vertical"
+                    activeItemScale={1.02}
+                    // No mount cascade: the default entering scales+fades every
+                    // row over 300ms, so opening the page felt slow while 20+
+                    // rows settled. Rows render instantly; the fast delete fade
+                    // below is untouched.
+                    itemEntering={null}
+                    itemExiting={QUEUE_ITEM_EXITING}
+                    itemsLayoutTransitionMode="all"
+                    onDragStart={() => haptics.light()}
+                    onDragEnd={({ fromIndex, toIndex }) => {
+                      haptics.medium();
+                      // The list starts after the playing song, so both indexes
+                      // need the same offset before they reach the player.
+                      const offset = upNextIndex + 1;
+                      moveOrder(offset + fromIndex, offset + toIndex);
+                    }}>
+                    {visibleUpcoming.map((item, index) => (
+                      <View key={item.id} style={slotStyle}>
+                        {/* Rows past the reveal window mount plain — they're
+                            off screen and animating them is wasted work. Rows
+                            are keyed by track id, so a reorder or delete
+                            re-renders rather than remounts and never replays
+                            the cascade. */}
+                        <Animated.View
+                          style={styles.rowReveal}
+                          entering={
+                            index < REVEAL_COUNT
+                              ? FadeInDown.delay(index * REVEAL_STEP).duration(REVEAL_DURATION)
+                              : undefined
+                          }>
+                          <QueueRow
+                            track={item}
+                            position={upNextIndex + 1 + index}
+                            displayIndex={index + 1}
+                            total={upcoming.length}
+                            artEnabled={
+                              artworkReady && index >= artWindow.start && index < artWindow.end
+                            }
+                            onPlay={playAt}
+                            onRemove={removeFromQueue}
+                            onMove={moveOrder}
+                          />
+                        </Animated.View>
+                      </View>
+                    ))}
+                  </Sortable.Flex>
+                ) : (
+                  <View style={styles.endBlock}>
+                    <SymbolView
+                      name={{ ios: 'checkmark.circle', android: 'check_circle', web: 'check_circle' }}
+                      size={20}
+                      tintColor={colors.accent}
+                    />
+                    <View style={styles.endCopy}>
+                      <Text style={styles.endTitle}>You’re at the last song</Text>
+                      <Text style={styles.endBody}>
+                        Add more from any track’s menu and they’ll land here.
+                      </Text>
+                    </View>
+                  </View>
+                )}
+
+                <View style={styles.footer}>
+                  {upcoming.length > 0 && (
+                    <Text style={styles.hint}>
+                      Drag the handle to reorder. Swipe a song to remove it.
+                    </Text>
+                  )}
+                  {upcoming.length > visibleUpcoming.length && (
+                    <PressableScale
+                      onPress={() => {
+                        haptics.light();
+                        setRenderLimit((limit) =>
+                          Math.min(upcoming.length, limit + QUEUE_RENDER_CHUNK),
+                        );
+                      }}
+                      style={styles.showMoreButton}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Show more queue songs, ${
+                        upcoming.length - visibleUpcoming.length
+                      } remaining`}>
+                      <Text style={styles.showMoreText}>
+                        Show {Math.min(QUEUE_RENDER_CHUNK, upcoming.length - visibleUpcoming.length)}{' '}
+                        more
+                      </Text>
+                    </PressableScale>
+                  )}
+                  <PressableScale
+                    onPress={() => {
+                      void handleClear();
+                    }}
+                    hitSlop={8}
+                    style={styles.clearButton}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear queue"
+                    accessibilityHint="Asks for confirmation before removing all songs">
+                    <SymbolView
+                      name={{ ios: 'trash', android: 'delete_outline', web: 'delete_outline' }}
+                      size={15}
+                      tintColor={colors.danger}
+                    />
+                    <Text style={styles.clearText}>Clear queue</Text>
+                  </PressableScale>
+                </View>
+              </Animated.ScrollView>
+            </>
+          )}
+        </Animated.View>
       </SafeAreaView>
     </ArtworkVisibilityProvider>
   );
@@ -438,6 +489,13 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
+  topWash: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 340,
+  },
   rowReveal: {
     // Fills the fixed-height slot so the Sortable measurement is unchanged —
     // the reveal animates transform/opacity, never layout.
@@ -449,7 +507,7 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xs,
   },
   grabber: {
-    width: 36,
+    width: 40,
     height: 5,
     borderRadius: 2.5,
     backgroundColor: colors.surfaceRaised,
@@ -457,30 +515,23 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
+    gap: spacing.md,
     paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
+    paddingTop: spacing.xs,
+    paddingBottom: spacing.md,
+  },
+  headerText: {
+    flex: 1,
+    minWidth: 0,
   },
   title: {
-    ...type.heading,
+    ...type.displayLg,
     color: colors.text,
-    letterSpacing: 1.2,
   },
-  countBadge: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: radius.pill,
-    backgroundColor: colors.accentSoft,
-    borderWidth: 1,
-    borderColor: colors.accentBorder,
-  },
-  count: {
-    ...type.micro,
-    color: colors.accent,
-    fontVariant: ['tabular-nums'],
-  },
-  headerSpacer: {
-    flex: 1,
+  subtitle: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+    marginTop: 1,
   },
   closeButton: {
     width: 40,
@@ -494,8 +545,16 @@ const styles = StyleSheet.create({
     ...shadow.bubble,
   },
   listContent: {
-    paddingTop: spacing.sm,
     paddingBottom: spacing.xl,
+  },
+  sectionRow: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.sm,
+  },
+  sectionTitle: {
+    ...type.caption,
+    color: colors.textSecondary,
   },
   sortableRow: {
     height: QUEUE_ROW_HEIGHT,
@@ -503,10 +562,39 @@ const styles = StyleSheet.create({
     // with short titles render narrow and long ones push duration/grip out.
     width: '100%',
   },
+  endBlock: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginHorizontal: spacing.lg,
+    padding: spacing.lg,
+    borderRadius: radius.md2,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  endCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  endTitle: {
+    ...type.bodyMedium,
+    color: colors.text,
+  },
+  endBody: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+  },
   footer: {
     alignItems: 'center',
     gap: spacing.sm,
     paddingTop: spacing.lg,
+  },
+  hint: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    paddingHorizontal: spacing.xl,
   },
   showMoreButton: {
     paddingHorizontal: spacing.lg,

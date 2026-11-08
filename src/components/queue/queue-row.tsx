@@ -1,7 +1,12 @@
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { memo, useCallback, useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import {
+  StyleSheet,
+  Text,
+  View,
+  type AccessibilityActionEvent,
+} from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Sortable from 'react-native-sortables';
 
@@ -9,7 +14,7 @@ import { formatTime } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { colors, radius, spacing, type } from '@/constants/tokens';
 import { haptics } from '@/utils/haptics';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
@@ -24,28 +29,28 @@ const GRIP = 40;
 
 type QueueRowProps = {
   track: Track;
-  /** Upcoming rows swipe to remove; played and current rows render bare. */
-  swipeable?: boolean;
-  /** Stable callbacks from the player context, both keyed by track identity.
-   *  Rows keep identical props through every queue mutation, so memo skips
-   *  all of them except the one whose flags actually changed. */
+  /** Absolute position in the player's order — used for move actions. */
+  position: number;
+  /** 1-based position inside the visible running order. */
+  displayIndex: number;
+  /** Number of songs in the visible running order. */
+  total: number;
+  /** Stable callbacks from the player context, both keyed by track identity. */
   onPlay: (track: Track) => void;
   onRemove: (track: Track) => void;
-  /** The playing row gets the accent card treatment. */
-  isCurrent?: boolean;
-  /** Played rows are dimmed. */
-  isPlayed?: boolean;
+  onMove: (from: number, to: number) => void;
   /** Phase-2 gate: rows mount with fallback art until the artwork is warm. */
   artEnabled?: boolean;
 };
 
 function QueueRowImpl({
   track,
-  swipeable,
+  position,
+  displayIndex,
+  total,
   onPlay,
   onRemove,
-  isCurrent,
-  isPlayed,
+  onMove,
   artEnabled = false,
 }: QueueRowProps) {
   // Handlers read the track object, never an index: the player resolves the
@@ -56,6 +61,27 @@ function QueueRowImpl({
     haptics.medium();
     onRemove(track);
   }, [onRemove, track]);
+  const canMoveUp = displayIndex > 1;
+  const canMoveDown = displayIndex < total;
+
+  // Dragging is the fast path, but it is not the only path: WCAG 2.2 requires
+  // a single-pointer alternative, so the same row exposes move actions on the
+  // screen-reader rotor.
+  const handleAccessibilityAction = useCallback(
+    (event: AccessibilityActionEvent) => {
+      const action = event.nativeEvent.actionName;
+      if (action === 'remove') {
+        handleRemove();
+      } else if (action === 'moveUp' && canMoveUp) {
+        haptics.light();
+        onMove(position, position - 1);
+      } else if (action === 'moveDown' && canMoveDown) {
+        haptics.light();
+        onMove(position, position + 1);
+      }
+    },
+    [canMoveDown, canMoveUp, handleRemove, onMove, position],
+  );
 
   // Format once per URL — calling rowArtwork() per render hands expo-image a
   // fresh source object every time.
@@ -66,30 +92,20 @@ function QueueRowImpl({
   const visibleArtwork = useVisibleArtwork(artworkUri);
 
   const content = (
-    <View
-      style={[
-        styles.rowWrap,
-        isCurrent && styles.rowWrapCurrent,
-        isPlayed && styles.rowWrapPlayed,
-      ]}>
+    <View style={styles.rowWrap}>
       <PressableScale
         onPress={handlePress}
         style={styles.row}
         accessibilityRole="button"
-        accessibilityLabel={
-          isCurrent
-            ? `Playing now: ${track.title} by ${track.artist}`
-            : `${isPlayed ? 'Played. ' : ''}Play ${track.title} by ${track.artist}`
-        }
-        accessibilityState={{ selected: isCurrent }}
-        // Swipe-to-remove is invisible to switch/VoiceOver users. A custom
-        // action puts the same operation on the accessibility rotor.
-        accessibilityActions={
-          swipeable ? [{ name: 'remove', label: 'Remove from queue' }] : undefined
-        }
-        onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === 'remove' && swipeable) handleRemove();
-        }}>
+        accessibilityLabel={`Play ${track.title} by ${track.artist}. Position ${displayIndex} of ${total}`}
+        accessibilityActions={[
+          { name: 'remove', label: 'Remove from queue' },
+          ...(canMoveUp ? [{ name: 'moveUp', label: 'Move up' }] : []),
+          ...(canMoveDown ? [{ name: 'moveDown', label: 'Move down' }] : []),
+        ]}
+        onAccessibilityAction={handleAccessibilityAction}>
+        <Text style={styles.position}>{displayIndex}</Text>
+
         {visibleArtwork && artEnabled ? (
           <Image
             source={{ uri: visibleArtwork }}
@@ -123,25 +139,22 @@ function QueueRowImpl({
       </PressableScale>
 
       {/* Drag handle on the right. `customHandle` on Sortable.Flex means this
-          is the only place a drag can start, so tap-to-play stays untouched.
-          Every row's grip is live, including the current song — the highlight
-          follows by object identity. */}
+          is the only place a drag can start, so tap-to-play stays untouched. */}
       <Sortable.Handle style={styles.grip}>
         <SymbolView
           name={{ ios: 'line.3.horizontal', android: 'drag_handle', web: 'drag_handle' }}
           size={16}
-          tintColor={isCurrent ? colors.accent : colors.textSecondary}
+          tintColor={colors.textSecondary}
         />
       </Sortable.Handle>
     </View>
   );
 
-  // Upcoming rows swipe to remove; played and current rows render bare.
-  // The trash reveals underneath as you pull — a full swipe either way fires
-  // the removal the moment the release commits (WillOpen), not after the
+  // Every row in the running order is upcoming, so every row removes the same
+  // way. The trash reveals underneath as you pull — a full swipe either way
+  // fires the removal the moment the release commits (WillOpen), not after the
   // panel's open spring settles (Open), so the list starts closing the gap
   // immediately. Short swipes spring back.
-  if (!swipeable) return content;
   return (
     <ReanimatedSwipeable
       renderLeftActions={renderTrash}
@@ -175,29 +188,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.sm,
-    borderRadius: radius.sm,
-    // Card border — the gap between rows (rowGap on Sortable.Flex) is what
-    // makes each row read as a distinct card while dragging.
+    borderRadius: radius.md2,
+    // A quiet tile instead of a bordered card. The gap between rows is what
+    // makes each one read as a separate, draggable piece.
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-  },
-  rowWrapCurrent: {
-    backgroundColor: colors.accentFaint,
-    borderColor: colors.accentBorder,
-  },
-  rowWrapPlayed: {
-    // Deliberately NOT a group opacity. Dimming the whole row dropped the
-    // 12 px artist line to ~3.35:1, below the 4.5:1 floor. A sunken background
-    // marks the row as played while every glyph keeps its full contrast.
-    backgroundColor: colors.bg,
   },
   trash: {
     width: 88,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.dangerSoft,
-    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
+    borderRadius: radius.md2,
   },
   grip: {
     width: GRIP,
@@ -206,7 +209,6 @@ const styles = StyleSheet.create({
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    // Duration now sits directly left of the grip, so keep a clean gap.
     marginLeft: spacing.xs,
   },
   row: {
@@ -216,10 +218,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
   },
+  position: {
+    ...type.timecode,
+    width: 16,
+    textAlign: 'center',
+    color: colors.textSecondary,
+    fontVariant: ['tabular-nums'],
+  },
   art: {
     width: 44,
     height: 44,
-    borderRadius: radius.xs,
+    borderRadius: radius.sm,
     backgroundColor: colors.surface,
   },
   artFallback: {
@@ -234,8 +243,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   title: {
-    ...type.body,
-    fontFamily: fonts.bodySemiBold,
+    ...type.bodySemiBold,
     color: colors.text,
   },
   artist: {
@@ -243,7 +251,7 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
   },
   duration: {
-    ...type.bodySm,
+    ...type.timecode,
     color: colors.textSecondary,
     fontVariant: ['tabular-nums'],
   },

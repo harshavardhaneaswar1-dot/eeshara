@@ -4,7 +4,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { colors, radius, spacing, type } from '@/constants/tokens';
 
 const EMPTY_BODY =
-  'Drag the grip on a row to reorder it. To add songs, open any track’s menu and choose “Add to queue”.';
+  'Open any track’s menu and choose “Add to queue”. Songs line up here in the order they will play.';
 
 /**
  * Shown when `order` is empty — nothing has ever been queued this session.
