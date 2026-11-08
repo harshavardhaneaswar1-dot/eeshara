@@ -13,6 +13,8 @@ export type ChatSession = {
   title: string;
   messages: ChatSessionMessage[];
   updatedAt: number;
+  /** Pinned conversations stay in their own drawer section above the date groups. */
+  pinned?: boolean;
 };
 
 /**
@@ -40,6 +42,7 @@ function isSession(value: unknown): value is ChatSession {
     typeof session.id === 'string' &&
     typeof session.title === 'string' &&
     typeof session.updatedAt === 'number' &&
+    (session.pinned === undefined || typeof session.pinned === 'boolean') &&
     Array.isArray(session.messages) &&
     session.messages.every(isMessage)
   );
@@ -68,7 +71,11 @@ export async function loadChatSessions(): Promise<ChatSession[]> {
  */
 export async function saveChatSession(session: ChatSession): Promise<ChatSession[]> {
   const sessions = await loadChatSessions();
-  const next = [session, ...sessions.filter((item) => item.id !== session.id)]
+  // Autosave builds a fresh object from the live log, so carry the drawer-only
+  // pinned flag over from the stored copy instead of silently unpinning it.
+  const existing = sessions.find((item) => item.id === session.id);
+  const stored = existing?.pinned ? { ...session, pinned: true } : session;
+  const next = [stored, ...sessions.filter((item) => item.id !== session.id)]
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, MAX_SESSIONS);
   try {
@@ -81,6 +88,23 @@ export async function saveChatSession(session: ChatSession): Promise<ChatSession
 
 export function createChatSessionId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** Pin or unpin one conversation and return the refreshed list. */
+export async function setChatSessionPinned(
+  id: string,
+  pinned: boolean,
+): Promise<ChatSession[]> {
+  const sessions = await loadChatSessions();
+  const next = sessions.map((session) =>
+    session.id === id ? { ...session, pinned } : session,
+  );
+  try {
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Best effort — the caller keeps the returned list in memory.
+  }
+  return next;
 }
 
 /** Remove one conversation and return the refreshed list. */

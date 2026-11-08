@@ -87,6 +87,7 @@ import {
   deleteChatSession,
   loadChatSessions,
   saveChatSession,
+  setChatSessionPinned,
   type ChatSession,
   type ChatSessionMessage,
 } from '@/state/chat-sessions';
@@ -228,6 +229,8 @@ function copyChatSession(session: ChatSession): ChatSession {
     id: createChatSessionId(),
     title: `${session.title} copy`.slice(0, 44),
     updatedAt: Date.now(),
+    // A copy is a new conversation; it should not inherit the drawer pin.
+    pinned: false,
   };
 }
 
@@ -690,6 +693,13 @@ export function AssistantTab() {
     toast('Chat duplicated');
   };
 
+  const togglePin = async (session: ChatSession) => {
+    haptics.light();
+    const sessions = await setChatSessionPinned(session.id, !session.pinned);
+    setRecentSessions(sessions);
+    toast(session.pinned ? 'Chat unpinned' : 'Chat pinned');
+  };
+
   const shareChat = async (session: ChatSession) => {
     const transcript = session.messages
       .map((message) => `${message.role === 'user' ? 'You' : 'Eeshara'}: ${message.text}`)
@@ -1139,10 +1149,149 @@ export function AssistantTab() {
         ),
     );
   }, [historyNeedle, recentSessions]);
-  const sessionGroups = useMemo(
-    () => groupSessionsByDate(filteredSessions),
+  const pinnedSessions = useMemo(
+    () => filteredSessions.filter((session) => session.pinned),
     [filteredSessions],
   );
+  const sessionGroups = useMemo(
+    () => groupSessionsByDate(filteredSessions.filter((session) => !session.pinned)),
+    [filteredSessions],
+  );
+
+  const renderSessionRow = (session: ChatSession) => {
+    const preview = sessionPreview(session, deferredHistoryQuery);
+    const count = session.messages.length;
+    return (
+      <View key={session.id} style={styles.sessionRow}>
+        {renamingId === session.id ? (
+          <View style={styles.sessionRename}>
+            <TextInput
+              value={renameDraft}
+              onChangeText={setRenameDraft}
+              style={styles.sessionRenameInput}
+              maxLength={44}
+              autoFocus
+              selectTextOnFocus
+              returnKeyType="done"
+              onSubmitEditing={() => void saveRename(session)}
+              accessibilityLabel="Chat title"
+            />
+            <PressableScale
+              onPress={() => void saveRename(session)}
+              style={styles.sessionRenameAction}
+              accessibilityRole="button"
+              accessibilityLabel="Save chat name">
+              <Text style={styles.sessionRenameSave}>Save</Text>
+            </PressableScale>
+            <PressableScale
+              onPress={cancelRename}
+              style={styles.sessionRenameAction}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel renaming">
+              <Text style={styles.sessionRenameCancel}>Cancel</Text>
+            </PressableScale>
+          </View>
+        ) : (
+          <>
+            <PressableScale
+              onPress={() => openChatSession(session)}
+              haptic={false}
+              style={[
+                styles.sessionOpen,
+                session.id === activeSessionId && styles.sessionOpenActive,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Open chat: ${session.title}.${
+                session.pinned ? ' Pinned.' : ''
+              } ${formatSessionAge(session.updatedAt)}.`}
+              accessibilityHint={preview || undefined}>
+              <View style={styles.sessionIcon}>
+                <SymbolView
+                  name={{
+                    ios: 'bubble.left.fill',
+                    android: 'chat_bubble',
+                    web: 'chat_bubble',
+                  }}
+                  size={16}
+                  tintColor={colors.accent}
+                />
+              </View>
+              <View style={styles.sessionCopy}>
+                <View style={styles.sessionTitleRow}>
+                  {session.pinned ? (
+                    <SymbolView
+                      name={{ ios: 'pin.fill', android: 'push_pin', web: 'push_pin' }}
+                      size={11}
+                      tintColor={colors.accent}
+                    />
+                  ) : null}
+                  <Text numberOfLines={1} style={styles.sessionTitle}>
+                    {session.title}
+                  </Text>
+                </View>
+                {preview ? (
+                  <Text numberOfLines={1} style={styles.sessionPreview}>
+                    {preview}
+                  </Text>
+                ) : null}
+                <Text style={styles.sessionAge}>
+                  {count} {count === 1 ? 'message' : 'messages'} ·{' '}
+                  {formatSessionAge(session.updatedAt)}
+                </Text>
+              </View>
+            </PressableScale>
+            <TrackMenuButton
+              trigger="tap"
+              accessibilityLabel={`Chat options: ${session.title}`}
+              options={[
+                {
+                  key: 'pin',
+                  label: session.pinned ? 'Unpin' : 'Pin',
+                  icon: session.pinned
+                    ? { ios: 'pin.slash.fill', android: 'push_pin', web: 'push_pin' }
+                    : { ios: 'pin.fill', android: 'push_pin', web: 'push_pin' },
+                  onSelect: () => void togglePin(session),
+                },
+                {
+                  key: 'rename',
+                  label: 'Rename',
+                  icon: { ios: 'pencil', android: 'edit', web: 'edit' },
+                  onSelect: () => startRename(session),
+                },
+                {
+                  key: 'duplicate',
+                  label: 'Duplicate',
+                  icon: {
+                    ios: 'doc.on.doc',
+                    android: 'content_copy',
+                    web: 'content_copy',
+                  },
+                  onSelect: () => void duplicateChat(session),
+                },
+                {
+                  key: 'share',
+                  label: 'Share transcript',
+                  icon: {
+                    ios: 'square.and.arrow.up',
+                    android: 'share',
+                    web: 'share',
+                  },
+                  onSelect: () => void shareChat(session),
+                },
+                {
+                  key: 'delete',
+                  label: 'Delete',
+                  icon: { ios: 'trash', android: 'delete', web: 'delete' },
+                  tone: 'danger',
+                  onSelect: () => void confirmDeleteChat(session),
+                },
+              ]}
+            />
+          </>
+        )}
+      </View>
+    );
+  };
 
   return (
     <>
@@ -1543,128 +1692,20 @@ export function AssistantTab() {
             contentContainerStyle={styles.sheetListContent}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled">
+            {pinnedSessions.length > 0 ? (
+              <View style={styles.sessionGroup}>
+                <Text style={styles.sessionGroupLabel} accessibilityRole="header">
+                  Pinned
+                </Text>
+                {pinnedSessions.map(renderSessionRow)}
+              </View>
+            ) : null}
             {sessionGroups.map((group) => (
               <View key={group.key} style={styles.sessionGroup}>
                 <Text style={styles.sessionGroupLabel} accessibilityRole="header">
                   {group.label}
                 </Text>
-                {group.sessions.map((session) => {
-                  const preview = sessionPreview(session, deferredHistoryQuery);
-                  const count = session.messages.length;
-                  return (
-                    <View key={session.id} style={styles.sessionRow}>
-                      {renamingId === session.id ? (
-                        <View style={styles.sessionRename}>
-                          <TextInput
-                            value={renameDraft}
-                            onChangeText={setRenameDraft}
-                            style={styles.sessionRenameInput}
-                            maxLength={44}
-                            autoFocus
-                            selectTextOnFocus
-                            returnKeyType="done"
-                            onSubmitEditing={() => void saveRename(session)}
-                            accessibilityLabel="Chat title"
-                          />
-                          <PressableScale
-                            onPress={() => void saveRename(session)}
-                            style={styles.sessionRenameAction}
-                            accessibilityRole="button"
-                            accessibilityLabel="Save chat name">
-                            <Text style={styles.sessionRenameSave}>Save</Text>
-                          </PressableScale>
-                          <PressableScale
-                            onPress={cancelRename}
-                            style={styles.sessionRenameAction}
-                            accessibilityRole="button"
-                            accessibilityLabel="Cancel renaming">
-                            <Text style={styles.sessionRenameCancel}>Cancel</Text>
-                          </PressableScale>
-                        </View>
-                      ) : (
-                        <>
-                          <PressableScale
-                            onPress={() => openChatSession(session)}
-                            haptic={false}
-                            style={[
-                              styles.sessionOpen,
-                              session.id === activeSessionId && styles.sessionOpenActive,
-                            ]}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Open chat: ${session.title}. ${formatSessionAge(
-                              session.updatedAt,
-                            )}.`}
-                            accessibilityHint={preview || undefined}>
-                            <View style={styles.sessionIcon}>
-                              <SymbolView
-                                name={{
-                                  ios: 'bubble.left.fill',
-                                  android: 'chat_bubble',
-                                  web: 'chat_bubble',
-                                }}
-                                size={16}
-                                tintColor={colors.accent}
-                              />
-                            </View>
-                            <View style={styles.sessionCopy}>
-                              <Text numberOfLines={1} style={styles.sessionTitle}>
-                                {session.title}
-                              </Text>
-                              {preview ? (
-                                <Text numberOfLines={1} style={styles.sessionPreview}>
-                                  {preview}
-                                </Text>
-                              ) : null}
-                              <Text style={styles.sessionAge}>
-                                {count} {count === 1 ? 'message' : 'messages'} ·{' '}
-                                {formatSessionAge(session.updatedAt)}
-                              </Text>
-                            </View>
-                          </PressableScale>
-                          <TrackMenuButton
-                            trigger="tap"
-                            accessibilityLabel={`Chat options: ${session.title}`}
-                            options={[
-                              {
-                                key: 'rename',
-                                label: 'Rename',
-                                icon: { ios: 'pencil', android: 'edit', web: 'edit' },
-                                onSelect: () => startRename(session),
-                              },
-                              {
-                                key: 'duplicate',
-                                label: 'Duplicate',
-                                icon: {
-                                  ios: 'doc.on.doc',
-                                  android: 'content_copy',
-                                  web: 'content_copy',
-                                },
-                                onSelect: () => void duplicateChat(session),
-                              },
-                              {
-                                key: 'share',
-                                label: 'Share transcript',
-                                icon: {
-                                  ios: 'square.and.arrow.up',
-                                  android: 'share',
-                                  web: 'share',
-                                },
-                                onSelect: () => void shareChat(session),
-                              },
-                              {
-                                key: 'delete',
-                                label: 'Delete',
-                                icon: { ios: 'trash', android: 'delete', web: 'delete' },
-                                tone: 'danger',
-                                onSelect: () => void confirmDeleteChat(session),
-                              },
-                            ]}
-                          />
-                        </>
-                      )}
-                    </View>
-                  );
-                })}
+                {group.sessions.map(renderSessionRow)}
               </View>
             ))}
           </ScrollView>
@@ -2099,9 +2140,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: colors.accentFaint,
   },
+  sessionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
   sessionTitle: {
     ...type.bodyMedium,
     color: colors.text,
+    flexShrink: 1,
   },
   sessionPreview: {
     ...type.micro,
