@@ -30,6 +30,29 @@ type SortOption = {
 
 type SheetMode = 'menu' | 'file' | 'groups' | 'create';
 
+/**
+ * Folds a group or file name for search. Casing, accents and separators never
+ * decide a match: "A" equals "a", and "Road-Trip", "road trip" and "ROAD_TRIP"
+ * all fold to the same words.
+ */
+function foldSearch(value: string): string {
+  const lower = value.toLowerCase();
+  // Hermes has normalize(); the guard keeps search alive on older engines.
+  const plain =
+    typeof lower.normalize === 'function'
+      ? lower.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+      : lower;
+  return plain
+    .replace(/[^a-z0-9\u00c0-\u024f\u0900-\u0dff]+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Every typed word must appear, so word order and extra spacing do not matter. */
+function matchesQuery(haystack: string, query: string): boolean {
+  return query.split(' ').every((token) => haystack.includes(token));
+}
+
 const SORT_OPTIONS: SortOption[] = [
   {
     id: 'oldest',
@@ -277,13 +300,13 @@ export default function FilesRoute() {
 
   const closeSheet = () => setMenuVisible(false);
 
-  const normalizedQuery = query.trim().toLowerCase();
-  const searching = normalizedQuery.length > 0;
+  const foldedQuery = foldSearch(query);
+  const searching = foldedQuery.length > 0;
 
   const matchingGroups = useMemo(() => {
     if (!searching) return [];
-    return groups.filter((group) => group.name.toLowerCase().includes(normalizedQuery));
-  }, [groups, normalizedQuery, searching]);
+    return groups.filter((group) => matchesQuery(foldSearch(group.name), foldedQuery));
+  }, [foldedQuery, groups, searching]);
 
   // Search everything the user can see: the current Files list plus files kept
   // inside a group even if they have since dropped out of the recent list.
@@ -301,9 +324,9 @@ export default function FilesRoute() {
   const matchingFiles = useMemo(() => {
     if (!searching) return [];
     return [...searchableFiles]
-      .filter((file) => file.name.toLowerCase().includes(normalizedQuery))
+      .filter((file) => matchesQuery(foldSearch(file.name), foldedQuery))
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-  }, [searchableFiles, normalizedQuery, searching]);
+  }, [foldedQuery, searchableFiles, searching]);
 
   const activeGroups = useMemo(
     () =>
