@@ -271,10 +271,10 @@ export function NowPlayingBubble({ style, inline = false }: NowPlayingBubbleProp
 const styles = StyleSheet.create({
   bubble: {
     position: 'absolute',
-    left: 12,
-    right: 12,
+    left: spacing.md,
+    right: spacing.md,
     bottom: '100%',
-    marginBottom: 8,
+    marginBottom: spacing.sm,
     zIndex: layers.dock,
   },
   inline: {
@@ -310,7 +310,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    paddingHorizontal: 10,
+    paddingHorizontal: spacing.sm,
     paddingVertical: spacing.sm,
   },
   artPress: {
