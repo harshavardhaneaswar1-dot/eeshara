@@ -36,6 +36,27 @@ type FileVisual = {
 
 type FilterKind = 'all' | FileKind;
 
+/** Order applied to both sample and real files. */
+export type FileSort = 'newest' | 'oldest' | 'az' | 'za';
+
+function sortFiles(files: RecentFile[], sort: FileSort): RecentFile[] {
+  const sorted = [...files];
+  switch (sort) {
+    case 'oldest':
+      sorted.sort((a, b) => a.modifiedAt - b.modifiedAt);
+      break;
+    case 'az':
+      sorted.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+      break;
+    case 'za':
+      sorted.sort((a, b) => b.name.localeCompare(a.name, undefined, { sensitivity: 'base' }));
+      break;
+    default:
+      sorted.sort((a, b) => b.modifiedAt - a.modifiedAt);
+  }
+  return sorted;
+}
+
 type FilterOption = {
   id: FilterKind;
   label: string;
@@ -235,7 +256,7 @@ const filterStyles = StyleSheet.create({
   },
 });
 
-export function FilesTab() {
+export function FilesTab({ sort = 'newest' }: { sort?: FileSort }) {
   // TEMP fixtures (see sample-files.ts): dev-only in-memory text files.
   const [samples] = useState(createSampleFiles);
   const [granted, setGranted] = useState(() => isFileAccessGranted());
@@ -317,26 +338,39 @@ export function FilesTab() {
   }, [displayFiles, activeFilter]);
 
   const sections = useMemo(() => {
-    const buckets = new Map<string, RecentFile[]>();
     const sampleFiles: RecentFile[] = [];
+    const realFiles: RecentFile[] = [];
     for (const file of filteredFiles) {
-      if (isSampleFile(file.uri)) {
-        sampleFiles.push(file);
-        continue;
-      }
-      const label = dayLabel(file.modifiedAt);
-      const bucket = buckets.get(label);
-      if (bucket) bucket.push(file);
-      else buckets.set(label, [file]);
+      if (isSampleFile(file.uri)) sampleFiles.push(file);
+      else realFiles.push(file);
     }
-    const dated = SECTION_ORDER.filter((label) => buckets.has(label)).map((label) => ({
-      title: label,
-      data: buckets.get(label) ?? [],
-    }));
-    return sampleFiles.length > 0
-      ? [{ title: 'Sample files', data: sampleFiles }, ...dated]
-      : dated;
-  }, [filteredFiles]);
+
+    const sortedSamples = sortFiles(sampleFiles, sort);
+    const sortedReal = sortFiles(realFiles, sort);
+
+    let realSections: { title: string; data: RecentFile[] }[];
+    if (sort === 'az' || sort === 'za') {
+      // Name order reads as one flat list; a date heading would contradict it.
+      realSections = sortedReal.length > 0 ? [{ title: 'All files', data: sortedReal }] : [];
+    } else {
+      const buckets = new Map<string, RecentFile[]>();
+      for (const file of sortedReal) {
+        const label = dayLabel(file.modifiedAt);
+        const bucket = buckets.get(label);
+        if (bucket) bucket.push(file);
+        else buckets.set(label, [file]);
+      }
+      const order = sort === 'oldest' ? [...SECTION_ORDER].reverse() : SECTION_ORDER;
+      realSections = order.filter((label) => buckets.has(label)).map((label) => ({
+        title: label,
+        data: buckets.get(label) ?? [],
+      }));
+    }
+
+    return sortedSamples.length > 0
+      ? [{ title: 'Sample files', data: sortedSamples }, ...realSections]
+      : realSections;
+  }, [filteredFiles, sort]);
 
   const support = recentFilesSupport();
   if (support !== 'ready' && samples.length === 0) {
