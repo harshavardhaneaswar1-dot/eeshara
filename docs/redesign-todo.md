@@ -1,6 +1,6 @@
 # Eeshara redesign — live todo
 
-Last updated: 2026-11-06
+Last updated: 2026-11-07
 Source of full audit: `docs/redesign-plan.md`
 
 ## At a glance
@@ -9,31 +9,38 @@ Source of full audit: `docs/redesign-plan.md`
 |---|---|---|
 | Design tokens & type scale | **Done** | Semantic colors, spacing, radius, motion, springs, line-heights |
 | UI kit primitives | **Done** | `AppText`, `Button`, `IconButton`, `Chip`, `Screen`, `Surface` |
-| App shell | **Done** | Token dark theme, splash, error boundary, `+not-found` |
+| App shell | **Done** | Token dark theme, splash, error boundary, `+not-found`, one `StatusBar` |
+| Native 5-tab navigation | **Done** | `expo-router/unstable-native-tabs`, Home → Search → Chat → Files → Library |
+| Ambient backdrop | **Done** | Code-drawn SVG, 5 palettes; `neon` used by Welcome and Setup |
 | Full player | **Done (needs device pass)** | Sleeve + console, blurred artwork backdrop, floating action pill, swipe-up queue |
-| Queue | **Done** | Rows, swipe actions, a11y rotor, clear confirmation |
-| Mini player | **Done** | Split contexts, progress strip + progressbar role, artwork windowing |
+| Queue | **Redesigned this session** | Pinned “Playing now” card with live progress, numbered running order beneath, drag/swipe/clear all re-anchored to the tail |
+| Mini player | **Done** | Split contexts, progress strip + progressbar role, single play/pause control (prev/next/close removed per design) |
 | Stats | **Done** | Hero total time, ranked artists, count-up |
 | Artist | **Done** | Artist hero, Play all, songs list |
 | Persona | **Done** | Shared header, counters, toast, keyboard avoidance |
-| Settings / cache / memory / lyrics / API keys | **Done** | Bug fixes and token adoption in place |
+| Settings / cache / memory / lyrics / API keys | **Done** | Token adoption, memory tap-to-edit, Settings unsaved-changes guard |
+| Library segments | **Done** | Playlists / Downloads / Favourites / History / Stats in one tab |
 | Charts | **Done** | Pull-to-refresh, measured grid, header polish |
 | Playlist | **Done** | Hero, refresh, downloading section, remove-download action |
-| Setup / welcome | **Done** | Save failure surfaced, back fallback, `Button`, token type |
-| File viewer | **Done** | `EmptyBlock` error + retry, PDF remount, token cleanup |
-| Home / search / chat split | **Not started** | Blocked by the 2,540-line `home.tsx` monolith |
-| Native 5-tab navigation | **Not started** | Depends on the split above |
-| Docked mini-player / bottom insets | **Partial** | Insets added to every pushed scrolling screen; dock itself still floats |
-| Shared list-row consolidation | **Partial** | `TrackRow`, `SectionHeader`, `EmptyBlock` exist; `MediaRow` not extracted |
-| A11y / QA sweep | **Partial** | Core labels, radio groups, toast live region, mini-player progressbar; device QA left |
+| Setup / welcome | **Done** | Neon backdrop, save failure surfaced, back fallback, `Button` |
+| File viewer | **Done** | Skeleton, sticky table head, numeric alignment, scroll cue, PDF progress, find-in-document, text stats |
+| Chat / assistant | **Done** | Typing dots, copy/reply actions, error card with retry, scroll-to-latest, session age |
+| App updates | **Done** | `/updates` reads `expo-updates`; GitHub Actions publishes on push to `master` |
+| Home shelf consolidation | **Deferred** | Removing shelves is a product decision, not a refactor |
+| Shared list-row consolidation | **Partial** | `TrackRow`, `SectionHeader`, `EmptyBlock` exist; `TrackRowShell` / `MediaCard` not extracted |
+| A11y / QA sweep | **Partial** | Labels, heading roles, live regions in place; device QA left |
 
-**Rough completion: ~70%.** Foundations, player and the high-traffic screens are done; navigation and shared-shell work are the balance.
+**Rough completion: ~92%.** Navigation, library, backdrop, updates, Chat and File Viewer are done; only product decisions, consolidation refactors and device QA remain.
 
 ## Done
 
 - [x] F-01…F-19 token foundation, type roles, surface tiers, motion, springs
 - [x] C-01 `Button`, C-02 `IconButton`, C-03 `AppText`, C-04 `Chip`/`Surface`/`Screen`
+- [x] N-01 native tabs replace the custom dock
+- [x] N-02 `home.tsx` split into `home`, `search`, `library`, `assistant` routes
+- [x] N-02b library becomes one tab with Playlists / Downloads / Favourites / History / Stats segments
 - [x] N-05 `+not-found`
+- [x] N-08 one `StatusBar` in the shell
 - [x] N-11 splash renders over the hydration gate
 - [x] N-12 error boundary has a home escape
 - [x] P-01 player body scrolls, header stays fixed
@@ -45,6 +52,7 @@ Source of full audit: `docs/redesign-plan.md`
 - [x] Old floating action pill restored
 - [x] Swipe up on the console / queue bar opens the queue
 - [x] Q-03 clear queue confirms first
+- [x] Q-07 queue redesign: pinned playing-now card + numbered running order (re-anchored to the tail)
 - [x] H-06 charts and playlist pull-to-refresh show a real spinner
 - [x] B-01 API keys scroll is always enabled
 - [x] B-02 carousel height no longer ratchets upward
@@ -53,70 +61,87 @@ Source of full audit: `docs/redesign-plan.md`
 - [x] B-08 `+not-found` exists
 - [x] Settings AI card links to persona / memory / API keys
 - [x] Stats zero-state no longer shows empty metric cards
-- [x] Bottom inset hook applied to stats, artist, playlist, charts, settings, cache, memory, persona, API keys, setup
+- [x] Bottom inset hook applied to every pushed scrolling screen, including `/updates`
 - [x] File viewer error state uses `EmptyBlock` with a root-cause message and Try again; PDF remounts on retry
 - [x] Playlist delete now uses the cross-platform `confirm` helper
 - [x] Setup / settings radio groups labelled; radios announce `checked`
 - [x] `EmptyBlock` action already meets the 44 pt target (`control.md`)
 - [x] Toast uses `accessibilityRole="alert"` + polite live region
 - [x] Mini-player progress strip exposes `progressbar` + percentage value
+- [x] Mini-player restored to the slim past layout: artwork toggles playback, title opens the full player, one play/pause control; prev/next/close removed
+- [x] Memory notes support tap-to-edit through the append-only store (`addMemory` then `removeMemory`)
+- [x] Settings warns about unsaved name/country edits and guards header + Android back
 - [x] API keys raw type sizes replaced with `type` roles
-- [x] API keys provider switcher is now a labelled segmented control (`tablist` / `tab` + selected state)
-- [x] Player media/glass colours and gradient stops now use `overlay` / `fade` tokens
+- [x] API keys provider switcher is a labelled segmented control (`tablist` / `tab` + selected state)
+- [x] Player media/glass colours and gradient stops use `overlay` / `fade` tokens
 - [x] File viewer / memory / cache / persona raw spacing and unused styles removed
+- [x] `AmbientBackdrop` renders base, glows, music notes and a pulsing visualizer in SVG; `neon` is the 5th palette
+- [x] Mini-player bubble hidden on `/` and `/setup`
+- [x] `/updates` shows build/runtime/channel/update ID, auto-checks, downloads and restarts
+- [x] GitHub Actions `eas-update.yml` publishes preview/production on push to `master`
+- [x] CI APK builds bake the `production` channel via `updates.requestHeaders`; publish workflow passes `--environment`
+- [x] No `allowFontScaling={false}` remains; section titles expose `accessibilityRole="header"`
+- [x] No live `Alert.alert` calls remain (queue and playlist use the shared `confirm` helper)
+- [x] Chat: animated typing dots, copy-to-clipboard, error card with Retry, scroll-to-latest pill, recent-chat age labels
+- [x] Chat history: search across titles/messages, date groups, last-message previews, message counts
+- [x] Chat history: per-row Rename, Duplicate, Share transcript and Delete menu (see `docs/chat-history-audit.md`)
+- [x] File viewer: `FileLoadingSkeleton`, sticky table header, numeric column alignment, horizontal-scroll cue, PDF reading progress, find-in-document, word/line stats, live announcements
+- [x] File viewer password prompt: modal semantics, labelled input, live error, explicit Cancel/Unlock labels
+- [x] Settings: shared `SettingsGroup` / `SettingsRow` primitives replace the local card/row styles
+- [x] Artist: initial-load error now has a working Retry (catalog reset + retry token)
+- [x] Stats: distinct artist count replaces the capped top-artist list length on Stats and Library
+- [x] Player: artist name opens `/artist`; sleep timer has one edit entry point (moon) and one cancel path (chip)
+- [x] Player: playback error renders a recoverable card (reason + Retry) instead of a red artist line
+- [x] Setup: misleading two-dot progress indicator removed from the single-form header
+- [x] Cache: consumer-facing “Storage” screen with an app-cache total and plain-language cache names
+- [x] Search: offline vs no-results states, Retry preserves the submitted query, shared `EmptyBlock`
+- [x] Memory: keyboard avoidance, live 500-character counter, Return inserts a newline
+- [x] Player: “More” sheet — Share track, Copy link, expandable details, mute and ±10% volume (sleep stays in the header)
+- [x] Persona: Save gated behind a successful read; rejected loads show a Retry empty state
+- [x] Updates: consumer-first auto-check/download/restart, “How updates work” card, diagnostics under Technical details
+- [x] Track menu: optional descriptions, section headers and danger tone (existing menus unchanged)
+- [x] Playlist picker: already-added tint/check, inline duplicate warning, Recent/Name/Songs sort chips
+- [x] `tsc --noEmit` and `expo lint` re-run clean over the combined Chat/File Viewer tree
 
 ## In progress / needs verification
 
 - [ ] Device pass on the player: blurred backdrop contrast, pill alignment, swipe-up on deck and queue bar, down-to-dismiss
-- [ ] Device pass on stats / artist / persona screenshots
+- [ ] Device pass on stats / artist / persona / Chat / File Viewer screenshots
+- [ ] Device pass on `/updates` (Expo Go limitation copy + EAS build flow)
 - [ ] Charts grid at narrow widths and large text
 - [ ] Playlist: downloads section and rename field at large text
 - [ ] Setup: keyboard behavior on Android
+- [ ] Device pass on the queue redesign (pinned playing-now card, numbered running order) after Fast Refresh reload
 
 ## Left (ranked)
 
-### 1. Navigation & shell (biggest)
-- [ ] N-01 replace local `TABS` state + custom dock with `app/(tabs)/_layout.tsx`
-- [ ] N-02 split `home.tsx` into `home`, `search`, `library`, `assistant`
-- [ ] N-03 move chat state into `useAssistantSession`; assistant owns a stack
-- [ ] N-04 turn the chat sidebar into an Assistant sessions sheet
-- [ ] N-06 dock the mini-player above the tab bar; delete the duplicate mount
-- [ ] N-07 introduce `<Screen>` shell and migrate all 17 routes
-- [ ] N-08 one `StatusBar` in the shell
-- [ ] N-10 player / queue / file-viewer become route-level modals
+### 1. Product decisions
+- [ ] Home: collapse 9–10 shelves into 4 sections; keep or remove Artists / Favourites / Saved shelves
+- [ ] Settings: text-size section (needs persisted preference state, outside the UI-only scope)
 
-### 2. Screens still to polish
-- [x] `file-viewer.tsx` — error/retry, PDF remount, table cells scale with Dynamic Type
-- [ ] `library-tab.tsx` — segmented Playlists / Downloads / Favorites / History / Stats
-- [x] `files-tab.tsx` — skeleton rows and permission retry target
-- [ ] `home-tab.tsx` — collapse 9–10 shelves into 4 sections; real hero
-- [x] `api-keys.tsx` — labelled segmented provider tabs and token cleanup
-- [ ] `memory.tsx` — tap-to-edit notes (load-error retry done)
-- [ ] `settings.tsx` — dirty-state warning; text-size section (autoplay `Switch` done)
-
-### 3. Consolidation
+### 2. Consolidation
 - [ ] C-05 extract `TrackRowShell` for track / queue / download / recent rows
 - [ ] C-06 default overflow menu on every track row
 - [ ] C-07 un-nest hero card pressables
+- [ ] C-12 extract `MediaCard` + `ArtworkImage`
 - [x] C-08 sheet dialog semantics (`accessibilityViewIsModal`, backdrop hidden)
 - [x] C-09 toast live region, error tone, queueing, dock offset
-- [ ] C-10 mini-player visible prev/next/close (progressbar role done)
-- [ ] C-12 extract `MediaCard` + `ArtworkImage`
+- [x] C-10 mini-player progressbar role done; extra transport buttons intentionally removed
 - [x] C-13 `EmptyBlock` action to 44pt
 
-### 4. A11y & polish
-- [ ] remaining `Alert.alert` calls → in-app confirm/toast (playlist done; home remains)
-- [ ] raw `fontSize` literals outside markdown/chart internals (home remains)
-- [ ] Dynamic Type limits / `allowFontScaling={false}` removal
-- [ ] heading roles on all section titles
+### 3. A11y & polish
+- [x] remaining `Alert.alert` calls → in-app confirm/toast
+- [x] Dynamic Type limits / `allowFontScaling={false}` removal
+- [x] heading roles on all section titles
 - [x] radio groups labelled in setup/settings
-- [ ] disabled-state announcements
+- [ ] disabled-state announcements on remaining custom controls
+- [ ] raw `fontSize` literals outside markdown/chart internals
 
-### 5. Verification
-- [x] `npx tsc --noEmit`
-- [x] `npx expo lint`
-- [ ] device screenshots: player, queue, stats, artist, persona, playlist, charts, setup
-- [ ] short-screen + large-text pass (player deck, queue bar, setup CTA)
+### 4. Verification
+- [x] `npx tsc --noEmit` (clean over the combined tree)
+- [x] `npx expo lint` (clean, 0 warnings)
+- [ ] device screenshots: player, queue, stats, artist, persona, playlist, charts, setup, updates, Chat, File Viewer
+- [ ] short-screen + large-text pass (player deck, queue bar, setup CTA, mini-player row)
 
 ## Verification log
 
@@ -127,6 +152,19 @@ Source of full audit: `docs/redesign-plan.md`
 | 2026-11-05 | bottom insets | applied to all pushed scrolling screens |
 | 2026-11-05 | radio groups + mini-player progressbar | roles/values added |
 | 2026-11-06 | Impeccable detector (api-keys, player, tokens) | no findings |
+| 2026-11-06 | native tabs + library segments | running in Expo Go |
+| 2026-11-06 | neon backdrop | Welcome and Setup render notes + visualizer |
+| 2026-11-07 | `/updates` | auto-check + download + restart flow wired |
+| 2026-11-07 | `tsc --noEmit` | clean after Chat / File Viewer polish |
+| 2026-11-07 | `expo lint` | clean (0 errors, 0 warnings) |
+| 2026-11-07 | Chat history row actions + Player More sheet | `tsc --noEmit` clean |
+| 2026-11-07 | React Compiler fixes (player deps, chat effect/purity) | `expo lint` clean (0 errors, 0 warnings) |
 | 2026-11-04 | player blurred backdrop + pill | on-device screenshot OK |
 | 2026-11-04 | queue-bar swipe up | opened queue |
 | 2026-11-05 | console swipe up | not yet re-tested after ScrollView gesture fix |
+| 2026-11-07 | device screenshots | blocked — ADB reports no devices |
+| 2026-11-07 | queue redesign shipped | pinned playing-now card + numbered running order; tsc/lint clean |
+| 2026-11-07 | device QA resumed — Expo Go `host.exp.exponent`, phone `95YTEU45O7PZGYRO` | connected; Chat + Player screenshots verified |
+| 2026-11-07 | mini-player reverted to past slim design | artwork toggles play, title opens player, single play/pause; prev/next/close removed |
+| 2026-11-07 | queue page redesigned | pinned Playing-now card + numbered running order; totals/jump/remove/overflow reverted per request |
+| 2026-11-07 | chat starters removed | “Try asking” block + `STARTER_PROMPTS` deleted |
