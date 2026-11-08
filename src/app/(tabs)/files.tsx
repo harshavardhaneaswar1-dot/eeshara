@@ -477,7 +477,7 @@ export default function FilesRoute() {
             <View style={styles.tipCard}>
               <SymbolView name={FOLDER_ICON} size={18} tintColor={colors.accent} />
               <Text style={styles.tipText}>
-                Hold any file for 0.1 seconds to see its details and add it to a group.
+                Hold any file for 0.25 seconds to see its details and add it to a group.
               </Text>
             </View>
           )}
