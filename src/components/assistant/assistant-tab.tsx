@@ -1,22 +1,42 @@
+import * as Clipboard from 'expo-clipboard';
 import type { DocumentPickerAsset } from 'expo-document-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import {
   AccessibilityInfo,
-  ActivityIndicator,
   Dimensions,
   Keyboard,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import Animated, { FadeInDown, FadeOut } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  FadeInDown,
+  FadeOut,
+  cancelAnimation,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -43,7 +63,18 @@ import { NowPlayingBubble } from '@/components/now-playing-bubble';
 import { PressableScale } from '@/components/pressable-scale';
 import { TabScreen } from '@/components/tabs/tab-screen';
 import { useToast } from '@/components/toast';
-import { colors, fonts, layout, motion, radius, shadow, spacing, type } from '@/constants/tokens';
+import { TrackMenuButton } from '@/components/track-menu-button';
+import {
+  colors,
+  fonts,
+  layout,
+  motion,
+  opacity,
+  radius,
+  shadow,
+  spacing,
+  type,
+} from '@/constants/tokens';
 import { runSearch } from '@/hooks/use-track-search';
 import {
   PROVIDERS,
@@ -121,6 +152,83 @@ function formatFileSize(bytes?: number): string {
 function formatHost(url: string): string {
   const match = /^https?:\/\/([^/]+)/i.exec(url);
   return match ? match[1].replace(/^www\./i, '') : url;
+}
+
+/**
+ * Failed turns are stored as a leading ⚠️ line, so an old error still reads as
+ * an error after a reload. Returns the human part without the emoji.
+ */
+function chatErrorDetail(message: ChatMessage): string | null {
+  if (message.role !== 'bot') return null;
+  const match = /^⚠️\s*([\s\S]+)$/.exec(message.text);
+  return match?.[1]?.trim() || null;
+}
+
+/** "4m ago" for Recent chats — no date library, no extra state. */
+function formatSessionAge(updatedAt: number): string {
+  const elapsed = Date.now() - updatedAt;
+  if (elapsed < 60_000) return 'Just now';
+  if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)}m ago`;
+  if (elapsed < 86_400_000) return `${Math.floor(elapsed / 3_600_000)}h ago`;
+  if (elapsed < 7 * 86_400_000) return `${Math.floor(elapsed / 86_400_000)}d ago`;
+  return new Date(updatedAt).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+type SessionGroup = {
+  key: string;
+  label: string;
+  sessions: ChatSession[];
+};
+
+const DAY_MS = 86_400_000;
+
+/**
+ * Calendar-day buckets for Recent chats, newest first. `updatedAt` is a local
+ * timestamp, so "Today" starts at the device's midnight — not 24 hours ago.
+ * Empty groups are dropped so the list never shows a bare heading.
+ */
+function groupSessionsByDate(sessions: ChatSession[]): SessionGroup[] {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const buckets: { key: string; label: string; min: number; sessions: ChatSession[] }[] = [
+    { key: 'today', label: 'Today', min: today, sessions: [] },
+    { key: 'yesterday', label: 'Yesterday', min: today - DAY_MS, sessions: [] },
+    { key: 'week', label: 'Previous 7 days', min: today - 6 * DAY_MS, sessions: [] },
+    { key: 'month', label: 'Previous 30 days', min: today - 29 * DAY_MS, sessions: [] },
+    { key: 'older', label: 'Older', min: Number.NEGATIVE_INFINITY, sessions: [] },
+  ];
+  for (const session of sessions) {
+    const bucket = buckets.find((item) => session.updatedAt >= item.min) ?? buckets[4];
+    bucket.sessions.push(session);
+  }
+  return buckets.filter((bucket) => bucket.sessions.length > 0);
+}
+
+/** Last line, or the message that matched the search, flattened to one row. */
+function sessionPreview(session: ChatSession, query: string): string {
+  const needle = normalizeText(query.trim());
+  const matched = needle
+    ? session.messages.find((message) => normalizeText(message.text).includes(needle))
+    : null;
+  const text =
+    matched?.text ?? session.messages[session.messages.length - 1]?.text ?? '';
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Copy a stored conversation into a fresh, recently-updated session. Kept
+ * outside the component so the timestamp is not read while rendering.
+ */
+function copyChatSession(session: ChatSession): ChatSession {
+  return {
+    ...session,
+    id: createChatSessionId(),
+    title: `${session.title} copy`.slice(0, 44),
+    updatedAt: Date.now(),
+  };
 }
 
 function toChatTrack(track: Track): ChatMusicTrack {
@@ -215,6 +323,82 @@ function SheetAction({
   );
 }
 
+/** One dot of the pending-reply pulse; the phase keeps the three out of sync. */
+function TypingDot({ progress, phase }: { progress: SharedValue<number>; phase: number }) {
+  const reduceMotion = useReducedMotion();
+  const dotStyle = useAnimatedStyle(() => {
+    if (reduceMotion) return { opacity: opacity.muted };
+    const lift = Math.sin(((progress.value + phase) % 1) * Math.PI);
+    return {
+      opacity: 0.3 + lift * 0.7,
+      transform: [{ translateY: -lift * 3 }],
+    };
+  });
+  return <Animated.View style={[styles.typingDot, dotStyle]} />;
+}
+
+/** Three breathing dots while the assistant works — quieter than a spinner. */
+function TypingDots() {
+  const reduceMotion = useReducedMotion();
+  const progress = useSharedValue(0);
+
+  useEffect(() => {
+    if (reduceMotion) return;
+    progress.value = withRepeat(
+      withTiming(1, { duration: 900, easing: Easing.inOut(Easing.quad) }),
+      -1,
+      false,
+    );
+    return () => cancelAnimation(progress);
+  }, [progress, reduceMotion]);
+
+  return (
+    <View
+      style={styles.typingDots}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants">
+      <TypingDot progress={progress} phase={0} />
+      <TypingDot progress={progress} phase={0.33} />
+      <TypingDot progress={progress} phase={0.66} />
+    </View>
+  );
+}
+
+/** Quiet text action under a reply. 32pt visual, 44pt effective target. */
+function TranscriptAction({
+  label,
+  icon,
+  onPress,
+  accent = false,
+  accessibilityHint,
+}: {
+  label: string;
+  icon: ComponentProps<typeof SymbolView>['name'];
+  onPress: () => void;
+  accent?: boolean;
+  accessibilityHint?: string;
+}) {
+  return (
+    <PressableScale
+      onPress={onPress}
+      haptic={false}
+      hitSlop={6}
+      style={[styles.msgAction, accent && styles.msgActionAccent]}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={accessibilityHint}>
+      <SymbolView
+        name={icon}
+        size={12}
+        tintColor={accent ? colors.accent : colors.textSecondary}
+      />
+      <Text style={[styles.msgActionLabel, accent && styles.msgActionLabelAccent]}>
+        {label}
+      </Text>
+    </PressableScale>
+  );
+}
+
 export function AssistantTab() {
   const insets = useSafeAreaInsets();
   const [messages, setMessages] = useState<ChatMessage[]>([CHAT_WELCOME]);
@@ -225,9 +409,23 @@ export function AssistantTab() {
   const [toolStatus, setToolStatus] = useState<ChatToolStatus | null>(null);
   const requestRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  // Attachments from the latest turn, kept so Retry can resend the same files
+  // without asking the user to pick them again.
+  const lastAttachmentsRef = useRef<ChatAttachment[]>([]);
+  /**
+   * Titles that must survive autosave. The autosave effect derives a title
+   * from the first user line, which would overwrite a renamed chat (or a
+   * duplicated copy) on the next message. Seeded when a stored chat is opened
+   * and updated by Rename/Duplicate.
+   */
+  const renamedTitlesRef = useRef<Map<string, string>>(new Map());
   const [activeSessionId, setActiveSessionId] = useState(createChatSessionId);
-  // Persisted conversations, newest first — the sheet's Recent chats list.
+  // Persisted conversations, newest first - the sheet's Recent chats list.
   const [recentSessions, setRecentSessions] = useState<ChatSession[]>([]);
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const deferredHistoryQuery = useDeferredValue(historyQuery);
   const [draft, setDraft] = useState('');
   const [modelChoice, setModelChoice] = useState<ChatModelId>('auto');
   const [lastModel, setLastModel] = useState<ChatModelId | null>(null);
@@ -259,6 +457,18 @@ export function AssistantTab() {
     setShowScrollDown(false);
     logRef.current?.scrollToEnd({ animated: true });
   }, []);
+
+  // Copy the source text, not the rendered view — links and list markers stay
+  // useful when the reply is pasted somewhere else.
+  const copyMessage = async (text: string) => {
+    try {
+      await Clipboard.setStringAsync(text);
+      haptics.light();
+      toast('Copied to clipboard');
+    } catch {
+      toast('That text could not be copied.', 'error');
+    }
+  };
 
   // Returning to the tab should land on the newest message instead of a stale
   // "scrolled up" state.
@@ -335,8 +545,9 @@ export function AssistantTab() {
   useEffect(() => {
     const firstUser = messages.find((message) => message.role === 'user');
     if (!firstUser) return;
-    const title =
+    const derivedTitle =
       firstUser.text.split('\n')[0].replace(/^📎\s*/, '').trim().slice(0, 44) || 'New chat';
+    const title = renamedTitlesRef.current.get(activeSessionId) ?? derivedTitle;
 
     const timer = setTimeout(() => {
       saveChatSession({
@@ -378,6 +589,7 @@ export function AssistantTab() {
 
   const resetConversation = () => {
     cancelChatRequest();
+    lastAttachmentsRef.current = [];
     setActiveSessionId(createChatSessionId());
     setMessages([CHAT_WELCOME]);
     setDraft('');
@@ -388,28 +600,39 @@ export function AssistantTab() {
     setShowScrollDown(false);
   };
 
+  // Closing the sheet abandons an in-progress rename instead of leaving a
+  // half-edited row waiting the next time history opens.
+  const closeChatSheet = () => {
+    setSheetVisible(false);
+    setRenamingId(null);
+    setRenameDraft('');
+  };
+
   const startNewChat = () => {
     haptics.light();
     resetConversation();
-    setSheetVisible(false);
+    closeChatSheet();
   };
 
   const openSidebarPage = (path: '/memory' | '/persona' | '/api-keys') => {
     haptics.light();
-    setSheetVisible(false);
+    closeChatSheet();
     router.push(path);
   };
 
   const openChatSession = (session: ChatSession) => {
     haptics.light();
     cancelChatRequest();
+    lastAttachmentsRef.current = [];
+    // Treat the stored title as authoritative for this conversation.
+    renamedTitlesRef.current.set(session.id, session.title);
     setActiveSessionId(session.id);
     setMessages(session.messages);
     setDraft('');
     setPendingAttachments([]);
     setLastModel(null);
     setNeedsKey(false);
-    setSheetVisible(false);
+    closeChatSheet();
     atBottomRef.current = true;
     setShowScrollDown(false);
   };
@@ -426,8 +649,56 @@ export function AssistantTab() {
     if (!ok) return;
     haptics.light();
     const sessions = await deleteChatSession(session.id);
+    renamedTitlesRef.current.delete(session.id);
     setRecentSessions(sessions);
     if (session.id === activeSessionId) resetConversation();
+  };
+
+  const startRename = (session: ChatSession) => {
+    haptics.light();
+    setRenamingId(session.id);
+    setRenameDraft(session.title);
+  };
+
+  const cancelRename = () => {
+    setRenamingId(null);
+    setRenameDraft('');
+  };
+
+  // Rename keeps `updatedAt` so a title edit does not reorder Recent chats.
+  const saveRename = async (session: ChatSession) => {
+    const title = renameDraft.trim().replace(/\s+/g, ' ').slice(0, 44);
+    if (!title || title === session.title) {
+      cancelRename();
+      return;
+    }
+    const sessions = await saveChatSession({ ...session, title });
+    renamedTitlesRef.current.set(session.id, title);
+    setRecentSessions(sessions);
+    setHistoryQuery('');
+    cancelRename();
+    haptics.light();
+    toast('Chat renamed');
+  };
+
+  const duplicateChat = async (session: ChatSession) => {
+    haptics.light();
+    const copy = copyChatSession(session);
+    renamedTitlesRef.current.set(copy.id, copy.title);
+    const sessions = await saveChatSession(copy);
+    setRecentSessions(sessions);
+    toast('Chat duplicated');
+  };
+
+  const shareChat = async (session: ChatSession) => {
+    const transcript = session.messages
+      .map((message) => `${message.role === 'user' ? 'You' : 'Eeshara'}: ${message.text}`)
+      .join('\n\n');
+    try {
+      await Share.share({ message: transcript });
+    } catch {
+      toast('That chat could not be shared.', 'error');
+    }
   };
 
   const chooseModel = (choice: ChatModelId) => {
@@ -683,50 +954,23 @@ export function AssistantTab() {
     };
   };
 
+  // One assistant turn against a log that already ends with the user's words.
+  // Send and Retry both funnel through here, so they walk the exact same
+  // provider chain, tools and error handling.
+  //
   // Chat runs on the saved provider keys: Gemini Auto walks 3.5 → 3.1
   // Flash-Lite, and the header picker can pin NVIDIA's text-only model instead.
   // Failures land as a bot line so the log never hangs on a dead request.
-  const sendChat = async () => {
-    if (busy) return;
-    atBottomRef.current = true;
-    setShowScrollDown(false);
-    const text = draft.trim();
-    const picked = pendingAttachments;
-    if (!text && picked.length === 0) return;
-    haptics.light();
-
-    let prepared: ChatAttachment[] = [];
-    if (picked.length > 0) {
-      try {
-        prepared = await Promise.all(picked.map(prepareChatAttachment));
-      } catch (error) {
-        toast(
-          error instanceof Error ? error.message : 'That file could not be read.',
-          'error',
-        );
-        return;
-      }
-    }
-
-    const attachmentMessages: ChatMessage[] = picked.map((file) => ({
-      role: 'user',
-      text: `📎 ${file.name}${formatFileSize(file.size)}`,
-    }));
-    const outgoing: ChatMessage[] = [
-      ...attachmentMessages,
-      ...(text ? [{ role: 'user' as const, text }] : []),
-    ];
-    const nextMessages = [...messages, ...outgoing];
-    setMessages(nextMessages);
-    setDraft('');
-    setPendingAttachments([]);
-    setNeedsKey(false);
-
+  const runChatRequest = async (
+    nextMessages: ChatMessage[],
+    prepared: ChatAttachment[],
+  ) => {
     const requestToken = ++requestRef.current;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     setBusy(true);
+    setNeedsKey(false);
     try {
       const keys = await getAllApiKeys();
       // The canned welcome is a UI greeting, not something the model said —
@@ -783,6 +1027,62 @@ export function AssistantTab() {
     }
   };
 
+  // The composer's single submit path: gate, prepare files, append the user's
+  // turn, then hand the whole log to the request runner.
+  const submitChat = async (rawText: string, picked: DocumentPickerAsset[]) => {
+    if (busy) return;
+    atBottomRef.current = true;
+    setShowScrollDown(false);
+    const text = rawText.trim();
+    if (!text && picked.length === 0) return;
+    haptics.light();
+
+    let prepared: ChatAttachment[] = [];
+    if (picked.length > 0) {
+      try {
+        prepared = await Promise.all(picked.map(prepareChatAttachment));
+      } catch (error) {
+        toast(
+          error instanceof Error ? error.message : 'That file could not be read.',
+          'error',
+        );
+        return;
+      }
+    }
+    lastAttachmentsRef.current = prepared;
+
+    const attachmentMessages: ChatMessage[] = picked.map((file) => ({
+      role: 'user',
+      text: `📎 ${file.name}${formatFileSize(file.size)}`,
+    }));
+    const outgoing: ChatMessage[] = [
+      ...attachmentMessages,
+      ...(text ? [{ role: 'user' as const, text }] : []),
+    ];
+    const nextMessages = [...messages, ...outgoing];
+    setMessages(nextMessages);
+    setDraft('');
+    setPendingAttachments([]);
+
+    await runChatRequest(nextMessages, prepared);
+  };
+
+  const sendChat = async () => {
+    await submitChat(draft, pendingAttachments);
+  };
+
+  // A failed turn leaves a trailing ⚠️ line. Drop that line and replay the same
+  // history instead of repeating the user's message in the log.
+  const retryLastTurn = () => {
+    if (busy) return;
+    const last = messages[messages.length - 1];
+    if (!last || !chatErrorDetail(last)) return;
+    haptics.light();
+    const trimmed = messages.slice(0, -1);
+    setMessages(trimmed);
+    void runChatRequest(trimmed, lastAttachmentsRef.current);
+  };
+
   // Upload tray: picked files are held in the composer so they can be reviewed
   // and removed before Send — nothing reaches the log on pick alone.
   const handleChatUpload = async () => {
@@ -817,10 +1117,32 @@ export function AssistantTab() {
   // A send tap while busy or empty was a silent no-op; gate it visually and
   // hand the state to the screen reader too.
   const canSend = !busy && (draft.trim().length > 0 || pendingAttachments.length > 0);
+  const lastMessage = messages[messages.length - 1];
+  const canRetryLast =
+    !busy && lastMessage !== undefined && chatErrorDetail(lastMessage) !== null;
   const keyboardLift =
     kbHeight > 0
       ? Math.max(0, kbHeight - (layout.tabBar + insets.bottom))
       : 0;
+
+  // History search is local: at most 30 sessions are ever persisted, so a
+  // case-insensitive sweep of titles and message text is cheap. Deferring the
+  // query keeps typing responsive while the list re-filters.
+  const historyNeedle = normalizeText(deferredHistoryQuery.trim());
+  const filteredSessions = useMemo(() => {
+    if (!historyNeedle) return recentSessions;
+    return recentSessions.filter(
+      (session) =>
+        normalizeText(session.title).includes(historyNeedle) ||
+        session.messages.some((message) =>
+          normalizeText(message.text).includes(historyNeedle),
+        ),
+    );
+  }, [historyNeedle, recentSessions]);
+  const sessionGroups = useMemo(
+    () => groupSessionsByDate(filteredSessions),
+    [filteredSessions],
+  );
 
   return (
     <>
@@ -838,7 +1160,8 @@ export function AssistantTab() {
                 hitSlop={10}
                 style={styles.headerButton}
                 accessibilityRole="button"
-                accessibilityLabel="Open assistant menu">
+                accessibilityLabel="Open assistant menu"
+                accessibilityHint="Opens chat history, memory, persona and API keys">
                 <SymbolView
                   name={{ ios: 'line.3.horizontal', android: 'menu', web: 'menu' }}
                   size={22}
@@ -870,24 +1193,93 @@ export function AssistantTab() {
               onScroll={handleChatScroll}
               scrollEventThrottle={16}
               keyboardShouldPersistTaps="handled">
-              {messages.map((message, index) => (
-                <View
-                  key={index}
-                  style={[styles.msgRow, message.role === 'user' && styles.msgRowUser]}>
-                  <View style={[styles.msgBubble, message.role === 'user' && styles.msgBubbleUser]}>
-                    {message.role === 'user' ? (
-                      <Text selectable style={[styles.msgText, styles.msgTextUser]}>
-                        {message.text}
-                      </Text>
-                    ) : (
-                      <MarkdownText text={message.text} />
-                    )}
-                  </View>
-                </View>
-              ))}
+              {messages.map((message, index) => {
+                const error = chatErrorDetail(message);
+                const isLatest = index === messages.length - 1;
+                // The greeting is UI, not a reply — no Copy control under it,
+                // whether it is shown fresh or restored with a saved chat.
+                const isGreeting = message.role === 'bot' && message.text === CHAT_WELCOME.text;
+                const showActions = message.role === 'bot' && !isGreeting;
+                return (
+                  <Animated.View
+                    key={index}
+                    entering={isLatest ? FadeInDown.duration(motion.entrance) : undefined}
+                    style={[styles.msgRow, message.role === 'user' && styles.msgRowUser]}>
+                    <View
+                      style={[styles.msgBubble, message.role === 'user' && styles.msgBubbleUser]}>
+                      {message.role === 'user' ? (
+                        <Text selectable style={[styles.msgText, styles.msgTextUser]}>
+                          {message.text}
+                        </Text>
+                      ) : error ? (
+                        <View style={styles.errorCard}>
+                          <View style={styles.errorHead}>
+                            <SymbolView
+                              name={{
+                                ios: 'exclamationmark.triangle.fill',
+                                android: 'warning',
+                                web: 'warning',
+                              }}
+                              size={14}
+                              tintColor={colors.danger}
+                            />
+                            <Text style={styles.errorTitle}>That request failed</Text>
+                          </View>
+                          <Text selectable style={styles.errorBody}>
+                            {error}
+                          </Text>
+                          <View style={styles.errorActions}>
+                            <TranscriptAction
+                              label="Copy"
+                              icon={{
+                                ios: 'doc.on.doc',
+                                android: 'content_copy',
+                                web: 'content_copy',
+                              }}
+                              onPress={() => void copyMessage(error)}
+                              accessibilityHint="Copies the error message"
+                            />
+                            {canRetryLast && (
+                              <TranscriptAction
+                                label="Try again"
+                                accent
+                                icon={{
+                                  ios: 'arrow.clockwise',
+                                  android: 'refresh',
+                                  web: 'refresh',
+                                }}
+                                onPress={retryLastTurn}
+                                accessibilityHint="Sends the same request again"
+                              />
+                            )}
+                          </View>
+                        </View>
+                      ) : (
+                        <>
+                          <MarkdownText text={message.text} />
+                          {showActions && (
+                            <View style={styles.msgActions}>
+                              <TranscriptAction
+                                label="Copy"
+                                icon={{
+                                  ios: 'doc.on.doc',
+                                  android: 'content_copy',
+                                  web: 'content_copy',
+                                }}
+                                onPress={() => void copyMessage(message.text)}
+                                accessibilityHint="Copies this reply to the clipboard"
+                              />
+                            </View>
+                          )}
+                        </>
+                      )}
+                    </View>
+                  </Animated.View>
+                );
+              })}
               {busy && (
                 <View style={[styles.msgRow, styles.thinkingRow]}>
-                  <ActivityIndicator size="small" color={colors.accent} />
+                  <TypingDots />
                   <Text numberOfLines={2} style={styles.thinkingText}>
                     {toolStatus ? toolStatusText(toolStatus) : 'Assistant is thinking…'}
                   </Text>
@@ -1001,7 +1393,12 @@ export function AssistantTab() {
                 haptic={false}
                 hitSlop={8}
                 accessibilityRole="button"
-                accessibilityLabel="Upload a file">
+                accessibilityLabel={
+                  pendingAttachments.length > 0
+                    ? `Upload a file, ${pendingAttachments.length} of ${MAX_UPLOAD_FILES} attached`
+                    : 'Upload a file'
+                }
+                accessibilityHint="Images, PDFs, text and JSON files">
                 <SymbolView
                   name={{ ios: 'square.and.arrow.up', android: 'upload', web: 'upload' }}
                   size={18}
@@ -1015,6 +1412,7 @@ export function AssistantTab() {
                 placeholder="Ask anything, paste links…"
                 placeholderTextColor={colors.textSecondary}
                 accessibilityLabel="Chat message"
+                accessibilityHint="Ask for music or paste a link. Attach files with the upload button."
                 autoCorrect={false}
                 autoCapitalize="none"
                 spellCheck={false}
@@ -1028,12 +1426,12 @@ export function AssistantTab() {
               disabled={!canSend}
               style={[styles.composerSend, !canSend && styles.composerSendBusy]}
               accessibilityRole="button"
-              accessibilityLabel="Send message"
-              accessibilityState={{ disabled: !canSend }}>
+              accessibilityLabel={busy ? 'Assistant is replying' : 'Send message'}
+              accessibilityState={{ disabled: !canSend, busy }}>
               <SymbolView
                 name={{ ios: 'arrow.up.circle.fill', android: 'send', web: 'send' }}
                 size={26}
-                tintColor={colors.accentInk}
+                tintColor={canSend ? colors.accentInk : colors.textSecondary}
               />
             </PressableScale>
           </View>
@@ -1042,7 +1440,7 @@ export function AssistantTab() {
 
       <AnimatedSheet
         visible={sheetVisible}
-        onClose={() => setSheetVisible(false)}
+        onClose={closeChatSheet}
         maxHeight="82%">
         <View style={styles.sheetHead}>
           <Text style={styles.sheetTitle} accessibilityRole="header">
@@ -1078,51 +1476,195 @@ export function AssistantTab() {
 
         <View style={styles.sheetDivider} />
 
-        <Text style={styles.sheetSection}>Recent chats</Text>
+        <View style={styles.historyHead}>
+          <Text style={styles.sheetSection}>Recent chats</Text>
+          {historyNeedle ? (
+            <Text style={styles.historyCount}>
+              {filteredSessions.length} of {recentSessions.length}
+            </Text>
+          ) : null}
+        </View>
+
+        {recentSessions.length > 0 ? (
+          <View style={styles.historySearch}>
+            <SymbolView
+              name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+              size={16}
+              tintColor={colors.textSecondary}
+            />
+            <TextInput
+              value={historyQuery}
+              onChangeText={setHistoryQuery}
+              placeholder="Search chats"
+              placeholderTextColor={colors.textSecondary}
+              style={styles.historyInput}
+              accessibilityLabel="Search chat history"
+              returnKeyType="search"
+              autoCorrect={false}
+              autoCapitalize="none"
+            />
+            {historyQuery.length > 0 ? (
+              <PressableScale
+                onPress={() => setHistoryQuery('')}
+                hitSlop={8}
+                style={styles.historyClear}
+                accessibilityRole="button"
+                accessibilityLabel="Clear chat search">
+                <SymbolView
+                  name={{ ios: 'xmark.circle.fill', android: 'cancel', web: 'cancel' }}
+                  size={18}
+                  tintColor={colors.textSecondary}
+                />
+              </PressableScale>
+            ) : null}
+          </View>
+        ) : null}
+
         {recentSessions.length === 0 ? (
           <Text style={styles.sheetEmpty}>
             Your chats will show up here once you send a message.
           </Text>
+        ) : filteredSessions.length === 0 ? (
+          <View style={styles.historyEmpty}>
+            <Text style={styles.sheetEmpty}>
+              No chats match “{historyQuery.trim()}”.
+            </Text>
+            <PressableScale
+              onPress={() => setHistoryQuery('')}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Clear chat search">
+              <Text style={styles.historyEmptyAction}>Clear search</Text>
+            </PressableScale>
+          </View>
         ) : (
           <ScrollView
             style={styles.sheetList}
             contentContainerStyle={styles.sheetListContent}
-            showsVerticalScrollIndicator={false}>
-            {recentSessions.map((session) => (
-              <View key={session.id} style={styles.sessionRow}>
-                <PressableScale
-                  onPress={() => openChatSession(session)}
-                  haptic={false}
-                  style={[
-                    styles.sessionOpen,
-                    session.id === activeSessionId && styles.sessionOpenActive,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open chat: ${session.title}`}>
-                  <View style={styles.sessionIcon}>
-                    <SymbolView
-                      name={{ ios: 'bubble.left.fill', android: 'chat_bubble', web: 'chat_bubble' }}
-                      size={16}
-                      tintColor={colors.accent}
-                    />
-                  </View>
-                  <Text numberOfLines={1} style={styles.sessionTitle}>
-                    {session.title}
-                  </Text>
-                </PressableScale>
-                <PressableScale
-                  onPress={() => void confirmDeleteChat(session)}
-                  haptic={false}
-                  hitSlop={8}
-                  style={styles.sessionDelete}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Delete chat: ${session.title}`}>
-                  <SymbolView
-                    name={{ ios: 'trash', android: 'delete', web: 'delete' }}
-                    size={16}
-                    tintColor={colors.danger}
-                  />
-                </PressableScale>
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled">
+            {sessionGroups.map((group) => (
+              <View key={group.key} style={styles.sessionGroup}>
+                <Text style={styles.sessionGroupLabel} accessibilityRole="header">
+                  {group.label}
+                </Text>
+                {group.sessions.map((session) => {
+                  const preview = sessionPreview(session, deferredHistoryQuery);
+                  const count = session.messages.length;
+                  return (
+                    <View key={session.id} style={styles.sessionRow}>
+                      {renamingId === session.id ? (
+                        <View style={styles.sessionRename}>
+                          <TextInput
+                            value={renameDraft}
+                            onChangeText={setRenameDraft}
+                            style={styles.sessionRenameInput}
+                            maxLength={44}
+                            autoFocus
+                            selectTextOnFocus
+                            returnKeyType="done"
+                            onSubmitEditing={() => void saveRename(session)}
+                            accessibilityLabel="Chat title"
+                          />
+                          <PressableScale
+                            onPress={() => void saveRename(session)}
+                            style={styles.sessionRenameAction}
+                            accessibilityRole="button"
+                            accessibilityLabel="Save chat name">
+                            <Text style={styles.sessionRenameSave}>Save</Text>
+                          </PressableScale>
+                          <PressableScale
+                            onPress={cancelRename}
+                            style={styles.sessionRenameAction}
+                            accessibilityRole="button"
+                            accessibilityLabel="Cancel renaming">
+                            <Text style={styles.sessionRenameCancel}>Cancel</Text>
+                          </PressableScale>
+                        </View>
+                      ) : (
+                        <>
+                          <PressableScale
+                            onPress={() => openChatSession(session)}
+                            haptic={false}
+                            style={[
+                              styles.sessionOpen,
+                              session.id === activeSessionId && styles.sessionOpenActive,
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Open chat: ${session.title}. ${formatSessionAge(
+                              session.updatedAt,
+                            )}.`}
+                            accessibilityHint={preview || undefined}>
+                            <View style={styles.sessionIcon}>
+                              <SymbolView
+                                name={{
+                                  ios: 'bubble.left.fill',
+                                  android: 'chat_bubble',
+                                  web: 'chat_bubble',
+                                }}
+                                size={16}
+                                tintColor={colors.accent}
+                              />
+                            </View>
+                            <View style={styles.sessionCopy}>
+                              <Text numberOfLines={1} style={styles.sessionTitle}>
+                                {session.title}
+                              </Text>
+                              {preview ? (
+                                <Text numberOfLines={1} style={styles.sessionPreview}>
+                                  {preview}
+                                </Text>
+                              ) : null}
+                              <Text style={styles.sessionAge}>
+                                {count} {count === 1 ? 'message' : 'messages'} ·{' '}
+                                {formatSessionAge(session.updatedAt)}
+                              </Text>
+                            </View>
+                          </PressableScale>
+                          <TrackMenuButton
+                            trigger="tap"
+                            accessibilityLabel={`Chat options: ${session.title}`}
+                            options={[
+                              {
+                                key: 'rename',
+                                label: 'Rename',
+                                icon: { ios: 'pencil', android: 'edit', web: 'edit' },
+                                onSelect: () => startRename(session),
+                              },
+                              {
+                                key: 'duplicate',
+                                label: 'Duplicate',
+                                icon: {
+                                  ios: 'doc.on.doc',
+                                  android: 'content_copy',
+                                  web: 'content_copy',
+                                },
+                                onSelect: () => void duplicateChat(session),
+                              },
+                              {
+                                key: 'share',
+                                label: 'Share transcript',
+                                icon: {
+                                  ios: 'square.and.arrow.up',
+                                  android: 'share',
+                                  web: 'share',
+                                },
+                                onSelect: () => void shareChat(session),
+                              },
+                              {
+                                key: 'delete',
+                                label: 'Delete',
+                                icon: { ios: 'trash', android: 'delete', web: 'delete' },
+                                tone: 'danger',
+                                onSelect: () => void confirmDeleteChat(session),
+                              },
+                            ]}
+                          />
+                        </>
+                      )}
+                    </View>
+                  );
+                })}
               </View>
             ))}
           </ScrollView>
@@ -1213,6 +1755,60 @@ const styles = StyleSheet.create({
   msgTextUser: {
     color: colors.text,
   },
+  msgActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.sm,
+  },
+  msgAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 32,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.pill,
+    backgroundColor: colors.glassWeak,
+  },
+  msgActionAccent: {
+    backgroundColor: colors.accentFaint,
+    borderWidth: 1,
+    borderColor: colors.accentLine,
+  },
+  msgActionLabel: {
+    ...type.label,
+    color: colors.textSecondary,
+  },
+  msgActionLabelAccent: {
+    color: colors.accent,
+  },
+  errorCard: {
+    gap: spacing.xs,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
+  },
+  errorHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  errorTitle: {
+    ...type.bodySemiBold,
+    color: colors.danger,
+  },
+  errorBody: {
+    ...type.body,
+    color: colors.text,
+  },
+  errorActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.xs,
+  },
   thinkingRow: {
     alignItems: 'center',
     gap: spacing.sm,
@@ -1222,6 +1818,19 @@ const styles = StyleSheet.create({
     ...type.bodySm,
     color: colors.textSecondary,
     flexShrink: 1,
+  },
+  typingDots: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 20,
+    paddingHorizontal: 2,
+  },
+  typingDot: {
+    width: 6,
+    height: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
   },
   thinkingStop: {
     marginLeft: 'auto',
@@ -1396,6 +2005,63 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     textTransform: 'uppercase',
   },
+  historyHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  historyCount: {
+    ...type.micro,
+    color: colors.textSecondary,
+    fontVariant: ['tabular-nums'],
+  },
+  historySearch: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairlineSoft,
+  },
+  historyInput: {
+    ...type.body,
+    flex: 1,
+    minWidth: 0,
+    color: colors.text,
+    paddingVertical: 8,
+    paddingHorizontal: 0,
+  },
+  historyClear: {
+    width: 32,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  historyEmpty: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  historyEmptyAction: {
+    ...type.bodyMedium,
+    color: colors.accent,
+  },
+  sessionGroup: {
+    gap: 2,
+  },
+  sessionGroupLabel: {
+    ...type.micro,
+    color: colors.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+    paddingHorizontal: spacing.sm,
+    paddingTop: spacing.sm,
+  },
   sheetEmpty: {
     ...type.bodySm,
     color: colors.textSecondary,
@@ -1436,13 +2102,51 @@ const styles = StyleSheet.create({
   sessionTitle: {
     ...type.bodyMedium,
     color: colors.text,
-    flex: 1,
   },
-  sessionDelete: {
-    width: 44,
-    height: 44,
+  sessionPreview: {
+    ...type.micro,
+    color: colors.textSecondary,
+  },
+  sessionRename: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    minHeight: 48,
+    paddingLeft: spacing.sm,
+  },
+  sessionRenameInput: {
+    flex: 1,
+    minWidth: 0,
+    ...type.body,
+    color: colors.text,
+    paddingVertical: 8,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.accentBorder,
+  },
+  sessionRenameAction: {
+    minHeight: 44,
+    paddingHorizontal: spacing.xs,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: radius.sm,
+  },
+  sessionRenameSave: {
+    ...type.bodyMedium,
+    color: colors.accent,
+  },
+  sessionRenameCancel: {
+    ...type.bodyMedium,
+    color: colors.textSecondary,
+  },
+  sessionCopy: {
+    flex: 1,
+    gap: 1,
+  },
+  sessionAge: {
+    ...type.micro,
+    color: colors.textSecondary,
   },
 });
