@@ -13,10 +13,121 @@ export type RecentFile = {
   folder: string;
 };
 
-export type FileKind = 'pdf' | 'sheet' | 'text';
+/**
+ * Document-focused classification. Images, audio, video and archives are
+ * recognised only so the Files tab can leave them out; they are not documents.
+ */
+export type FileKind =
+  | 'pdf'
+  | 'sheet'
+  | 'text'
+  | 'word'
+  | 'slides'
+  | 'image'
+  | 'audio'
+  | 'video'
+  | 'archive'
+  | 'other';
 
-const SUPPORTED_EXTENSIONS = ['pdf', 'xls', 'xlsx', 'csv', 'txt'] as const;
-const SUPPORTED_SET = new Set<string>(SUPPORTED_EXTENSIONS);
+const SHEET_EXTENSIONS = new Set(['xls', 'xlsx', 'xlsm', 'csv', 'tsv', 'ods']);
+const TEXT_EXTENSIONS = new Set([
+  'txt',
+  'md',
+  'markdown',
+  'log',
+  'json',
+  'xml',
+  'yaml',
+  'yml',
+  'toml',
+  'ini',
+  'cfg',
+  'conf',
+  'html',
+  'htm',
+  'css',
+  'js',
+  'jsx',
+  'ts',
+  'tsx',
+  'py',
+  'java',
+  'kt',
+  'kts',
+  'c',
+  'h',
+  'cpp',
+  'hpp',
+  'cs',
+  'go',
+  'rs',
+  'rb',
+  'php',
+  'sh',
+  'bash',
+  'zsh',
+  'sql',
+  'srt',
+  'vtt',
+  'tex',
+]);
+const WORD_EXTENSIONS = new Set([
+  'doc',
+  'docx',
+  'docm',
+  'dot',
+  'dotx',
+  'odt',
+  'rtf',
+  'pages',
+  'wpd',
+]);
+const SLIDES_EXTENSIONS = new Set(['ppt', 'pptx', 'pptm', 'pps', 'ppsx', 'odp', 'key']);
+const IMAGE_EXTENSIONS = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'bmp',
+  'heic',
+  'heif',
+  'avif',
+  'tif',
+  'tiff',
+  'svg',
+]);
+const AUDIO_EXTENSIONS = new Set([
+  'mp3',
+  'm4a',
+  'aac',
+  'wav',
+  'ogg',
+  'oga',
+  'opus',
+  'flac',
+  'amr',
+  'mid',
+  'midi',
+  'wma',
+]);
+const VIDEO_EXTENSIONS = new Set([
+  'mp4',
+  'm4v',
+  'mkv',
+  'mov',
+  'webm',
+  'avi',
+  '3gp',
+  'flv',
+  'wmv',
+  'mpg',
+  'mpeg',
+]);
+const ARCHIVE_EXTENSIONS = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'tgz', 'iso']);
+
+/** Kinds that never belong in the document list. */
+const NON_DOCUMENT_KINDS = new Set<FileKind>(['image', 'audio', 'video', 'archive']);
 
 type NativeRecentFilesModule = {
   isGranted(): boolean;
@@ -62,10 +173,10 @@ export function openFileAccessSettings(): void {
 
 export async function listRecentFiles(limit = 150): Promise<RecentFile[]> {
   if (!nativeModule) return [];
-  const files = await nativeModule.listRecentFiles([...SUPPORTED_EXTENSIONS], limit);
-  // Defence in depth: the native query already filters, but never let an
-  // unsupported file reach the list if the provider ignored a selection.
-  return files.filter((file) => isSupportedFileName(file.name));
+  // The native query already drops media and archives; filtering here as well
+  // keeps the contract true for any caller and for files without a MIME type.
+  const files = await nativeModule.listRecentFiles([], limit);
+  return files.filter((file) => isDocumentFile(file.name, file.mimeType));
 }
 
 export function fileExtension(name: string): string {
@@ -73,13 +184,75 @@ export function fileExtension(name: string): string {
   return dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
-export function isSupportedFileName(name: string): boolean {
-  return SUPPORTED_SET.has(fileExtension(name));
-}
-
-export function fileKind(name: string): FileKind {
+/**
+ * Classifies a file by extension first, then by MIME type. The extension is
+ * authoritative because MediaStore often reports `application/octet-stream`
+ * for documents it still knows how to preview.
+ */
+export function fileKind(name: string, mimeType?: string | null): FileKind {
   const extension = fileExtension(name);
   if (extension === 'pdf') return 'pdf';
-  if (extension === 'xls' || extension === 'xlsx' || extension === 'csv') return 'sheet';
-  return 'text';
+  if (SHEET_EXTENSIONS.has(extension)) return 'sheet';
+  if (WORD_EXTENSIONS.has(extension)) return 'word';
+  if (SLIDES_EXTENSIONS.has(extension)) return 'slides';
+  if (IMAGE_EXTENSIONS.has(extension)) return 'image';
+  if (AUDIO_EXTENSIONS.has(extension)) return 'audio';
+  if (VIDEO_EXTENSIONS.has(extension)) return 'video';
+  if (ARCHIVE_EXTENSIONS.has(extension)) return 'archive';
+  if (TEXT_EXTENSIONS.has(extension)) return 'text';
+
+  const mime = mimeType?.toLowerCase() ?? '';
+  if (mime === 'application/pdf') return 'pdf';
+  if (mime.startsWith('image/')) return 'image';
+  if (mime.startsWith('audio/')) return 'audio';
+  if (mime.startsWith('video/')) return 'video';
+  if (
+    mime.includes('spreadsheet') ||
+    mime.includes('excel') ||
+    mime.includes('csv') ||
+    mime.includes('opendocument.spreadsheet')
+  ) {
+    return 'sheet';
+  }
+  if (mime.includes('presentation') || mime.includes('powerpoint')) return 'slides';
+  if (
+    mime.includes('wordprocessing') ||
+    mime.includes('msword') ||
+    mime.includes('opendocument.text') ||
+    mime === 'application/rtf'
+  ) {
+    return 'word';
+  }
+  if (
+    mime.includes('zip') ||
+    mime.includes('compressed') ||
+    mime.includes('archive') ||
+    mime.includes('x-tar')
+  ) {
+    return 'archive';
+  }
+  if (
+    mime.startsWith('text/') ||
+    mime === 'application/json' ||
+    mime === 'application/xml' ||
+    mime === 'application/javascript' ||
+    mime === 'application/x-yaml'
+  ) {
+    return 'text';
+  }
+  return 'other';
+}
+
+/** True for every kind the Files tab lists. */
+export function isDocumentKind(kind: FileKind): boolean {
+  return !NON_DOCUMENT_KINDS.has(kind);
+}
+
+export function isDocumentFile(name: string, mimeType?: string | null): boolean {
+  return isDocumentKind(fileKind(name, mimeType));
+}
+
+/** Kinds Eeshara can render in the built-in viewer. */
+export function isPreviewableKind(kind: FileKind): boolean {
+  return kind === 'pdf' || kind === 'sheet' || kind === 'text';
 }

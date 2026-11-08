@@ -24,6 +24,48 @@ export function visualFor(kind: FileKind): FileVisual {
         tint: colors.success,
         background: colors.successSoft,
       };
+    case 'word':
+      return {
+        icon: { ios: 'doc.fill', android: 'description', web: 'description' },
+        tint: colors.accent,
+        background: colors.accentFaint,
+      };
+    case 'slides':
+      return {
+        icon: { ios: 'rectangle.stack.fill', android: 'slideshow', web: 'slideshow' },
+        tint: colors.amber,
+        background: colors.amberSoft,
+      };
+    case 'image':
+      return {
+        icon: { ios: 'photo.fill', android: 'image', web: 'image' },
+        tint: colors.accent,
+        background: colors.accentFaint,
+      };
+    case 'audio':
+      return {
+        icon: { ios: 'music.note', android: 'music_note', web: 'music_note' },
+        tint: colors.amber,
+        background: colors.amberSoft,
+      };
+    case 'video':
+      return {
+        icon: { ios: 'play.rectangle.fill', android: 'movie', web: 'movie' },
+        tint: colors.ytRed,
+        background: colors.ytSoft,
+      };
+    case 'archive':
+      return {
+        icon: { ios: 'archivebox.fill', android: 'folder_zip', web: 'folder_zip' },
+        tint: colors.warning,
+        background: colors.warningSoft,
+      };
+    case 'other':
+      return {
+        icon: { ios: 'doc.fill', android: 'description', web: 'description' },
+        tint: colors.textSecondary,
+        background: colors.glassWeak,
+      };
     default:
       return {
         icon: { ios: 'doc.text', android: 'description', web: 'description' },
@@ -33,13 +75,32 @@ export function visualFor(kind: FileKind): FileVisual {
   }
 }
 
-/** Human label for the file type, e.g. "PDF document" or "CSV spreadsheet". */
-export function fileKindLabel(name: string): string {
+/** Human label for the file type, e.g. "PDF document" or "DOCX document". */
+export function fileKindLabel(name: string, mimeType?: string | null): string {
   const extension = fileExtension(name).toUpperCase();
-  const kind = fileKind(name);
-  if (kind === 'pdf') return 'PDF document';
-  if (kind === 'sheet') return extension ? `${extension} spreadsheet` : 'Spreadsheet';
-  return extension ? `${extension} text file` : 'Text file';
+  const kind = fileKind(name, mimeType);
+  switch (kind) {
+    case 'pdf':
+      return 'PDF document';
+    case 'sheet':
+      return extension ? `${extension} spreadsheet` : 'Spreadsheet';
+    case 'word':
+      return extension ? `${extension} document` : 'Word document';
+    case 'slides':
+      return extension ? `${extension} presentation` : 'Presentation';
+    case 'image':
+      return extension ? `${extension} image` : 'Image';
+    case 'audio':
+      return extension ? `${extension} audio` : 'Audio';
+    case 'video':
+      return extension ? `${extension} video` : 'Video';
+    case 'archive':
+      return extension ? `${extension} archive` : 'Archive';
+    case 'text':
+      return extension ? `${extension} text file` : 'Text file';
+    default:
+      return extension ? `${extension} file` : 'File';
+  }
 }
 
 export function formatSize(bytes: number): string {
@@ -82,6 +143,7 @@ export function openRecentFile(file: RecentFile): void {
     params: {
       uri: file.uri,
       name: file.name,
+      mimeType: file.mimeType ?? '',
       size: String(file.size),
       modifiedAt: String(file.modifiedAt),
     },

@@ -21,7 +21,6 @@ import {
   listRecentFiles,
   openFileAccessSettings,
   recentFilesSupport,
-  type FileKind,
   type RecentFile,
 } from '@/state/recent-files';
 import {
@@ -34,7 +33,7 @@ import { createSampleFiles, isSampleFile } from './sample-files';
 
 type LoadMode = 'initial' | 'refresh' | 'silent';
 
-type FilterKind = 'all' | FileKind;
+type FilterKind = 'all' | 'pdf' | 'sheet' | 'text' | 'word' | 'slides' | 'other';
 
 /** Order applied to both sample and real files. */
 export type FileSort = 'newest' | 'oldest' | 'az' | 'za';
@@ -84,6 +83,21 @@ const FILTERS: FilterOption[] = [
     label: 'Text',
     icon: { ios: 'doc.text.fill', android: 'description', web: 'description' },
   },
+  {
+    id: 'word',
+    label: 'Word',
+    icon: { ios: 'doc.fill', android: 'description', web: 'description' },
+  },
+  {
+    id: 'slides',
+    label: 'Slides',
+    icon: { ios: 'rectangle.stack.fill', android: 'slideshow', web: 'slideshow' },
+  },
+  {
+    id: 'other',
+    label: 'Other',
+    icon: { ios: 'doc', android: 'insert_drive_file', web: 'insert_drive_file' },
+  },
 ];
 
 const SECTION_ORDER = ['Today', 'Yesterday', 'Earlier this week', 'Older'] as const;
@@ -110,7 +124,7 @@ function FileRow({
   onLongPress?: (file: RecentFile) => void;
 }) {
   const longPressed = useRef(false);
-  const visual = visualFor(fileKind(item.name));
+  const visual = visualFor(fileKind(item.name, item.mimeType));
   const meta = [item.folder, formatSize(item.size), formatWhen(item.modifiedAt)]
     .filter(Boolean)
     .join(' · ');
@@ -347,9 +361,21 @@ export function FilesTab({
 
   // Per-kind counts for the filter badges.
   const filterCounts = useMemo<Record<FilterKind, number>>(() => {
-    const counts = { all: displayFiles.length, pdf: 0, sheet: 0, text: 0 };
+    const counts: Record<FilterKind, number> = {
+      all: displayFiles.length,
+      pdf: 0,
+      sheet: 0,
+      text: 0,
+      word: 0,
+      slides: 0,
+      other: 0,
+    };
     for (const file of displayFiles) {
-      counts[fileKind(file.name)] += 1;
+      const kind = fileKind(file.name, file.mimeType);
+      if (kind === 'image' || kind === 'audio' || kind === 'video' || kind === 'archive') {
+        continue;
+      }
+      counts[kind] += 1;
     }
     return counts;
   }, [displayFiles]);
@@ -357,7 +383,9 @@ export function FilesTab({
   // The subset that passes the active filter.
   const filteredFiles = useMemo(() => {
     if (activeFilter === 'all') return displayFiles;
-    return displayFiles.filter((file) => fileKind(file.name) === activeFilter);
+    return displayFiles.filter(
+      (file) => fileKind(file.name, file.mimeType) === activeFilter,
+    );
   }, [displayFiles, activeFilter]);
 
   const sections = useMemo(() => {
@@ -435,8 +463,8 @@ export function FilesTab({
           </View>
           <Text style={styles.permissionTitle}>Show recent files</Text>
           <Text style={styles.permissionBody}>
-            Eeshara needs “All files access” once, so this page can list your recent PDFs,
-            spreadsheets and text files automatically. Nothing is uploaded.
+            Eeshara needs “All files access” once, so this page can list every file on your
+            device automatically. Nothing is uploaded.
           </Text>
           <PressableScale
             onPress={openFileAccessSettings}
@@ -502,8 +530,8 @@ export function FilesTab({
         ListEmptyComponent={
           <EmptyBlock
             icon={{ ios: 'doc.text.magnifyingglass', android: 'description', web: 'description' }}
-            title="No documents yet"
-            body="PDFs, Excel sheets, CSV and text files you download will appear here automatically."
+            title="No files yet"
+            body="Everything you download — documents, images, audio, video, archives and more — will appear here automatically."
             actionLabel="Refresh"
             onAction={() => void load('refresh')}
           />
@@ -546,7 +574,7 @@ export function FilesTab({
               <View style={styles.bannerCopy}>
                 <Text style={styles.bannerTitle}>Samples are ready to open</Text>
                 <Text style={styles.bannerBody}>
-                  Allow file access to list your own PDFs, sheets and text files too.
+                  Allow file access to list your own files too, not just the samples.
                 </Text>
               </View>
               <PressableScale

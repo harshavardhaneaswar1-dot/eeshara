@@ -51,9 +51,14 @@ scripts/        Offline API checks and search harnesses (`npx tsx`)
 ```
 
 The Files tab relies on a local Expo module under `modules/recent-files`, so it
-needs a development or release build — Expo Go does not include it. Three sample
-documents (two text files and a CSV) are bundled so the viewer can be used
-before "All files access" is granted, including on web.
+needs a development or release build — Expo Go does not include it. It lists
+every document on the device — PDFs, Excel-style sheets, CSV, text, Word,
+PowerPoint and other document formats — while leaving photos, music, videos and
+archives out. PDF, sheet and text files open in the built-in viewer; Word,
+PowerPoint and other document types are handed to an installed app through
+`expo-intent-launcher`. Three sample documents (two text files and a CSV) are
+bundled so the viewer can be used before "All files access" is granted,
+including on web.
 
 Path alias: `@/*` → `./src/*`.
 

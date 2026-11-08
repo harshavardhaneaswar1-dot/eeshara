@@ -1,5 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { File as ExpoFile } from 'expo-file-system';
+import * as IntentLauncher from 'expo-intent-launcher';
 import { useLocalSearchParams } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { SymbolView } from 'expo-symbols';
@@ -9,6 +10,7 @@ import {
   ActivityIndicator,
   Keyboard,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,13 +21,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as XLSX from 'xlsx';
 
+import { fileKindLabel, visualFor } from '@/components/files/file-meta';
 import { FileLoadingSkeleton } from '@/components/files/file-loading-skeleton';
 import { sampleFileContent } from '@/components/files/sample-files';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { colors, overlay, radius, spacing, type } from '@/constants/tokens';
-import { fileExtension, fileKind } from '@/state/recent-files';
+import { fileExtension, fileKind, isPreviewableKind } from '@/state/recent-files';
 
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;
 const MAX_SHEET_BYTES = 20 * 1024 * 1024;
@@ -261,17 +264,22 @@ export default function FileViewerScreen() {
   const params = useLocalSearchParams<{
     uri?: string;
     name?: string;
+    mimeType?: string;
     size?: string;
     modifiedAt?: string;
   }>();
   const uri = firstParam(params.uri);
   const name = firstParam(params.name) || 'Document';
+  const mimeType = firstParam(params.mimeType);
   const size = Number(firstParam(params.size)) || 0;
   const modifiedAt = Number(firstParam(params.modifiedAt)) || 0;
-  const kind = fileKind(name);
+  const kind = fileKind(name, mimeType);
+  const canPreview = isPreviewableKind(kind);
   const extension = fileExtension(name).toUpperCase();
 
-  const [status, setStatus] = useState<Status>(uri ? 'loading' : 'error');
+  const [status, setStatus] = useState<Status>(
+    uri ? (canPreview ? 'loading' : 'ready') : 'error',
+  );
   const [errorMessage, setErrorMessage] = useState(uri ? '' : 'The file link is missing.');
   const [text, setText] = useState('');
   const [sheets, setSheets] = useState<SheetPreview[]>([]);
@@ -296,7 +304,9 @@ export default function FileViewerScreen() {
   const announcedStatus = useRef<Status | null>(null);
 
   useEffect(() => {
-    if (!uri || kind === 'pdf') return;
+    // Only PDF, sheets and text have an in-app reader. Everything else is
+    // handed to the system viewer instead of being decoded as text.
+    if (!uri || !canPreview || kind === 'pdf') return;
 
     let cancelled = false;
 
@@ -352,7 +362,7 @@ export default function FileViewerScreen() {
     return () => {
       cancelled = true;
     };
-  }, [uri, kind, size, retryToken]);
+  }, [canPreview, uri, kind, size, retryToken]);
 
   // The skeleton and error card are silent to a screen reader on their own.
   // Announce each state transition once so opening a file is never a black box.
@@ -408,8 +418,7 @@ export default function FileViewerScreen() {
   }, [deferredQuery, searchOpen, text]);
 
   const subtitle = useMemo(() => {
-    const typeLabel =
-      extension || (kind === 'pdf' ? 'PDF' : kind === 'sheet' ? 'Spreadsheet' : 'Text');
+    const typeLabel = fileKindLabel(name, mimeType);
     const parts: string[] = [typeLabel];
 
     if (kind === 'pdf' && totalPages > 0) {
@@ -424,7 +433,7 @@ export default function FileViewerScreen() {
     parts.push(formatSize(size));
 
     return parts.filter(Boolean).join(' · ');
-  }, [extension, kind, sheets.length, size, textStats.words, totalPages]);
+  }, [kind, mimeType, name, sheets.length, size, textStats.words, totalPages]);
 
   const reload = () => {
     setErrorMessage('');
@@ -448,11 +457,34 @@ export default function FileViewerScreen() {
     try {
       const available = await Sharing.isAvailableAsync();
       if (available) {
-        await Sharing.shareAsync(uri, { dialogTitle: name });
+        await Sharing.shareAsync(uri, { dialogTitle: name, mimeType: mimeType || undefined });
       }
     } catch {
       // User cancelled or share dismissed
     }
+  };
+
+  /**
+   * Hands the file to whatever app owns its type. Android's ACTION_VIEW with
+   * a read grant is the only way to open formats Eeshara cannot render; when
+   * no handler exists we fall back to the share sheet.
+   */
+  const handleOpenExternal = async () => {
+    if (!uri) return;
+    if (Platform.OS === 'android') {
+      try {
+        await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+          data: uri,
+          type: mimeType || '*/*',
+          // FLAG_GRANT_READ_URI_PERMISSION lets the target read a content:// URI.
+          flags: 1,
+        });
+        return;
+      } catch {
+        // No installed app claims this type — offer the share sheet instead.
+      }
+    }
+    await handleShare();
   };
 
   const handleCopyText = async () => {
@@ -472,6 +504,7 @@ export default function FileViewerScreen() {
 
   const active = sheets[activeSheet];
   const PdfRenderer = PdfView;
+  const visual = visualFor(kind);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
@@ -513,7 +546,9 @@ export default function FileViewerScreen() {
         }
       />
 
-      {status === 'loading' && kind !== 'pdf' && <FileLoadingSkeleton kind={kind} />}
+      {status === 'loading' && (kind === 'text' || kind === 'sheet') && (
+        <FileLoadingSkeleton kind={kind} />
+      )}
 
       {status === 'error' && (
         <View style={styles.center}>
@@ -527,16 +562,16 @@ export default function FileViewerScreen() {
           />
           {uri && (
             <PressableScale
-              onPress={handleShare}
+              onPress={handleOpenExternal}
               style={styles.externalButton}
               accessibilityRole="button"
-              accessibilityLabel="Open with external app">
+              accessibilityLabel="Open in another app">
               <SymbolView
                 name={{ ios: 'arrow.up.right.square', android: 'open_in_new', web: 'open_in_new' }}
                 size={16}
                 tintColor={colors.accent}
               />
-              <Text style={styles.externalButtonText}>Open in external app</Text>
+              <Text style={styles.externalButtonText}>Open in another app</Text>
             </PressableScale>
           )}
         </View>
@@ -548,8 +583,8 @@ export default function FileViewerScreen() {
             icon={{ ios: 'doc.richtext', android: 'picture_as_pdf', web: 'picture_as_pdf' }}
             title="PDF needs the full build"
             body="In-app PDF pages come from the native build. You can also view this document in your system viewer."
-            actionLabel="Open in system viewer"
-            onAction={handleShare}
+            actionLabel="Open in another app"
+            onAction={handleOpenExternal}
           />
         </View>
       )}
@@ -819,6 +854,47 @@ export default function FileViewerScreen() {
         </View>
       )}
 
+      {status === 'ready' && !canPreview && uri && (
+        <View style={styles.center}>
+          <View style={[styles.previewIcon, { backgroundColor: visual.background }]}>
+            <SymbolView name={visual.icon} size={34} tintColor={visual.tint} />
+          </View>
+          <Text style={styles.previewTitle} accessibilityRole="header">
+            {fileKindLabel(name, mimeType)}
+          </Text>
+          <Text style={styles.previewBody}>
+            Eeshara reads PDFs, spreadsheets and text in the app.{' '}
+            {extension ? `${extension} files` : 'This file type'} open in another app.
+          </Text>
+          <View style={styles.previewActions}>
+            <PressableScale
+              onPress={handleOpenExternal}
+              style={styles.primaryButton}
+              accessibilityRole="button"
+              accessibilityLabel="Open in another app">
+              <SymbolView
+                name={{ ios: 'arrow.up.right.square', android: 'open_in_new', web: 'open_in_new' }}
+                size={16}
+                tintColor={colors.accentInk}
+              />
+              <Text style={styles.primaryButtonText}>Open in another app</Text>
+            </PressableScale>
+            <PressableScale
+              onPress={handleShare}
+              style={styles.externalButton}
+              accessibilityRole="button"
+              accessibilityLabel="Share file">
+              <SymbolView
+                name={{ ios: 'square.and.arrow.up', android: 'share', web: 'share' }}
+                size={16}
+                tintColor={colors.text}
+              />
+              <Text style={styles.externalButtonText}>Share file</Text>
+            </PressableScale>
+          </View>
+        </View>
+      )}
+
       {/* Password Prompt Modal */}
       <Modal
         visible={isPasswordModalVisible}
@@ -929,6 +1005,43 @@ const styles = StyleSheet.create({
   externalButtonText: {
     ...type.bodySm,
     color: colors.text,
+  },
+  previewIcon: {
+    width: 72,
+    height: 72,
+    borderRadius: radius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewTitle: {
+    ...type.heading,
+    color: colors.text,
+    textAlign: 'center',
+  },
+  previewBody: {
+    ...type.bodySm,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    maxWidth: 320,
+  },
+  previewActions: {
+    alignSelf: 'stretch',
+    gap: spacing.sm,
+    marginTop: spacing.sm,
+  },
+  primaryButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
+    minHeight: 48,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
+  },
+  primaryButtonText: {
+    ...type.button,
+    color: colors.accentInk,
   },
   pdfBody: {
     flex: 1,

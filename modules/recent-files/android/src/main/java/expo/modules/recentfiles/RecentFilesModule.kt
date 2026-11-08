@@ -16,8 +16,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
  *
  * Android has no runtime permission that grants broad document access. The
  * user has to enable "All files access" in system settings; once that is on,
- * MediaStore.Files exposes every indexed document (PDF, spreadsheets, text)
- * on the primary shared volume.
+ * MediaStore.Files exposes every indexed file on the primary shared volume.
  */
 class RecentFilesModule : Module() {
   override fun definition() = ModuleDefinition {
@@ -76,7 +75,7 @@ class RecentFilesModule : Module() {
       .filter { it.isNotEmpty() }
       .distinct()
 
-    if (normalized.isEmpty() || limit <= 0) {
+    if (limit <= 0) {
       return emptyList()
     }
 
@@ -90,10 +89,41 @@ class RecentFilesModule : Module() {
       MediaStore.Files.FileColumns.RELATIVE_PATH,
       MediaStore.Files.FileColumns.DATA
     )
-    val selection = normalized.joinToString(" OR ") {
-      "${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ?"
+    // Documents only: MediaStore also indexes photos, music, videos and
+    // archives, and the Files tab must never show them. Files with a null MIME
+    // type still pass so an older index entry is not lost; JavaScript filters
+    // those by extension.
+    val mimeColumn = MediaStore.Files.FileColumns.MIME_TYPE
+    val documentClause = "(" +
+      "$mimeColumn IS NULL OR (" +
+      "$mimeColumn NOT LIKE 'image/%' AND " +
+      "$mimeColumn NOT LIKE 'audio/%' AND " +
+      "$mimeColumn NOT LIKE 'video/%' AND " +
+      "$mimeColumn NOT LIKE '%zip%' AND " +
+      "$mimeColumn NOT LIKE '%rar%' AND " +
+      "$mimeColumn NOT LIKE '%7z%' AND " +
+      "$mimeColumn NOT LIKE '%compressed%' AND " +
+      "$mimeColumn NOT LIKE '%tar%'" +
+      "))"
+    // No extension list means every document type; the filter is kept so a
+    // future caller can still ask for a narrower slice.
+    val extensionClause = if (normalized.isEmpty()) {
+      null
+    } else {
+      normalized.joinToString(" OR ", prefix = "(", postfix = ")") {
+        "${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ?"
+      }
     }
-    val selectionArgs = normalized.map { "%.$it" }.toTypedArray()
+    val selection = if (extensionClause == null) {
+      documentClause
+    } else {
+      "$documentClause AND $extensionClause"
+    }
+    val selectionArgs = if (normalized.isEmpty()) {
+      null
+    } else {
+      normalized.map { "%.$it" }.toTypedArray()
+    }
     val sortOrder = "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC"
 
     val result = mutableListOf<Map<String, Any?>>()

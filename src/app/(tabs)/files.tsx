@@ -156,7 +156,7 @@ function GroupRow({
                 style={styles.groupFileRow}
                 accessibilityRole="button"
                 accessibilityLabel={`Open ${file.name}`}>
-                <SymbolView name={visualFor(fileKind(file.name)).icon} size={15} tintColor={colors.textSecondary} />
+                <SymbolView name={visualFor(fileKind(file.name, file.mimeType)).icon} size={15} tintColor={colors.textSecondary} />
                 <Text numberOfLines={1} style={styles.groupFileName}>
                   {file.name}
                 </Text>
@@ -176,7 +176,7 @@ function FileResultRow({
   file: RecentFile;
   onPress: () => void;
 }) {
-  const visual = visualFor(fileKind(file.name));
+  const visual = visualFor(fileKind(file.name, file.mimeType));
   const meta = [file.folder, formatSize(file.size), formatWhen(file.modifiedAt)]
     .filter(Boolean)
     .join(' · ');
@@ -487,7 +487,7 @@ export default function FilesRoute() {
   );
 
   const renderFileDetails = (file: RecentFile) => {
-    const visual = visualFor(fileKind(file.name));
+    const visual = visualFor(fileKind(file.name, file.mimeType));
     return (
       <>
         <SheetHeader title="File details" onBack={() => setMode('menu')} />
@@ -500,7 +500,7 @@ export default function FilesRoute() {
             <Text numberOfLines={2} style={styles.fileIdentityName}>
               {file.name}
             </Text>
-            <Text style={styles.fileIdentityKind}>{fileKindLabel(file.name)}</Text>
+            <Text style={styles.fileIdentityKind}>{fileKindLabel(file.name, file.mimeType)}</Text>
           </View>
         </View>
 
@@ -509,7 +509,7 @@ export default function FilesRoute() {
           contentContainerStyle={styles.detailContent}
           showsVerticalScrollIndicator={false}>
           <View style={styles.infoCard}>
-            <InfoRow label="Type" value={fileKindLabel(file.name)} />
+            <InfoRow label="Type" value={fileKindLabel(file.name, file.mimeType)} />
             <InfoRow label="Size" value={formatSize(file.size) || 'Unknown'} />
             <InfoRow label="Modified" value={formatFullDate(file.modifiedAt)} />
             <InfoRow label="Folder" value={file.folder || 'Unknown'} />
