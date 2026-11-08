@@ -7,9 +7,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.File
 
 /**
  * Android-only helper for the Files tab.
@@ -19,8 +21,30 @@ import expo.modules.kotlin.modules.ModuleDefinition
  * MediaStore.Files exposes every indexed file on the primary shared volume.
  */
 class RecentFilesModule : Module() {
+  /**
+   * The intent that arrived while the app was already running. A cold-start
+   * intent lives on Activity.intent and is read the first time JavaScript asks
+   * for a file, because OnNewIntent is not delivered for the launching intent.
+   */
+  @Volatile
+  private var pendingIntent: Intent? = null
+
   override fun definition() = ModuleDefinition {
     Name("RecentFiles")
+    Events("onIncomingFile")
+
+    OnNewIntent { intent ->
+      if (!isIncomingIntent(intent)) {
+        return@OnNewIntent
+      }
+      if (incomingUri(intent) == null) {
+        return@OnNewIntent
+      }
+      pendingIntent = intent
+      // The payload is copied on a background thread when JavaScript asks for
+      // it, so the intent event only wakes the JS listener.
+      sendEvent("onIncomingFile")
+    }
 
     Function("isGranted") {
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -66,6 +90,242 @@ class RecentFilesModule : Module() {
       }
       queryRecentFiles(extensions, limit)
     }
+
+    /**
+     * Consumes one "Open with" or Share intent and returns the copied document.
+     *
+     * The content:// URI from another app is only readable for a short grant,
+     * so the file is copied into Eeshara's cache before it reaches the viewer.
+     * Returns null when there is no pending file (the normal case).
+     */
+    AsyncFunction("getIncomingFile") {
+      val context = appContext.reactContext ?: return@AsyncFunction null
+      consumeIncomingFile(context)
+    }
+  }
+
+  private data class IncomingIntent(
+    val uri: Uri,
+    val action: String?,
+    val mimeType: String?
+  )
+
+  private data class IncomingMetadata(
+    val name: String,
+    val size: Long,
+    val mimeType: String?
+  )
+
+  /** Reads the file URI from either an ACTION_VIEW or an ACTION_SEND intent. */
+  private fun incomingUri(intent: Intent): Uri? {
+    return when (intent.action) {
+      Intent.ACTION_VIEW -> intent.data
+      Intent.ACTION_SEND -> {
+        val stream = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+          @Suppress("DEPRECATION")
+          intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+        // Some share sheets only fill ClipData instead of EXTRA_STREAM.
+        stream ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+      }
+      else -> null
+    }
+  }
+
+  /**
+   * True only for intents that carry a document. A deep link also arrives as
+   * ACTION_VIEW, so the URI scheme separates `music://` links (handled by
+   * expo-router) from `content://`/`file://` documents from another app.
+   */
+  private fun isIncomingIntent(intent: Intent): Boolean {
+    return when (intent.action) {
+      Intent.ACTION_VIEW -> {
+        val scheme = intent.data?.scheme?.lowercase()
+        scheme == "content" || scheme == "file"
+      }
+      Intent.ACTION_SEND -> true
+      else -> false
+    }
+  }
+
+  private fun takeIncomingIntent(): IncomingIntent? {
+    val queued = pendingIntent
+    if (queued != null) {
+      pendingIntent = null
+      val uri = incomingUri(queued)
+      val action = queued.action
+      val mimeType = queued.type
+      clearIncomingReference(queued)
+      return if (uri == null) null else IncomingIntent(uri, action, mimeType)
+    }
+
+    val activity = appContext.currentActivity ?: return null
+    val launch = activity.intent ?: return null
+    if (!isIncomingIntent(launch)) {
+      return null
+    }
+
+    val uri = incomingUri(launch)
+    val action = launch.action
+    val mimeType = launch.type
+    // The launch intent stays attached to the activity for its whole life.
+    // Clear the file reference after examining it so it cannot be opened twice.
+    clearIncomingReference(launch)
+
+    return if (uri == null) null else IncomingIntent(uri, action, mimeType)
+  }
+
+  private fun clearIncomingReference(intent: Intent) {
+    intent.data = null
+    intent.removeExtra(Intent.EXTRA_STREAM)
+    intent.clipData = null
+  }
+
+  private fun consumeIncomingFile(context: Context): Map<String, Any?>? {
+    val incoming = takeIncomingIntent() ?: return null
+    val metadata = resolveMetadata(context, incoming)
+    val isPdf = metadata.mimeType == "application/pdf" ||
+      metadata.name.endsWith(".pdf", ignoreCase = true)
+    if (!isPdf) {
+      return null
+    }
+
+    val cached = copyToCache(context, incoming.uri, metadata) ?: return null
+    val size = if (metadata.size > 0) metadata.size else cached.length()
+    return mapOf(
+      "uri" to Uri.fromFile(cached).toString(),
+      "name" to metadata.name,
+      "mimeType" to (metadata.mimeType ?: "application/pdf"),
+      "size" to size,
+      "modifiedAt" to System.currentTimeMillis(),
+      "folder" to "Incoming",
+      "source" to if (incoming.action == Intent.ACTION_SEND) "share" else "open-with"
+    )
+  }
+
+  private fun resolveMetadata(context: Context, incoming: IncomingIntent): IncomingMetadata {
+    var providerName: String? = null
+    var providerSize = -1L
+    try {
+      context.contentResolver
+        .query(
+          incoming.uri,
+          arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+          null,
+          null,
+          null
+        )
+        ?.use { cursor ->
+          if (cursor.moveToFirst()) {
+            val nameColumn = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (nameColumn >= 0 && !cursor.isNull(nameColumn)) {
+              providerName = cursor.getString(nameColumn)
+            }
+            if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) {
+              providerSize = cursor.getLong(sizeColumn)
+            }
+          }
+        }
+    } catch (_: Exception) {
+      // Providers are allowed to reject metadata queries; copying can still work.
+    }
+
+    val resolverMime = try {
+      context.contentResolver.getType(incoming.uri)
+    } catch (_: Exception) {
+      null
+    }
+    val mimeType = (resolverMime ?: incoming.mimeType)?.lowercase()
+    val rawName = providerName?.takeIf { it.isNotBlank() }
+      ?: incoming.uri.lastPathSegment?.takeIf { it.isNotBlank() }
+      ?: "document"
+    var name = sanitizeFileName(rawName)
+    // A PDF shared without a name still needs the extension so the viewer and
+    // the cache file both classify it correctly.
+    if (mimeType == "application/pdf" && !name.contains('.')) {
+      name = "$name.pdf"
+    }
+    return IncomingMetadata(name, providerSize, mimeType)
+  }
+
+  private fun copyToCache(
+    context: Context,
+    source: Uri,
+    metadata: IncomingMetadata
+  ): File? {
+    val directory = File(context.cacheDir, "incoming-documents")
+    if (!directory.exists() && !directory.mkdirs()) {
+      return null
+    }
+    pruneIncoming(directory)
+
+    val extension = when {
+      metadata.mimeType == "application/pdf" -> "pdf"
+      else -> fileExtension(metadata.name) ?: "pdf"
+    }
+    val target = try {
+      File.createTempFile("eeshara-", ".$extension", directory)
+    } catch (_: Exception) {
+      return null
+    }
+
+    val input = try {
+      context.contentResolver.openInputStream(source)
+    } catch (_: Exception) {
+      null
+    }
+    if (input == null) {
+      target.delete()
+      return null
+    }
+
+    return try {
+      input.use { stream ->
+        target.outputStream().use { output -> stream.copyTo(output) }
+      }
+      target
+    } catch (_: Exception) {
+      target.delete()
+      null
+    }
+  }
+
+  /** Keeps the cache bounded: at most 20 copies, none older than a week. */
+  private fun pruneIncoming(directory: File) {
+    val files = directory.listFiles()?.sortedByDescending { it.lastModified() } ?: return
+    val cutoff = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
+    files.forEachIndexed { index, file ->
+      if (index >= 20 || file.lastModified() < cutoff) {
+        file.delete()
+      }
+    }
+  }
+
+  private fun fileExtension(name: String): String? {
+    val dot = name.lastIndexOf('.')
+    if (dot < 0 || dot == name.length - 1) {
+      return null
+    }
+    return name
+      .substring(dot + 1)
+      .filter { it.isLetterOrDigit() }
+      .lowercase()
+      .take(12)
+      .takeIf { it.isNotEmpty() }
+  }
+
+  /** Strips path separators so a shared display name cannot escape the cache. */
+  private fun sanitizeFileName(raw: String): String {
+    val base = raw
+      .substringAfterLast('/')
+      .substringAfterLast('\\')
+      .replace(Regex("[\\r\\n\\t]"), " ")
+      .replace(Regex("[^A-Za-z0-9._ ()-]"), "_")
+      .trim('.', ' ')
+    return base.ifEmpty { "document" }.take(120)
   }
 
   private fun queryRecentFiles(extensions: List<String>, limit: Int): List<Map<String, Any?>> {

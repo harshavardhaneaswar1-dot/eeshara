@@ -1,8 +1,11 @@
-import { requireNativeModule } from 'expo-modules-core';
+import {
+  requireNativeModule,
+  type EventSubscription,
+} from 'expo-modules-core';
 import { Platform } from 'react-native';
 
 export type RecentFile = {
-  /** MediaStore `content://` URI, readable by expo-file-system and the PDF view. */
+  /** `content://` from MediaStore, or a `file://` copy for incoming files. */
   uri: string;
   name: string;
   mimeType: string | null;
@@ -11,6 +14,11 @@ export type RecentFile = {
   modifiedAt: number;
   /** Human-readable parent folder, e.g. "Download" or "Documents/Work". */
   folder: string;
+};
+
+/** A document delivered by Android's "Open with" picker or Share sheet. */
+export type IncomingFile = RecentFile & {
+  source: 'open-with' | 'share';
 };
 
 /**
@@ -133,6 +141,12 @@ type NativeRecentFilesModule = {
   isGranted(): boolean;
   openSettings(): void;
   listRecentFiles(extensions: string[], limit: number): Promise<RecentFile[]>;
+  /** Consumes the pending Android intent and copies the file into app cache. */
+  getIncomingFile(): Promise<(RecentFile & { source?: string }) | null>;
+  addListener(
+    eventName: 'onIncomingFile',
+    listener: () => void
+  ): EventSubscription;
 };
 
 // The module only exists after a native rebuild. Keeping the failure local
@@ -255,4 +269,33 @@ export function isDocumentFile(name: string, mimeType?: string | null): boolean 
 /** Kinds Eeshara can render in the built-in viewer. */
 export function isPreviewableKind(kind: FileKind): boolean {
   return kind === 'pdf' || kind === 'sheet' || kind === 'text';
+}
+
+/**
+ * Reads and consumes the intent that launched Eeshara or arrived while it was
+ * open. The native side copies the shared `content://` file into cache so the
+ * viewer can keep reading it after the temporary grant expires.
+ *
+ * Returns null when there is no pending file. PDF is the only type registered
+ * in the Android manifest, so anything else is rejected here as well.
+ */
+export async function consumeIncomingFile(): Promise<IncomingFile | null> {
+  if (!nativeModule) return null;
+  try {
+    const file = await nativeModule.getIncomingFile();
+    if (!file || fileKind(file.name, file.mimeType) !== 'pdf') return null;
+    return {
+      ...file,
+      folder: file.folder || 'Incoming',
+      source: file.source === 'share' ? 'share' : 'open-with',
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Subscribes to intents received while the app is already running. */
+export function subscribeToIncomingFiles(listener: () => void): EventSubscription | null {
+  if (!nativeModule) return null;
+  return nativeModule.addListener('onIncomingFile', listener);
 }

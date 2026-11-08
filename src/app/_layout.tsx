@@ -23,6 +23,7 @@ import { AppState, LogBox, Pressable, StyleSheet, Text, View } from 'react-nativ
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { IncomingFileHandler } from '@/components/incoming-file-handler';
 import { NowPlayingBubble } from '@/components/now-playing-bubble';
 import { AnimatedSplashOverlay } from '@/components/splash-overlay';
 import { ToastProvider } from '@/components/toast';
@@ -151,6 +152,7 @@ export default function RootLayout() {
                 <FileGroupsProvider>
                 <ToastProvider>
                 <AnimatedSplashOverlay />
+                <IncomingFileHandler />
                 <Stack
                   screenOptions={{
                     headerShown: false,

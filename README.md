@@ -56,9 +56,14 @@ every document on the device — PDFs, Excel-style sheets, CSV, text, Word,
 PowerPoint and other document formats — while leaving photos, music, videos and
 archives out. PDF, sheet and text files open in the built-in viewer; Word,
 PowerPoint and other document types are handed to an installed app through
-`expo-intent-launcher`. Three sample documents (two text files and a CSV) are
-bundled so the viewer can be used before "All files access" is granted,
-including on web.
+`expo-intent-launcher`. It also registers PDFs for Android's "Open with" picker
+and Share sheet; an incoming PDF is copied into app cache and opened in the
+viewer. The local `plugins/with-pdf-intent-filters.js` plugin keeps those PDF
+filters free of the development client's `exp+…` scheme, which would otherwise
+stop `content://` files from matching. Both the MediaStore query and the intent
+filters are native, so they only exist in a development or release build. Three
+sample documents (two text files and a CSV) are bundled so the viewer can be
+used before "All files access" is granted, including on web.
 
 Path alias: `@/*` → `./src/*`.
 

@@ -19,6 +19,18 @@
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "android.permission.MANAGE_EXTERNAL_STORAGE"
+      ],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "data": [{ "mimeType": "application/pdf" }],
+          "category": ["DEFAULT"]
+        },
+        {
+          "action": "SEND",
+          "data": [{ "mimeType": "application/pdf" }],
+          "category": ["DEFAULT"]
+        }
       ]
     },
     "web": {
@@ -45,7 +57,8 @@
       "expo-asset",
       "expo-localization",
       "expo-secure-store",
-      "expo-sharing"
+      "expo-sharing",
+      "./plugins/with-pdf-intent-filters"
     ],
     "experiments": {
       "typedRoutes": true,
