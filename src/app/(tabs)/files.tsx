@@ -130,11 +130,13 @@ function GroupRow({
   expanded,
   onToggle,
   onOpenFile,
+  onRemoveFile,
 }: {
   group: FileGroup;
   expanded: boolean;
   onToggle: () => void;
   onOpenFile: (file: RecentFile) => void;
+  onRemoveFile: (file: RecentFile) => void;
 }) {
   const count = group.files.length;
   return (
@@ -173,17 +175,34 @@ function GroupRow({
             <Text style={styles.groupEmpty}>No files in this group yet.</Text>
           ) : (
             group.files.map((file) => (
-              <PressableScale
-                key={file.uri}
-                onPress={() => onOpenFile(file)}
-                style={styles.groupFileRow}
-                accessibilityRole="button"
-                accessibilityLabel={`Open ${file.name}`}>
-                <SymbolView name={visualFor(fileKind(file.name, file.mimeType)).icon} size={15} tintColor={colors.textSecondary} />
-                <Text numberOfLines={1} style={styles.groupFileName}>
-                  {file.name}
-                </Text>
-              </PressableScale>
+              <View key={file.uri} style={styles.groupFileRow}>
+                <PressableScale
+                  onPress={() => onOpenFile(file)}
+                  style={styles.groupFileOpen}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${file.name}`}>
+                  <SymbolView
+                    name={visualFor(fileKind(file.name, file.mimeType)).icon}
+                    size={15}
+                    tintColor={colors.textSecondary}
+                  />
+                  <Text numberOfLines={1} style={styles.groupFileName}>
+                    {file.name}
+                  </Text>
+                </PressableScale>
+                <PressableScale
+                  onPress={() => onRemoveFile(file)}
+                  hitSlop={4}
+                  style={styles.groupFileDelete}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove ${file.name} from ${group.name}`}>
+                  <SymbolView
+                    name={{ ios: 'trash', android: 'delete_outline', web: 'delete_outline' }}
+                    size={16}
+                    tintColor={colors.textSecondary}
+                  />
+                </PressableScale>
+              </View>
             ))
           )}
         </View>
@@ -277,7 +296,8 @@ export default function FilesRoute() {
   const [activeFile, setActiveFile] = useState<RecentFile | null>(null);
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null);
   const [groupName, setGroupName] = useState('');
-  const { groups, createGroup, addFileToGroup, isFileInGroup } = useFileGroups();
+  const { groups, createGroup, addFileToGroup, removeFileFromGroup, isFileInGroup } =
+    useFileGroups();
   const toast = useToast();
 
   const openMenu = () => {
@@ -351,6 +371,11 @@ export default function FilesRoute() {
     }
   };
 
+  const removeGroupFile = (group: FileGroup, file: RecentFile) => {
+    removeFileFromGroup(group.id, file.uri);
+    toast(`Removed from ${group.name}`);
+  };
+
   const createGroupForActiveFile = () => {
     if (!activeFile) return;
     const fallback = `New group ${groups.length + 1}`;
@@ -416,6 +441,7 @@ export default function FilesRoute() {
                     setExpandedGroupId((current) => (current === group.id ? null : group.id))
                   }
                   onOpenFile={openSearchFile}
+                  onRemoveFile={(file) => removeGroupFile(group, file)}
                 />
               ))}
             </>
@@ -492,6 +518,7 @@ export default function FilesRoute() {
                       setExpandedGroupId((current) => (current === group.id ? null : group.id))
                     }
                     onOpenFile={openSearchFile}
+                    onRemoveFile={(file) => removeGroupFile(group, file)}
                   />
                 ))}
               </ScrollView>
@@ -856,9 +883,23 @@ const styles = StyleSheet.create({
   groupFileRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 44,
+    paddingLeft: spacing.sm,
+    paddingRight: spacing.xs,
+    borderRadius: radius.sm,
+  },
+  groupFileOpen: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: spacing.sm,
-    minHeight: 38,
-    paddingHorizontal: spacing.sm,
+    minHeight: 44,
+  },
+  groupFileDelete: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
     borderRadius: radius.sm,
   },
   groupFileName: {
