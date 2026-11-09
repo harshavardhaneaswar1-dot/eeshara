@@ -13,7 +13,7 @@ Source of full audit: `docs/redesign-plan.md`
 | Native 5-tab navigation | **Done** | `expo-router/unstable-native-tabs`, Home → Search → Chat → Files → Library |
 | Ambient backdrop | **Done** | Code-drawn SVG, 5 palettes; `neon` used by Welcome and Setup |
 | Full player | **Done (needs device pass)** | Sleeve + console, blurred artwork backdrop, floating action pill, swipe-up queue |
-| Queue | **Redesigned this session** | Pinned “Playing now” card with live progress, numbered running order beneath, drag/swipe/clear all re-anchored to the tail |
+| Queue | **Redesigned this session** | One flat play order — played songs included, numbered from 1, no pinned/highlighted row; swipe-remove restricted to upcoming songs |
 | Mini player | **Done** | Split contexts, progress strip + progressbar role, single play/pause control (prev/next/close removed per design) |
 | Stats | **Done** | Hero total time, ranked artists, count-up |
 | Artist | **Done** | Artist hero, Play all, songs list |
@@ -52,7 +52,7 @@ Source of full audit: `docs/redesign-plan.md`
 - [x] Old floating action pill restored
 - [x] Swipe up on the console / queue bar opens the queue
 - [x] Q-03 clear queue confirms first
-- [x] Q-07 queue redesign: pinned playing-now card + numbered running order (re-anchored to the tail)
+- [x] Q-07 queue redesign: one flat play order — played songs included, numbered from 1, no highlighted row
 - [x] H-06 charts and playlist pull-to-refresh show a real spinner
 - [x] B-01 API keys scroll is always enabled
 - [x] B-02 carousel height no longer ratchets upward
@@ -164,6 +164,14 @@ Source of full audit: `docs/redesign-plan.md`
 | 2026-11-05 | console swipe up | not yet re-tested after ScrollView gesture fix |
 | 2026-11-07 | device screenshots | blocked — ADB reports no devices |
 | 2026-11-07 | queue redesign shipped | pinned playing-now card + numbered running order; tsc/lint clean |
+| 2026-11-08 | queue top wash removed | violet gradient shield over header/list deleted; rows now render on flat `bg` |
+| 2026-11-08 | queue flattened to full play order | pinned Playing-now card removed, played songs kept, swipe-remove limited to upcoming, `flexWrap="nowrap"` fixes last-row wrap artifact |
+| 2026-11-08 | queue current-row colour restored | playing row uses past `accentFaint` fill + accent grip tint; same row size, tsc/lint clean |
+| 2026-11-08 | queue delete panel resized | swipe-to-remove panel is 45% of the row card width (188dp on this 450dp-wide device), height unchanged |
+| 2026-11-08 | queue close button rewired | chevron moved outside the header pan (a handler over a Pressable ate the tap); close uses `canDismiss`/`dismiss` with a player fallback |
+| 2026-11-08 | mini-player arrival animation | replaced zoom pop with fade + rise (24px docked, 8px inline, 220ms standard easing), fade-sink exit, reduce-motion aware; triggers on first track, not on song change |
+| 2026-11-08 | mini-player lift-to-player dissolve | upward drag fades the card out over 96px (commit at 70px), finishes the fade under the player modal, then re-arms 300ms later; short pulls spring and fade back in |
+| 2026-11-08 | full-player queue doorway lift and fade | swipe-up on the full player's bottom "UP NEXT" queue bar lifts and dissolves it (90px span), handing over to the `/queue` page smoothly; resets on screen focus |
 | 2026-11-07 | device QA resumed — Expo Go `host.exp.exponent`, phone `95YTEU45O7PZGYRO` | connected; Chat + Player screenshots verified |
 | 2026-11-07 | mini-player reverted to past slim design | artwork toggles play, title opens player, single play/pause; prev/next/close removed |
 | 2026-11-07 | queue page redesigned | pinned Playing-now card + numbered running order; totals/jump/remove/overflow reverted per request |

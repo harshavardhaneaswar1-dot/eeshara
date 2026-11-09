@@ -7,8 +7,9 @@ import { AnimatedSheet } from '@/components/animated-sheet';
 import { PressableScale } from '@/components/pressable-scale';
 import { useToast } from '@/components/toast';
 import { Chip } from '@/components/ui/chip';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { fonts, radius, spacing, type } from '@/constants/tokens';
 import { useSavedPlaylists } from '@/state/playlists';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 type Props = {
   track: Track | null;
@@ -20,6 +21,8 @@ type SortMode = 'recent' | 'name' | 'songs';
 
 /** Pick a custom playlist for a track, or create one on the spot. */
 export function PlaylistPickerSheet({ track, visible, onClose }: Props) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const { playlists, createPlaylist, addTrackToPlaylist, isTrackInPlaylist } = useSavedPlaylists();
   const toast = useToast();
   const [name, setName] = useState('');
@@ -72,7 +75,7 @@ export function PlaylistPickerSheet({ track, visible, onClose }: Props) {
         <SymbolView
           name={{ ios: 'plus.circle.fill', android: 'add_circle', web: 'add_circle' }}
           size={20}
-          tintColor={colors.accent}
+          tintColor={tc.accent}
         />
         <Text numberOfLines={1} style={styles.title}>
           Add to playlist
@@ -119,7 +122,7 @@ export function PlaylistPickerSheet({ track, visible, onClose }: Props) {
                 <SymbolView
                   name={{ ios: 'music.note.list', android: 'queue_music', web: 'queue_music' }}
                   size={18}
-                  tintColor={saved ? colors.accent : colors.textSecondary}
+                  tintColor={saved ? tc.accent : tc.textSecondary}
                 />
                 <View style={styles.rowText}>
                   <Text numberOfLines={1} style={styles.rowTitle}>
@@ -138,7 +141,7 @@ export function PlaylistPickerSheet({ track, visible, onClose }: Props) {
                       web: 'check_circle',
                     }}
                     size={18}
-                    tintColor={colors.accent}
+                    tintColor={tc.accent}
                   />
                 )}
               </PressableScale>
@@ -154,7 +157,7 @@ export function PlaylistPickerSheet({ track, visible, onClose }: Props) {
                       web: 'error',
                     }}
                     size={16}
-                    tintColor={colors.warning}
+                    tintColor={tc.warning}
                   />
                   <Text numberOfLines={2} style={styles.duplicateText}>
                     “{p.title}” already has this track.
@@ -170,7 +173,7 @@ export function PlaylistPickerSheet({ track, visible, onClose }: Props) {
           value={name}
           onChangeText={setName}
           placeholder="New playlist name"
-          placeholderTextColor={colors.textSecondary}
+          placeholderTextColor={tc.textSecondary}
           maxLength={60}
           style={styles.input}
           accessibilityLabel="New playlist name"
@@ -188,7 +191,7 @@ export function PlaylistPickerSheet({ track, visible, onClose }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   head: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -196,12 +199,12 @@ const styles = StyleSheet.create({
   },
   title: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
     flex: 1,
   },
   subtitle: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   duplicate: {
     flexDirection: 'row',
@@ -211,13 +214,13 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
     borderRadius: radius.sm,
-    backgroundColor: colors.warningSoft,
+    backgroundColor: c.warningSoft,
     borderWidth: 1,
-    borderColor: colors.warningBorder,
+    borderColor: c.warningBorder,
   },
   duplicateText: {
     ...type.bodySm,
-    color: colors.warning,
+    color: c.warning,
     flex: 1,
   },
   sortRow: {
@@ -227,7 +230,7 @@ const styles = StyleSheet.create({
   },
   sortLabel: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   list: {
     maxHeight: 260,
@@ -238,7 +241,7 @@ const styles = StyleSheet.create({
   },
   body: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
     paddingVertical: spacing.md,
   },
@@ -251,7 +254,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
   },
   rowAdded: {
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
   },
   rowText: {
     flex: 1,
@@ -260,14 +263,14 @@ const styles = StyleSheet.create({
   rowTitle: {
     ...type.body,
     fontFamily: fonts.bodyMedium,
-    color: colors.text,
+    color: c.text,
   },
   rowSub: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   rowSubAdded: {
-    color: colors.accent,
+    color: c.accent,
   },
   createRow: {
     flexDirection: 'row',
@@ -278,23 +281,23 @@ const styles = StyleSheet.create({
     height: 46,
     borderRadius: radius.sm,
     paddingHorizontal: spacing.md,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    color: colors.text,
+    borderColor: c.hairlineSoft,
+    color: c.text,
     ...type.body,
   },
   createButton: {
     height: 46,
     paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
   createLabel: {
     ...type.bodySm,
     fontFamily: fonts.bodySemiBold,
-    color: colors.accentInk,
+    color: c.accentInk,
   },
 });

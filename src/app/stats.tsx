@@ -26,16 +26,10 @@ import { EmptyBlock } from '@/components/home/empty-block';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { Button } from '@/components/ui';
-import {
-  colors,
-  fade,
-  motion,
-  radius,
-  spacing,
-  type,
-} from '@/constants/tokens';
+import { motion, radius, spacing, type } from '@/constants/tokens';
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import { usePlayStats } from '@/state/play-stats';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import {
   distinctArtistCount,
   formatListeningTime,
@@ -45,6 +39,8 @@ import {
 
 /** Listening stats: totals, top artists and top tracks summary. */
 export default function StatsScreen() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const { topTracks, counts, distinctTracks, totalPlays } = usePlayStats();
   const bottomInset = useMiniPlayerInset();
 
@@ -63,7 +59,7 @@ export default function StatsScreen() {
             numbers, no third competing card. */}
         <Animated.View entering={FadeInDown.duration(motion.entrance)} style={styles.hero}>
           <LinearGradient
-            colors={[colors.ambientViolet, fade.violet]}
+            colors={[tc.ambientViolet, tc.fade.violet]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={StyleSheet.absoluteFill}
@@ -143,7 +139,7 @@ export default function StatsScreen() {
                 <SymbolView
                   name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
                   size={16}
-                  tintColor={colors.textSecondary}
+                  tintColor={tc.textSecondary}
                 />
               </PressableScale>
             </Animated.View>
@@ -198,6 +194,7 @@ function CountUp({
 }
 
 function ArtistBar({ ratio }: { ratio: number }) {
+  const styles = useThemedStyles(stylesFactory);
   const fill = useSharedValue(0);
   const reduceMotion = useReducedMotion();
   const target = Math.min(Math.max(ratio, 0), 1);
@@ -221,10 +218,10 @@ function ArtistBar({ ratio }: { ratio: number }) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   content: {
     padding: spacing.lg,
@@ -234,7 +231,7 @@ const styles = StyleSheet.create({
   hero: {
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.accentBorder,
+    borderColor: c.accentBorder,
     padding: spacing.xl,
     overflow: 'hidden',
   },
@@ -246,21 +243,21 @@ const styles = StyleSheet.create({
     height: 1.5,
     borderBottomLeftRadius: radius.pill,
     borderBottomRightRadius: radius.pill,
-    backgroundColor: colors.accentLine,
+    backgroundColor: c.accentLine,
   },
   heroOverline: {
     ...type.overline,
-    color: colors.accent,
+    color: c.accent,
     letterSpacing: 1.6,
   },
   heroValue: {
     ...type.hero,
-    color: colors.text,
+    color: c.text,
     marginTop: spacing.sm,
   },
   heroHint: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     marginTop: -spacing.xs,
   },
   heroStats: {
@@ -269,7 +266,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.xl,
     paddingTop: spacing.lg,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.hairlineSoft,
+    borderTopColor: c.hairlineSoft,
   },
   heroStat: {
     flex: 1,
@@ -279,16 +276,16 @@ const styles = StyleSheet.create({
   heroStatDivider: {
     width: StyleSheet.hairlineWidth,
     height: 28,
-    backgroundColor: colors.hairlineSoft,
+    backgroundColor: c.hairlineSoft,
   },
   heroStatValue: {
     ...type.title,
-    color: colors.text,
+    color: c.text,
     fontVariant: ['tabular-nums'],
   },
   heroStatLabel: {
     ...type.caption,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -299,11 +296,11 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
   },
   sectionCount: {
     ...type.caption,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   row: {
     flexDirection: 'row',
@@ -313,18 +310,18 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
     paddingHorizontal: spacing.md,
     borderRadius: radius.md2,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   rank: {
     ...type.timecode,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     minWidth: 22,
     fontVariant: ['tabular-nums'],
   },
   rankTop: {
-    color: colors.accent,
+    color: c.accent,
     ...type.bodyBold,
   },
   rowText: {
@@ -339,28 +336,28 @@ const styles = StyleSheet.create({
   rowTitle: {
     ...type.bodySemiBold,
     flex: 1,
-    color: colors.text,
+    color: c.text,
   },
   rowPlays: {
     ...type.timecode,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     fontVariant: ['tabular-nums'],
   },
   rowSub: {
     ...type.caption,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   barTrack: {
     height: 4,
     marginTop: spacing.sm,
     borderRadius: radius.pill,
-    backgroundColor: colors.glassWeak,
+    backgroundColor: c.glassWeak,
     overflow: 'hidden',
   },
   barFill: {
     height: '100%',
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   cta: {
     marginTop: spacing.sm,

@@ -1,22 +1,25 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useMemo } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo } from 'react';
+import { ActivityIndicator, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
-  ZoomIn,
-  ZoomOut,
+  Extrapolation,
+  FadeOutDown,
+  interpolate,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
 
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, layers, motion, opacity, radius, spacing, type } from '@/constants/tokens';
-import { usePlayerActions, usePlayerPlayback, usePlayerTransport } from '@/state/player';
+import { easings, layers, motion, opacity, radius, spacing, type } from '@/constants/tokens';
+import { usePlayerActions, usePlayerPlayback, usePlayerTransport } from '@/state/player';import { playerReturnIsFresh } from '@/state/player-return';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
@@ -28,10 +31,39 @@ import { rowArtwork } from '@/utils/thumb-artwork';
  *
  * - Progress: the same 1 Hz native tick as the full player drives a shared
  *   value, so the strip glides on the UI thread between ticks.
- * - Gestures: drag up opens the full player, drag down stops playback, swipe
- *   left/right changes song. The full transport (prev/next, seek, queue)
- *   lives on the player itself, which is what keeps this strip slim.
+ * - Gestures: tap opens the full player with the standard native slide; drag
+ *   up hands the card to itself at the take-over mark (15% of screen), where
+ *   the push commits and the card rides its whole journey, dissolving over
+ *   the last 30%; drag down stops playback; swipe left/right changes song.
+ * - Arrival: the card rises out of the dock while fading up. A return from
+ *   the full player runs nothing — the card is simply in its dock.
  */
+
+/**
+ * The launch-pad ride — the second entry into the full player. Dragging up
+ * does not push directly: the card follows the finger to a take-over mark
+ * (15% of screen height), and the moment it crosses it the card is handed to
+ * itself — a tween carries it a journey of the FULL screen height while the
+ * push makes the real player rise from the bottom. The ride is paced with
+ * the page's own arrival (motion.wow), and the card stays opaque through
+ * 70% and slowly dissolves across the last 30%.
+ */
+/** The automated ride covers the full app window height. */
+const RIDE_FRACTION = 1;
+/** The finger phase ends — and the push commits — at this mark. */
+const TAKEOVER_FRACTION = 0.15;
+/** The card stays fully opaque until this point of the automated journey. */
+const FADE_START_FRACTION = 0.7;
+/** Downward travel that still counts as stop & dismiss. */
+const STOP_Y = 48;
+/** Spring the card settles home on when a drag is released short of the mark. */
+const DRAG_RETURN_SPRING = { damping: 26, stiffness: 320, mass: 0.7 } as const;
+/**
+ * How long after a player close the bubble may still read the return stamp —
+ * the route pop's commit-to-bubble-mount gap sits well inside it. A return
+ * runs NO arrival: the card is simply in its dock.
+ */
+const RETURN_WINDOW_MS = 1500;
 
 type NowPlayingBubbleProps = {
   style?: object;
@@ -42,17 +74,6 @@ type NowPlayingBubbleProps = {
   inline?: boolean;
 };
 
-/** Upward travel (px) on the bubble that commits to the full player. */
-const EXPAND_COMMIT_DISTANCE = 70;
-
-/** Upward flick speed (px/s — negative is up) that commits on its own. */
-const EXPAND_FLICK_VELOCITY = -900;
-
-/** Travel past this point follows at 25% — a rubber band, never a fling. */
-const EXPAND_RESIST_DISTANCE = 160;
-
-const EXPAND_SPRING = { damping: 26, stiffness: 300, mass: 0.7 } as const;
-
 /**
  * The 2 px playback strip.
  *
@@ -62,6 +83,7 @@ const EXPAND_SPRING = { damping: 26, stiffness: 300, mass: 0.7 } as const;
  * the card only re-renders when playback actually changes state.
  */
 function ProgressTrack({ playing }: { playing: boolean }) {
+  const styles = useThemedStyles(stylesFactory);
   const { currentTime, duration } = usePlayerTransport();
   const progress = useSharedValue(0);
   const percent = duration > 0 ? Math.min(Math.round((currentTime / duration) * 100), 100) : 0;
@@ -93,22 +115,116 @@ function ProgressTrack({ playing }: { playing: boolean }) {
 }
 
 export function NowPlayingBubble({ style, inline = false }: NowPlayingBubbleProps) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   // Narrow slices on purpose: the transport ticks at 1 Hz, so only the
   // ProgressDriver below subscribes to it. The card itself must not.
   const { track, phase, error, playing, buffering } = usePlayerPlayback();
   const { togglePlay, next, previous, stop } = usePlayerActions();
-  // Expand drag: 0 at rest, negative while the bubble is pulled toward the
-  // full player.
-  const dragY = useSharedValue(0);
 
-  const expandStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: dragY.value }],
+  // The ride is measured against the app window's real height — a journey of
+  // 100% of the screen by definition, and a take-over mark at 20% of it.
+  const { height: screenHeight } = useWindowDimensions();
+  const rideRange = screenHeight * RIDE_FRACTION;
+  const takeoverMark = screenHeight * TAKEOVER_FRACTION;
+
+  // Arrival: the card rises out of the dock while fading up behind the motion.
+  // 24px reads as "lifted from the tab bar" without behaving like a sheet; the
+  // inline copy above the Assistant composer only needs 8px because it sits in
+  // normal flow. Reduce motion keeps the fade and drops the travel.
+  const reduceMotion = useReducedMotion();
+  const lift = reduceMotion ? 0 : inline ? 8 : 24;
+  const enter = useSharedValue(0);
+  // The dock in `_layout` mounts this component even with nothing playing, so
+  // a mount-only effect would run the arrival while the card is invisible and
+  // the first track would pop in at full opacity. Key on the presence of a
+  // track instead: park at 0 while idle, lift when the first song arrives.
+  // Song-to-song changes keep this true and deliberately do not replay it.
+  const hasTrack = track !== null;
+
+  const liftStyle = useAnimatedStyle(() => ({
+    opacity: enter.value,
+    transform: [{ translateY: (1 - enter.value) * lift }],
   }));
 
-  // Swipe right → next song, left → previous; drag up → the bubble follows
-  // the finger toward the full player; down → stop & dismiss. Two axis-locked
-  // pans raced so a drag commits to the axis it crossed first — a diagonal
-  // flick can only fire one action.
+  // The launch-pad ride. One value runs the whole story: the finger drives it
+  // up to the take-over mark, then a tween owns it and carries the card the
+  // rest of the way. The dissolve is interpolated across the journey's last
+  // 30%, so the card is fading high on the long ride while the real player
+  // rises underneath it.
+  const rideY = useSharedValue(0);
+  // Whether the hand-off already happened for the CURRENT gesture — queried
+  // only inside gesture callbacks, which is exactly what shared values are
+  // for.
+  const rideActive = useSharedValue(false);
+  const rideStyle = useAnimatedStyle(
+    () => ({
+      transform: [{ translateY: -rideY.value }],
+      opacity: interpolate(
+        rideY.value,
+        [FADE_START_FRACTION * rideRange, rideRange],
+        [1, 0],
+        Extrapolation.CLAMP,
+      ),
+    }),
+    [rideRange],
+  );
+
+  // The arrival: a fresh track lifts the card out of the dock with the small
+  // rise; a return from the full player runs NO arrival at all — the card is
+  // simply in its dock while the page retreats, exactly how it was before the
+  // player took it. The dock in `_layout` mounts this component even with
+  // nothing playing, so a mount-only effect would run while the card is
+  // invisible; key on the presence of a track instead. Song-to-song changes
+  // keep `hasTrack` true and deliberately do not replay anything.
+  useEffect(() => {
+    if (!hasTrack) {
+      // Shared values are mutable by design.
+      // eslint-disable-next-line react-hooks/immutability
+      enter.value = 0;
+      return;
+    }
+    if (playerReturnIsFresh(RETURN_WINDOW_MS)) {
+      // Back from the player: plain rest state, both values already home in
+      // every live scenario — the writes also cover a fresh dock-mount that
+      // starts at zero. Nothing here animates.
+      enter.value = 1;
+      // eslint-disable-next-line react-hooks/immutability
+      rideY.value = 0;
+      return;
+    }
+    // Shared values are mutable by design.
+    enter.value = 0;
+    enter.value = withTiming(1, {
+      duration: reduceMotion ? motion.fast : motion.move,
+      easing: Easing.bezier(...easings.standard),
+    });
+    // enter/rideY are stable shared values — intentionally not dependencies.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasTrack, reduceMotion]);
+
+  // Open the full player the standard way: a push of the `/player` modal and
+  // the navigator performs the presentation — the mini player stays mounted
+  // underneath the whole time, exactly how every player app does it. Both
+  // entries — tap and the launch-pad take-over — land here.
+  const lastOpenAt = useSharedValue(0);
+  const openPlayer = useCallback(() => {
+    // Re-entry latch: a re-grab during the in-flight transition can re-cross
+    // the take-over mark, and the tap path is double-pressable just the same
+    // — a second push would stack a duplicate player onto history.
+    const now = Date.now();
+    if (now - lastOpenAt.value < 800) return;
+    // Shared values are mutable by design.
+    lastOpenAt.value = now;
+    haptics.medium();
+    router.push('/player');
+    // lastOpenAt is a stable shared value — intentionally not a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Swipe right → next song, left → previous; drag down → stop & dismiss.
+  // Two axis-locked pans raced so a drag commits to the axis it crossed
+  // first — a diagonal flick can only fire one action.
   const swipeHorizontal = useMemo(
     () =>
       Gesture.Pan()
@@ -132,44 +248,59 @@ export function NowPlayingBubble({ style, inline = false }: NowPlayingBubbleProp
       Gesture.Pan()
         .activeOffsetY([-20, 20])
         .failOffsetX([-20, 20])
+        .onBegin(() => {
+          // Shared values are mutable by design.
+          rideActive.value = false;
+        })
         .onUpdate((e) => {
-          const y = e.translationY;
-          if (y >= 0) {
-            // Downward travel never moves the bubble — down is an instant
-            // stop & dismiss, not a drag.
-            // eslint-disable-next-line react-hooks/immutability
-            dragY.value = 0;
-          } else if (y > -EXPAND_RESIST_DISTANCE) {
-            dragY.value = y;
-          } else {
-            dragY.value = -EXPAND_RESIST_DISTANCE + (y + EXPAND_RESIST_DISTANCE) * 0.25;
+          if (rideActive.value) return; // the tween owns the ride from here
+          const raw = Math.max(0, -e.translationY);
+          // Shared values are mutable by design.
+          // eslint-disable-next-line react-hooks/immutability
+          rideY.value = Math.min(raw, takeoverMark);
+          if (raw >= takeoverMark) {
+            rideActive.value = true;
+            // The launch pad lets go: a tween carries the card the whole way
+            // up while the push starts the real player rising from the
+            // bottom. The tween's own completion puts the card back home —
+            // by then it is long out of sight beneath the arrived page.
+            // Shared values are mutable by design.
+            rideY.value = withTiming(
+              rideRange,
+              { duration: motion.wow, easing: Easing.bezier(...easings.standard) },
+              (finished) => {
+                'worklet';
+                if (finished) rideY.value = 0;
+              },
+            );
+            openPlayer();
           }
         })
-        .onEnd((e) => {
-          if (e.translationY < -EXPAND_COMMIT_DISTANCE || e.velocityY < EXPAND_FLICK_VELOCITY) {
-            haptics.medium();
+        .onFinalize((e, success) => {
+          if (rideActive.value) return; // the ride and the push are running
+          if (!success) {
+            // A horizontal pan won the race — put the card back (a shared
+            // value is mutable by design).
             // eslint-disable-next-line react-hooks/immutability
-            dragY.value = 0;
-            router.push('/player');
-          } else if (e.translationY > 48) {
+            rideY.value = withSpring(0, DRAG_RETURN_SPRING);
+            return;
+          }
+          if (e.translationY > STOP_Y) {
+            // Shared values are mutable by design.
+            rideY.value = 0;
             haptics.medium();
-            dragY.value = 0;
             stop();
+            return;
           }
-        })
-        // Anything that released short of a commit — including cancelled
-        // gestures, where onEnd never fires — springs the bubble home from
-        // wherever the finger left it.
-        .onFinalize(() => {
-          if (dragY.value !== 0) {
-            // eslint-disable-next-line react-hooks/immutability
-            dragY.value = withSpring(0, EXPAND_SPRING);
-          }
+          // A drag that never reached the mark just puts the card back down.
+          // Shared values are mutable by design.
+          rideY.value = withSpring(0, DRAG_RETURN_SPRING);
         })
         .runOnJS(true),
-    // dragY is a stable shared value — intentionally not a dependency.
+    // rideY/rideActive are stable shared values — the gesture never needs
+    // rebuilding for them; stop/openPlayer are stable callbacks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [stop],
+    [openPlayer, stop],
   );
 
   const swipeGesture = useMemo(
@@ -180,95 +311,97 @@ export function NowPlayingBubble({ style, inline = false }: NowPlayingBubbleProp
   if (!track) return null;
 
   const showSpinner = phase === 'loading' || (buffering && !playing);
-  const openPlayer = () => router.push('/player');
 
-  // entering/exiting animates transform on this node, so the drag offset
-  // (also a transform) rides the card — two nodes, no overwrite warning.
+  // Three nodes, one animation each: the outer node owns position and the
+  // exit fade, the lift wrapper owns the arrival (fade + rise), and the card
+  // owns the launch-pad ride. Reanimated fights itself when a layout
+  // animation and an animated style write the same property on the same node.
   return (
     <Animated.View
-      entering={ZoomIn.springify().damping(14).mass(0.6)}
-      exiting={ZoomOut.duration(150)}
+      exiting={FadeOutDown.duration(motion.fast)}
       style={[styles.bubble, inline && styles.inline, style]}>
-      <Animated.View style={[styles.card, expandStyle]}>
-        <ProgressTrack playing={playing} />
-        <GestureDetector gesture={swipeGesture}>
-          <View
-            style={styles.row}
-            accessibilityHint="Swipe up for the full player, down to dismiss, left or right to change song">
-            <PressableScale
-              onPress={() => {
-                haptics.medium();
-                togglePlay();
-              }}
-              haptic={false}
-              hitSlop={10}
-              style={styles.artPress}
-              accessibilityRole="button"
-              accessibilityLabel={playing ? 'Pause' : 'Play'}>
-              {track.artwork ? (
-                <Image
-                  source={{ uri: rowArtwork(track.artwork) }}
-                  style={styles.art}
-                  contentFit="cover"
-                  transition={150}
-                  cachePolicy="disk"
-                />
-              ) : (
-                <View style={[styles.art, styles.artFallback]}>
-                  <SymbolView
-                    name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
-                    size={18}
-                    tintColor={colors.textSecondary}
+      <Animated.View style={liftStyle}>
+        <Animated.View style={[styles.card, rideStyle]}>
+          <ProgressTrack playing={playing} />
+          <GestureDetector gesture={swipeGesture}>
+            <View
+              style={styles.row}
+              accessibilityHint="Tap to open the full player, or drag up to launch it, drag down to dismiss, left or right to change song">
+              <PressableScale
+                onPress={() => {
+                  haptics.medium();
+                  togglePlay();
+                }}
+                haptic={false}
+                hitSlop={10}
+                style={styles.artPress}
+                accessibilityRole="button"
+                accessibilityLabel={playing ? 'Pause' : 'Play'}>
+                {track.artwork ? (
+                  <Image
+                    source={{ uri: rowArtwork(track.artwork) }}
+                    style={styles.art}
+                    contentFit="cover"
+                    transition={150}
+                    cachePolicy="disk"
                   />
-                </View>
-              )}
-            </PressableScale>
-            <PressableScale
-              onPress={openPlayer}
-              style={styles.meta}
-              accessibilityRole="button"
-              accessibilityLabel="Open full-screen player">
-              <Text numberOfLines={1} style={styles.title}>
-                {track.title}
-              </Text>
-              <Text numberOfLines={1} style={[styles.artist, error && styles.errorText]}>
-                {phase === 'loading' ? 'Loading…' : error ?? track.artist}
-              </Text>
-            </PressableScale>
-            <PressableScale
-              onPress={() => {
-                haptics.medium();
-                togglePlay();
-              }}
-              haptic={false}
-              hitSlop={8}
-              style={styles.playButton}
-              accessibilityRole="button"
-              accessibilityLabel={playing ? 'Pause' : error ? 'Retry' : 'Play'}>
-              {showSpinner ? (
-                <ActivityIndicator size="small" color={colors.accentInk} />
-              ) : (
-                <SymbolView
-                  name={
-                    error
-                      ? { ios: 'arrow.clockwise', android: 'replay', web: 'replay' }
-                      : playing
-                        ? { ios: 'pause.fill', android: 'pause', web: 'pause' }
-                        : { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }
-                  }
-                  size={17}
-                  tintColor={colors.accentInk}
-                />
-              )}
-            </PressableScale>
-          </View>
-        </GestureDetector>
+                ) : (
+                  <View style={[styles.art, styles.artFallback]}>
+                    <SymbolView
+                      name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
+                      size={18}
+                      tintColor={tc.textSecondary}
+                    />
+                  </View>
+                )}
+              </PressableScale>
+              <PressableScale
+                onPress={openPlayer}
+                style={styles.meta}
+                accessibilityRole="button"
+                accessibilityLabel="Open full-screen player">
+                <Text numberOfLines={1} style={styles.title}>
+                  {track.title}
+                </Text>
+                <Text numberOfLines={1} style={[styles.artist, error && styles.errorText]}>
+                  {phase === 'loading' ? 'Loading…' : error ?? track.artist}
+                </Text>
+              </PressableScale>
+              <PressableScale
+                onPress={() => {
+                  haptics.medium();
+                  togglePlay();
+                }}
+                haptic={false}
+                hitSlop={8}
+                style={styles.playButton}
+                accessibilityRole="button"
+                accessibilityLabel={playing ? 'Pause' : error ? 'Retry' : 'Play'}>
+                {showSpinner ? (
+                  <ActivityIndicator size="small" color={tc.accentInk} />
+                ) : (
+                  <SymbolView
+                    name={
+                      error
+                        ? { ios: 'arrow.clockwise', android: 'replay', web: 'replay' }
+                        : playing
+                          ? { ios: 'pause.fill', android: 'pause', web: 'pause' }
+                          : { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }
+                    }
+                    size={17}
+                    tintColor={tc.accentInk}
+                  />
+                )}
+              </PressableScale>
+            </View>
+          </GestureDetector>
+        </Animated.View>
       </Animated.View>
     </Animated.View>
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   bubble: {
     position: 'absolute',
     left: spacing.md,
@@ -286,9 +419,9 @@ const styles = StyleSheet.create({
   },
   card: {
     borderRadius: radius.md,
-    backgroundColor: colors.glassStrong,
+    backgroundColor: c.glassStrong,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     overflow: 'hidden',
   },
   progressTrack: {
@@ -297,11 +430,11 @@ const styles = StyleSheet.create({
     right: 0,
     top: 0,
     height: 2,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
   },
   progressFill: {
     height: '100%',
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   progressPaused: {
     opacity: opacity.muted,
@@ -320,13 +453,13 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: radius.sm,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
   },
   artFallback: {
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.hairline,
+    borderColor: c.hairline,
   },
   meta: {
     flex: 1,
@@ -335,20 +468,20 @@ const styles = StyleSheet.create({
   },
   title: {
     ...type.bodySemiBold,
-    color: colors.text,
+    color: c.text,
   },
   artist: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   errorText: {
-    color: colors.danger,
+    color: c.danger,
   },
   playButton: {
     width: 34,
     height: 34,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -2,7 +2,8 @@ import { StyleSheet, View } from 'react-native';
 
 import { PressableScale } from '@/components/pressable-scale';
 import { AppText } from '@/components/ui/text';
-import { colors, radius, spacing } from '@/constants/tokens';
+import { radius, spacing } from '@/constants/tokens';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 
 type ChipProps = {
   label: string;
@@ -18,6 +19,7 @@ const TOUCH_INSET = 6;
 
 /** Filter chip. Selected state is carried by fill, not by colour alone. */
 export function Chip({ label, selected = false, onPress, trailing }: ChipProps) {
+  const styles = useThemedStyles(stylesFactory);
   return (
     <PressableScale
       onPress={onPress}
@@ -37,20 +39,20 @@ export function Chip({ label, selected = false, onPress, trailing }: ChipProps) 
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   base: {
     height: HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.md,
     borderRadius: radius.pill,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   selected: {
-    backgroundColor: colors.accentSoft,
-    borderColor: colors.accentBorder,
+    backgroundColor: c.accentSoft,
+    borderColor: c.accentBorder,
   },
   trailing: {
     marginLeft: spacing.sm,

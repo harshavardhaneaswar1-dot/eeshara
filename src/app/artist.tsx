@@ -23,10 +23,11 @@ import { ScreenHeader } from '@/components/screen-header';
 import { TrackRow } from '@/components/track-row';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
-import { colors, fade, motion, radius, spacing, type } from '@/constants/tokens';
+import { motion, radius, spacing, type } from '@/constants/tokens';
 import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import { usePlayerActions } from '@/state/player';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { rowArtwork } from '@/utils/thumb-artwork';
 import { dedupeTracks } from '@/utils/track-text';
 import { useArtworkReporter } from '@/utils/visible-artwork';
@@ -52,6 +53,8 @@ type CatalogState = {
  * successful fetch, and a failed one retries at the same position.
  */
 export default function ArtistScreen() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const params = useLocalSearchParams<{ name?: string }>();
   const name = str(params.name) ?? 'Unknown artist';
   useClearImagesOnBlur();
@@ -173,7 +176,7 @@ export default function ArtistScreen() {
       <View style={styles.heroWrap}>
         <View style={styles.hero}>
           <LinearGradient
-            colors={[colors.ambientVioletSoft, fade.violet]}
+            colors={[tc.ambientVioletSoft, tc.fade.violet]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={StyleSheet.absoluteFill}
@@ -213,7 +216,7 @@ export default function ArtistScreen() {
               <SymbolView
                 name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
                 size={16}
-                tintColor={colors.accentInk}
+                tintColor={tc.accentInk}
               />
             }
             disabled={catalog.tracks.length === 0}
@@ -237,7 +240,7 @@ export default function ArtistScreen() {
     if (busy && catalog !== null) {
       return (
         <View style={styles.moreFooter}>
-          <ActivityIndicator size="small" color={colors.accent} />
+          <ActivityIndicator size="small" color={tc.accent} />
         </View>
       );
     }
@@ -265,7 +268,7 @@ export default function ArtistScreen() {
       {catalog === null ? (
         <Animated.View key="loading" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
           <View style={styles.centered}>
-            <ActivityIndicator size="small" color={colors.accent} />
+            <ActivityIndicator size="small" color={tc.accent} />
             <Text style={styles.centeredText}>Loading tracks…</Text>
           </View>
         </Animated.View>
@@ -329,10 +332,10 @@ export default function ArtistScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   fill: {
     flex: 1,
@@ -345,7 +348,7 @@ const styles = StyleSheet.create({
   },
   centeredText: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
   listContent: {
@@ -361,7 +364,7 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.accentBorder,
+    borderColor: c.accentBorder,
     overflow: 'hidden',
   },
   heroTop: {
@@ -373,14 +376,14 @@ const styles = StyleSheet.create({
     padding: 3,
     borderRadius: radius.pill,
     borderWidth: 1,
-    borderColor: colors.accentBorder,
-    backgroundColor: colors.accentFaint,
+    borderColor: c.accentBorder,
+    backgroundColor: c.accentFaint,
   },
   avatar: {
     width: 76,
     height: 76,
     borderRadius: radius.pill,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
   },
   avatarFallback: {
     alignItems: 'center',
@@ -388,7 +391,7 @@ const styles = StyleSheet.create({
   },
   avatarText: {
     ...type.display,
-    color: colors.accent,
+    color: c.accent,
   },
   heroText: {
     flex: 1,
@@ -396,17 +399,17 @@ const styles = StyleSheet.create({
   },
   heroOverline: {
     ...type.overline,
-    color: colors.accent,
+    color: c.accent,
     letterSpacing: 1.6,
   },
   heroName: {
     ...type.displayLg,
-    color: colors.text,
+    color: c.text,
     marginTop: 2,
   },
   heroMeta: {
     ...type.caption,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     marginTop: 2,
   },
   sectionHeader: {
@@ -416,11 +419,11 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
   },
   sectionCount: {
     ...type.caption,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   moreFooter: {
     paddingVertical: spacing.lg,
@@ -435,11 +438,11 @@ const styles = StyleSheet.create({
   },
   moreFooterText: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
   moreFooterAction: {
     ...type.bodySemiBold,
-    color: colors.accent,
+    color: c.accent,
   },
 });

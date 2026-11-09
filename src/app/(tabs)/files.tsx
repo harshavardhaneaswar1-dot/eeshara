@@ -16,9 +16,10 @@ import { isSampleFile } from '@/components/files/sample-files';
 import { PressableScale } from '@/components/pressable-scale';
 import { TabScreen } from '@/components/tabs/tab-screen';
 import { useToast } from '@/components/toast';
-import { colors, control, fonts, radius, spacing, type } from '@/constants/tokens';
+import { control, fonts, radius, spacing, type } from '@/constants/tokens';
 import { useFileGroups, type FileGroup } from '@/state/file-groups';
 import { fileKind, type RecentFile } from '@/state/recent-files';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 type IconName = { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
 
@@ -93,6 +94,8 @@ function SheetHeader({
   caption?: string;
   onBack?: () => void;
 }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   return (
     <View style={styles.sheetHead}>
       <View style={styles.sheetHeadRow}>
@@ -106,7 +109,7 @@ function SheetHeader({
             <SymbolView
               name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
               size={20}
-              tintColor={colors.text}
+              tintColor={tc.text}
             />
           </PressableScale>
         ) : null}
@@ -138,6 +141,8 @@ function GroupRow({
   onOpenFile: (file: RecentFile) => void;
   onRemoveFile: (file: RecentFile) => void;
 }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const count = group.files.length;
   return (
     <View style={styles.groupCard}>
@@ -149,7 +154,7 @@ function GroupRow({
         accessibilityLabel={`${group.name}, ${count} ${count === 1 ? 'file' : 'files'}`}
         accessibilityHint={expanded ? 'Collapses this group' : 'Shows the files in this group'}>
         <View style={styles.groupIcon}>
-          <SymbolView name={FOLDER_ICON} size={18} tintColor={colors.accent} />
+          <SymbolView name={FOLDER_ICON} size={18} tintColor={tc.accent} />
         </View>
         <View style={styles.rowText}>
           <Text numberOfLines={1} style={styles.groupName}>
@@ -166,7 +171,7 @@ function GroupRow({
               : { ios: 'chevron.down', android: 'expand_more', web: 'expand_more' }
           }
           size={18}
-          tintColor={colors.textSecondary}
+          tintColor={tc.textSecondary}
         />
       </PressableScale>
       {expanded ? (
@@ -182,9 +187,9 @@ function GroupRow({
                   accessibilityRole="button"
                   accessibilityLabel={`Open ${file.name}`}>
                   <SymbolView
-                    name={visualFor(fileKind(file.name, file.mimeType)).icon}
+                    name={visualFor(fileKind(file.name, file.mimeType), tc).icon}
                     size={15}
-                    tintColor={colors.textSecondary}
+                    tintColor={tc.textSecondary}
                   />
                   <Text numberOfLines={1} style={styles.groupFileName}>
                     {file.name}
@@ -199,7 +204,7 @@ function GroupRow({
                   <SymbolView
                     name={{ ios: 'trash', android: 'delete_outline', web: 'delete_outline' }}
                     size={16}
-                    tintColor={colors.textSecondary}
+                    tintColor={tc.textSecondary}
                   />
                 </PressableScale>
               </View>
@@ -218,7 +223,9 @@ function FileResultRow({
   file: RecentFile;
   onPress: () => void;
 }) {
-  const visual = visualFor(fileKind(file.name, file.mimeType));
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
+  const visual = visualFor(fileKind(file.name, file.mimeType), tc);
   const meta = [file.folder, formatSize(file.size), formatWhen(file.modifiedAt)]
     .filter(Boolean)
     .join(' · ');
@@ -244,7 +251,7 @@ function FileResultRow({
       <SymbolView
         name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
         size={16}
-        tintColor={colors.textSecondary}
+        tintColor={tc.textSecondary}
       />
     </PressableScale>
   );
@@ -259,6 +266,8 @@ function ActionTile({
   icon: IconName;
   onPress: () => void;
 }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   return (
     <PressableScale
       onPress={onPress}
@@ -266,7 +275,7 @@ function ActionTile({
       accessibilityRole="button"
       accessibilityLabel={label}>
       <View style={styles.actionIcon}>
-        <SymbolView name={icon} size={16} tintColor={colors.accent} />
+        <SymbolView name={icon} size={16} tintColor={tc.accent} />
       </View>
       <Text numberOfLines={2} style={styles.actionLabel}>
         {label}
@@ -276,6 +285,7 @@ function ActionTile({
 }
 
 function InfoRow({ label, value, selectable }: { label: string; value: string; selectable?: boolean }) {
+  const styles = useThemedStyles(stylesFactory);
   return (
     <View style={styles.infoRow}>
       <Text style={styles.infoLabel}>{label}</Text>
@@ -287,6 +297,8 @@ function InfoRow({ label, value, selectable }: { label: string; value: string; s
 }
 
 export default function FilesRoute() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const [menuVisible, setMenuVisible] = useState(false);
   const [mode, setMode] = useState<SheetMode>('menu');
   const [sort, setSort] = useState<FileSort>('newest');
@@ -393,14 +405,14 @@ export default function FilesRoute() {
         <SymbolView
           name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
           size={16}
-          tintColor={colors.textSecondary}
+          tintColor={tc.textSecondary}
         />
         <TextInput
           style={styles.searchInput}
           value={query}
           onChangeText={setQuery}
           placeholder="Search files and groups"
-          placeholderTextColor={colors.textSecondary}
+          placeholderTextColor={tc.textSecondary}
           accessibilityLabel="Search files and groups"
           autoCorrect={false}
           autoCapitalize="none"
@@ -417,7 +429,7 @@ export default function FilesRoute() {
             <SymbolView
               name={{ ios: 'xmark.circle.fill', android: 'close', web: 'close' }}
               size={18}
-              tintColor={colors.textSecondary}
+              tintColor={tc.textSecondary}
             />
           </PressableScale>
         ) : null}
@@ -461,7 +473,7 @@ export default function FilesRoute() {
               <SymbolView
                 name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
                 size={22}
-                tintColor={colors.textSecondary}
+                tintColor={tc.textSecondary}
               />
               <Text style={styles.searchEmptyText}>
                 No groups or files match “{query.trim()}”.
@@ -489,7 +501,7 @@ export default function FilesRoute() {
                   accessibilityState={{ selected }}
                   accessibilityLabel={`Sort ${option.label}`}>
                   <View style={styles.sortTileIcon}>
-                    <SymbolView name={option.icon} size={15} tintColor={colors.accent} />
+                    <SymbolView name={option.icon} size={15} tintColor={tc.accent} />
                   </View>
                   <Text
                     numberOfLines={1}
@@ -525,7 +537,7 @@ export default function FilesRoute() {
             </View>
           ) : (
             <View style={styles.tipCard}>
-              <SymbolView name={FOLDER_ICON} size={18} tintColor={colors.accent} />
+              <SymbolView name={FOLDER_ICON} size={18} tintColor={tc.accent} />
               <Text style={styles.tipText}>
                 Hold any file for 0.5 seconds to see its details and add it to a group.
               </Text>
@@ -537,7 +549,7 @@ export default function FilesRoute() {
   );
 
   const renderFileDetails = (file: RecentFile) => {
-    const visual = visualFor(fileKind(file.name, file.mimeType));
+    const visual = visualFor(fileKind(file.name, file.mimeType), tc);
     return (
       <>
         <SheetHeader title="File details" onBack={() => setMode('menu')} />
@@ -609,7 +621,7 @@ export default function FilesRoute() {
 
       {groups.length === 0 ? (
         <View style={styles.emptyGroups}>
-          <SymbolView name={FOLDER_ICON} size={24} tintColor={colors.textSecondary} />
+          <SymbolView name={FOLDER_ICON} size={24} tintColor={tc.textSecondary} />
           <Text style={styles.emptyGroupsText}>
             No groups yet. Create one and this file goes in first.
           </Text>
@@ -634,7 +646,7 @@ export default function FilesRoute() {
                     : `Add to ${group.name}`
                 }>
                 <View style={styles.groupIcon}>
-                  <SymbolView name={FOLDER_ICON} size={18} tintColor={colors.accent} />
+                  <SymbolView name={FOLDER_ICON} size={18} tintColor={tc.accent} />
                 </View>
                 <View style={styles.rowText}>
                   <Text numberOfLines={1} style={styles.groupName}>
@@ -652,7 +664,7 @@ export default function FilesRoute() {
                       : CREATE_ICON
                   }
                   size={18}
-                  tintColor={added ? colors.accent : colors.textSecondary}
+                  tintColor={added ? tc.accent : tc.textSecondary}
                 />
               </PressableScale>
             );
@@ -668,7 +680,7 @@ export default function FilesRoute() {
         style={styles.createRowButton}
         accessibilityRole="button"
         accessibilityLabel="Create a new group">
-        <SymbolView name={CREATE_ICON} size={18} tintColor={colors.accent} />
+        <SymbolView name={CREATE_ICON} size={18} tintColor={tc.accent} />
         <Text style={styles.createRowLabel}>Create a new group</Text>
       </PressableScale>
     </>
@@ -685,7 +697,7 @@ export default function FilesRoute() {
         value={groupName}
         onChangeText={setGroupName}
         placeholder="Group name"
-        placeholderTextColor={colors.textSecondary}
+        placeholderTextColor={tc.textSecondary}
         maxLength={60}
         autoFocus
         style={styles.createInput}
@@ -718,7 +730,7 @@ export default function FilesRoute() {
                 <SymbolView
                   name={{ ios: 'line.3.horizontal', android: 'menu', web: 'menu' }}
                   size={22}
-                  tintColor={colors.text}
+                  tintColor={tc.text}
                 />
               </PressableScale>
               <Text style={styles.title} accessibilityRole="header">
@@ -747,7 +759,7 @@ export default function FilesRoute() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -769,7 +781,7 @@ const styles = StyleSheet.create({
   },
   title: {
     ...type.display,
-    color: colors.text,
+    color: c.text,
   },
   sheetHead: {
     gap: 2,
@@ -793,11 +805,11 @@ const styles = StyleSheet.create({
   },
   sheetTitle: {
     ...type.title,
-    color: colors.text,
+    color: c.text,
   },
   sheetCaption: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   searchField: {
     flexDirection: 'row',
@@ -806,16 +818,16 @@ const styles = StyleSheet.create({
     height: control.md,
     borderRadius: radius.lg,
     paddingHorizontal: 14,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   searchFieldFocused: {
-    borderColor: colors.accent,
+    borderColor: c.accent,
   },
   searchInput: {
     flex: 1,
-    color: colors.text,
+    color: c.text,
     // 16 also keeps iOS from zooming the field on focus.
     fontSize: 16,
     fontFamily: fonts.body,
@@ -823,7 +835,7 @@ const styles = StyleSheet.create({
   },
   sectionLabel: {
     ...type.overline,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textTransform: 'uppercase',
     paddingHorizontal: spacing.xs,
   },
@@ -838,9 +850,9 @@ const styles = StyleSheet.create({
   },
   groupCard: {
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     overflow: 'hidden',
   },
   groupRow: {
@@ -857,7 +869,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
   },
   rowText: {
     flex: 1,
@@ -865,18 +877,18 @@ const styles = StyleSheet.create({
   },
   groupName: {
     ...type.bodyMedium,
-    color: colors.text,
+    color: c.text,
   },
   groupMeta: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   groupMetaAdded: {
-    color: colors.accent,
+    color: c.accent,
   },
   groupFiles: {
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.hairlineSoft,
+    borderTopColor: c.hairlineSoft,
     paddingVertical: spacing.xs,
     paddingHorizontal: spacing.sm,
   },
@@ -904,12 +916,12 @@ const styles = StyleSheet.create({
   },
   groupFileName: {
     ...type.bodySm,
-    color: colors.text,
+    color: c.text,
     flex: 1,
   },
   groupEmpty: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xs,
   },
@@ -928,9 +940,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   fileResultIcon: {
     width: 34,
@@ -941,11 +953,11 @@ const styles = StyleSheet.create({
   },
   fileResultName: {
     ...type.bodyMedium,
-    color: colors.text,
+    color: c.text,
   },
   fileResultMeta: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   searchEmpty: {
     alignItems: 'center',
@@ -954,7 +966,7 @@ const styles = StyleSheet.create({
   },
   searchEmptyText: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
   tipCard: {
@@ -963,13 +975,13 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   tipText: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     flex: 1,
   },
   sortGrid: {
@@ -986,13 +998,13 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   sortTileSelected: {
-    backgroundColor: colors.accentFaint,
-    borderColor: colors.accentBorder,
+    backgroundColor: c.accentFaint,
+    borderColor: c.accentBorder,
   },
   sortTileIcon: {
     width: 28,
@@ -1000,15 +1012,15 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
   },
   sortTileLabel: {
     ...type.bodyMedium,
-    color: colors.text,
+    color: c.text,
     flexShrink: 1,
   },
   sortTileLabelSelected: {
-    color: colors.accent,
+    color: c.accent,
   },
   fileIdentity: {
     flexDirection: 'row',
@@ -1028,11 +1040,11 @@ const styles = StyleSheet.create({
   },
   fileIdentityName: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
   },
   fileIdentityKind: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   detailScroll: {
     flexGrow: 0,
@@ -1046,9 +1058,9 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   infoRow: {
     flexDirection: 'row',
@@ -1057,12 +1069,12 @@ const styles = StyleSheet.create({
   },
   infoLabel: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     width: 78,
   },
   infoValue: {
     ...type.bodySm,
-    color: colors.text,
+    color: c.text,
     flex: 1,
     textAlign: 'right',
   },
@@ -1081,9 +1093,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   actionIcon: {
     width: 28,
@@ -1091,11 +1103,11 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
   },
   actionLabel: {
     ...type.bodyMedium,
-    color: colors.text,
+    color: c.text,
     flex: 1,
   },
   pickerScroll: {
@@ -1109,13 +1121,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   pickerRowAdded: {
-    backgroundColor: colors.accentFaint,
-    borderColor: colors.accentBorder,
+    backgroundColor: c.accentFaint,
+    borderColor: c.accentBorder,
   },
   emptyGroups: {
     alignItems: 'center',
@@ -1125,7 +1137,7 @@ const styles = StyleSheet.create({
   },
   emptyGroupsText: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
   createRowButton: {
@@ -1136,34 +1148,34 @@ const styles = StyleSheet.create({
     minHeight: control.md,
     paddingHorizontal: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
     borderWidth: 1,
-    borderColor: colors.accentBorder,
+    borderColor: c.accentBorder,
   },
   createRowLabel: {
     ...type.bodyMedium,
-    color: colors.accent,
+    color: c.accent,
   },
   createInput: {
     height: 48,
     borderRadius: radius.sm,
     paddingHorizontal: spacing.md,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    color: colors.text,
+    borderColor: c.hairlineSoft,
+    color: c.text,
     ...type.body,
   },
   primaryButton: {
     minHeight: control.md,
     paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
   primaryButtonLabel: {
     ...type.button,
-    color: colors.accentInk,
+    color: c.accentInk,
   },
 });

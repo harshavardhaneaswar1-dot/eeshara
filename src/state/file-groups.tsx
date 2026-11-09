@@ -17,8 +17,8 @@ export type FileGroup = {
 
 type FileGroupsContextValue = {
   groups: FileGroup[];
-  /** Creates a group, optionally with one file already inside. */
-  createGroup: (name: string, file?: RecentFile) => FileGroup;
+  /** Creates a group with its first file — an empty group is not a state. */
+  createGroup: (name: string, file: RecentFile) => FileGroup;
   addFileToGroup: (id: string, file: RecentFile) => boolean;
   removeFileFromGroup: (id: string, uri: string) => void;
   isFileInGroup: (id: string, uri: string) => boolean;
@@ -64,11 +64,11 @@ export function FileGroupsProvider({ children }: { children: ReactNode }) {
   );
 
   const createGroup = useCallback(
-    (name: string, file?: RecentFile): FileGroup => {
+    (name: string, file: RecentFile): FileGroup => {
       const group: FileGroup = {
         id: `file-group:${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         name: (name.trim() || 'New group').slice(0, 60),
-        files: file ? [file] : [],
+        files: [file],
         createdAt: Date.now(),
       };
       setGroups((prev) => [group, ...prev].slice(0, MAX_GROUPS));
@@ -98,11 +98,15 @@ export function FileGroupsProvider({ children }: { children: ReactNode }) {
 
   const removeFileFromGroup = useCallback((id: string, uri: string) => {
     setGroups((prev) =>
-      prev.map((group) =>
-        group.id === id
-          ? { ...group, files: group.files.filter((item) => item.uri !== uri) }
-          : group,
-      ),
+      prev
+        .map((group) =>
+          group.id === id
+            ? { ...group, files: group.files.filter((item) => item.uri !== uri) }
+            : group,
+        )
+        // A group that loses its last file deletes itself — an empty bucket
+        // holds nothing and only clutters the groups list.
+        .filter((group) => group.files.length > 0),
     );
   }, []);
 
@@ -134,7 +138,13 @@ async function loadGroups(): Promise<FileGroup[]> {
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isFileGroup).slice(0, MAX_GROUPS);
+    return (
+      parsed
+        .filter(isFileGroup)
+        // Groups that were persisted empty (older data) self-heal away.
+        .filter((group) => group.files.length > 0)
+        .slice(0, MAX_GROUPS)
+    );
   } catch {
     return [];
   }

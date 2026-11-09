@@ -26,21 +26,13 @@ import { PressableScale } from '@/components/pressable-scale';
 import { TrackRow } from '@/components/track-row';
 import { Button } from '@/components/ui';
 import { useToast } from '@/components/toast';
-import {
-  colors,
-  fade,
-  fonts,
-  gradients,
-  layout,
-  radius,
-  spacing,
-  type,
-} from '@/constants/tokens';
+import { fonts, layout, radius, spacing, type } from '@/constants/tokens';
 import { useDownloads, useDownloadsShelf } from '@/state/downloads';
 import { useFavorites } from '@/state/favorites';
 import { MIN_TRACKS_FOR_TOP, usePlayStats } from '@/state/play-stats';
 import { usePlayerActions, usePlayerQueue } from '@/state/player';
 import { useSavedPlaylists, type SavedPlaylist } from '@/state/playlists';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { confirm } from '@/utils/confirm';
 import { openSavedPlaylist } from '@/utils/open-saved-playlist';
 import {
@@ -68,6 +60,7 @@ function formatCount(count: number): string {
 }
 
 export function LibraryTab() {
+  const styles = useThemedStyles(stylesFactory);
   const [segment, setSegment] = useState<Segment>('playlists');
   const { playlists } = useSavedPlaylists();
   const { favorites } = useFavorites();
@@ -178,6 +171,7 @@ function SectionHead({
   count?: number;
   action?: ReactNode;
 }) {
+  const styles = useThemedStyles(stylesFactory);
   return (
     <View style={styles.sectionHead}>
       <View style={styles.sectionTitleRow}>
@@ -194,6 +188,8 @@ function SectionHead({
 }
 
 function PlaylistsPane() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const { playlists, createPlaylist, removePlaylist } = useSavedPlaylists();
   const { topTracks, distinctTracks } = usePlayStats();
   const toast = useToast();
@@ -220,7 +216,7 @@ function PlaylistsPane() {
       label: 'Add playlist',
       hint: 'Paste a link',
       icon: { ios: 'plus.circle.fill', android: 'add_circle', web: 'add_circle' },
-      tint: gradients.aurora,
+      tint: tc.gradients.aurora,
       onPress: () => setSheetVisible(true),
     },
     {
@@ -228,7 +224,7 @@ function PlaylistsPane() {
       label: 'New playlist',
       hint: 'Start empty',
       icon: { ios: 'square.and.pencil', android: 'playlist_add', web: 'playlist_add' },
-      tint: gradients.violet,
+      tint: tc.gradients.violet,
       onPress: () => {
         const customCount = playlists.filter((item) => item.kind === 'custom').length;
         const playlist = createPlaylist(`My Playlist ${customCount + 1}`);
@@ -246,7 +242,7 @@ function PlaylistsPane() {
         ? `${topTracks.length} most-played songs`
         : 'Play songs to build this',
     icon: { ios: 'flame.fill', android: 'local_fire_department', web: 'local_fire_department' },
-    tint: gradients.violet,
+    tint: tc.gradients.violet,
     onPress: () =>
       router.push({ pathname: '/playlist', params: { kind: 'top50', title: 'Your Top 50' } }),
   };
@@ -257,7 +253,7 @@ function PlaylistsPane() {
     subtitle: playlist.count > 0 ? `${playlist.count} songs` : 'Empty playlist',
     artwork: playlist.artwork || undefined,
     icon: { ios: 'music.note.list', android: 'library_music', web: 'library_music' },
-    tint: gradients.aurora,
+    tint: tc.gradients.aurora,
     onPress: () => openSavedPlaylist(playlist),
     menu: [
       {
@@ -319,6 +315,7 @@ function PlaylistsPane() {
 type DownloadItem = { kind: 'active' | 'done'; track: Track };
 
 function DownloadsPane() {
+  const styles = useThemedStyles(stylesFactory);
   const { downloadedTracks, activeTracks, progress, toggleDownload } = useDownloads();
   const { player, pickerTrack, setPickerTrack, handlePlayNext, handleAddToQueue } =
     useTrackActions();
@@ -412,6 +409,7 @@ function DownloadsPane() {
 }
 
 function FavoritesPane() {
+  const styles = useThemedStyles(stylesFactory);
   const { favorites } = useFavorites();
   const { player, pickerTrack, setPickerTrack, handlePlayNext, handleAddToQueue } =
     useTrackActions();
@@ -458,6 +456,7 @@ function FavoritesPane() {
 }
 
 function HistoryPane() {
+  const styles = useThemedStyles(stylesFactory);
   const { history } = usePlayerQueue();
   const { clearHistory } = usePlayerActions();
   const { player, pickerTrack, setPickerTrack, handlePlayNext, handleAddToQueue } =
@@ -532,6 +531,7 @@ function HistoryPane() {
 }
 
 function StatCell({ label, value }: { label: string; value: string }) {
+  const styles = useThemedStyles(stylesFactory);
   return (
     <View style={styles.statCell}>
       <Text style={styles.statValue}>{value}</Text>
@@ -541,6 +541,8 @@ function StatCell({ label, value }: { label: string; value: string }) {
 }
 
 function StatsPane() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const { topTracks, counts, distinctTracks, totalPlays } = usePlayStats();
   const topArtists = useMemo(() => rankTopArtists(topTracks, counts, 5), [counts, topTracks]);
   const artistCount = useMemo(() => distinctArtistCount(topTracks), [topTracks]);
@@ -556,7 +558,7 @@ function StatsPane() {
       showsVerticalScrollIndicator={false}>
       <View style={styles.statsHero}>
         <LinearGradient
-          colors={[colors.ambientViolet, fade.violet]}
+          colors={[tc.ambientViolet, tc.fade.violet]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={StyleSheet.absoluteFill}
@@ -619,7 +621,7 @@ function StatsPane() {
               <SymbolView
                 name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
                 size={16}
-                tintColor={colors.textSecondary}
+                tintColor={tc.textSecondary}
               />
             </PressableScale>
           ))}
@@ -643,7 +645,7 @@ function StatsPane() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   wrap: {
     flex: 1,
   },
@@ -662,28 +664,28 @@ const styles = StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   segmentActive: {
-    backgroundColor: colors.accentSoft,
-    borderColor: colors.accent,
+    backgroundColor: c.accentSoft,
+    borderColor: c.accent,
   },
   segmentLabel: {
     ...type.bodySm,
     fontFamily: fonts.bodySemiBold,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   segmentLabelActive: {
-    color: colors.accent,
+    color: c.accent,
   },
   segmentCount: {
     ...type.micro,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   segmentCountActive: {
-    color: colors.accent,
+    color: c.accent,
   },
   pane: {
     flex: 1,
@@ -724,42 +726,42 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
   },
   sectionCount: {
     ...type.caption,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   sectionNote: {
     ...type.bodySm,
-    color: colors.accent,
+    color: c.accent,
   },
   rowList: {
     gap: spacing.sm,
   },
   hint: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
     paddingHorizontal: spacing.lg,
   },
   clearLabel: {
     ...type.bodySm,
     fontFamily: fonts.bodySemiBold,
-    color: colors.accent,
+    color: c.accent,
   },
   downloadRow: {
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     marginBottom: spacing.sm,
     overflow: 'hidden',
   },
   statsHero: {
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.accentBorder,
+    borderColor: c.accentBorder,
     padding: spacing.xl,
     overflow: 'hidden',
   },
@@ -771,21 +773,21 @@ const styles = StyleSheet.create({
     height: 1.5,
     borderBottomLeftRadius: radius.pill,
     borderBottomRightRadius: radius.pill,
-    backgroundColor: colors.accentLine,
+    backgroundColor: c.accentLine,
   },
   statsOverline: {
     ...type.overline,
-    color: colors.accent,
+    color: c.accent,
     letterSpacing: 1.6,
   },
   statsTotal: {
     ...type.hero,
-    color: colors.text,
+    color: c.text,
     marginTop: spacing.sm,
   },
   statsHint: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   statRow: {
     flexDirection: 'row',
@@ -798,16 +800,16 @@ const styles = StyleSheet.create({
   },
   statValue: {
     ...type.title,
-    color: colors.text,
+    color: c.text,
   },
   statLabel: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   statDivider: {
     width: StyleSheet.hairlineWidth,
     alignSelf: 'stretch',
-    backgroundColor: colors.hairline,
+    backgroundColor: c.hairline,
     marginHorizontal: spacing.md,
   },
   artistList: {
@@ -825,11 +827,11 @@ const styles = StyleSheet.create({
   artistRank: {
     ...type.timecode,
     fontVariant: ['tabular-nums'],
-    color: colors.textSecondary,
+    color: c.textSecondary,
     width: 22,
   },
   artistRankTop: {
-    color: colors.accent,
+    color: c.accent,
   },
   artistMeta: {
     flex: 1,
@@ -843,29 +845,29 @@ const styles = StyleSheet.create({
   },
   artistName: {
     ...type.bodyMedium,
-    color: colors.text,
+    color: c.text,
     flex: 1,
   },
   artistPlays: {
     ...type.timecode,
     fontVariant: ['tabular-nums'],
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   artistTracks: {
     ...type.micro,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   barTrack: {
     height: 2.5,
     marginTop: 2,
     borderRadius: radius.progress,
-    backgroundColor: colors.hairlineSoft,
+    backgroundColor: c.hairlineSoft,
     overflow: 'hidden',
   },
   barFill: {
     height: '100%',
     borderRadius: radius.progress,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   statsActions: {
     gap: spacing.sm,

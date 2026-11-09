@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { fonts, radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 
 function readHeapBytes(): number | null {
   if (typeof performance === 'undefined') return null;
@@ -19,6 +20,7 @@ function formatMB(bytes: number): string {
  * OS memory API for its own process, so it shows a dash there.
  */
 export function RamTag() {
+  const styles = useThemedStyles(stylesFactory);
   const [heap, setHeap] = useState<number | null>(() => readHeapBytes());
 
   useEffect(() => {
@@ -46,6 +48,7 @@ export function RamTag() {
  * to pages, so EST is a floor, not a ceiling.
  */
 export function ResourceStats() {
+  const styles = useThemedStyles(stylesFactory);
   const [stats, setStats] = useState<{
     heapMB: number | null;
     images: number | null;
@@ -117,7 +120,7 @@ function heapMBAdd(heapMB: number | null, decodedMB: number | null): number | nu
   return heapMB + decodedMB;
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   tag: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -125,29 +128,29 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
     borderRadius: radius.pill,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairline,
+    borderColor: c.hairline,
     alignSelf: 'flex-start',
   },
   dot: {
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   label: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   value: {
     ...type.bodySm,
     fontFamily: fonts.bodySemiBold,
-    color: colors.text,
+    color: c.text,
     fontVariant: ['tabular-nums'],
   },
   live: {
     ...type.micro,
-    color: colors.accent,
+    color: c.accent,
   },
 });

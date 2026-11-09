@@ -24,7 +24,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AmbientBackdrop } from '@/components/backdrops/ambient-backdrop';
 import { PressableScale } from '@/components/pressable-scale';
 import { Button } from '@/components/ui';
-import { colors, control, radius, spacing, type } from '@/constants/tokens';
+import { control, radius, spacing, type } from '@/constants/tokens';
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import {
   COUNTRIES,
@@ -34,6 +34,7 @@ import {
   type CountryCode,
   type LanguageCode,
 } from '@/state/preferences';
+import { type ThemeColors, usePalette, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 
 function deviceCountry(): CountryCode {
@@ -52,6 +53,8 @@ function deviceLanguage(): LanguageCode | null {
 }
 
 export default function SetupScreen() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const bottomInset = useMiniPlayerInset();
   const [name, setName] = useState('');
   const [language, setLanguage] = useState<LanguageCode | null>(deviceLanguage);
@@ -59,6 +62,9 @@ export default function SetupScreen() {
   const [focused, setFocused] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(false);
+  // Setup renders for both brand-new installs (default look) and returning
+  // users who re-opened it — both read the persisted palette.
+  const themeId = usePalette().id;
 
   const heroOpacity = useSharedValue(0);
   const heroY = useSharedValue(20);
@@ -137,7 +143,7 @@ export default function SetupScreen() {
 
   return (
     <View style={styles.root}>
-      <AmbientBackdrop palette="neon" dim />
+      <AmbientBackdrop palette={themeId} dim />
 
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <KeyboardAvoidingView
@@ -164,7 +170,7 @@ export default function SetupScreen() {
                 <SymbolView
                   name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
                   size={22}
-                  tintColor={colors.text}
+                  tintColor={tc.text}
                 />
               </PressableScale>
             </Animated.View>
@@ -182,7 +188,7 @@ export default function SetupScreen() {
                 value={name}
                 onChangeText={setName}
                 placeholder="Your name"
-                placeholderTextColor={colors.textSecondary}
+                placeholderTextColor={tc.textSecondary}
                 maxLength={20}
                 autoCapitalize="words"
                 autoCorrect={false}
@@ -259,10 +265,11 @@ export default function SetupScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) =>
+  StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
     overflow: 'hidden',
   },
   safe: {
@@ -294,15 +301,15 @@ const styles = StyleSheet.create({
   },
   title: {
     ...type.displayLg,
-    color: colors.text,
+    color: c.text,
     textAlign: 'center',
-    textShadowColor: colors.accentSoft,
+    textShadowColor: c.accentSoft,
     textShadowOffset: { width: 0, height: 0 },
     textShadowRadius: 24,
   },
   subtitle: {
     ...type.body,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     marginTop: spacing.sm,
     textAlign: 'center',
   },
@@ -313,7 +320,7 @@ const styles = StyleSheet.create({
   },
   label: {
     ...type.bodySemiBold,
-    color: colors.text,
+    color: c.text,
     marginBottom: spacing.sm,
   },
   labelLanguage: {
@@ -325,15 +332,15 @@ const styles = StyleSheet.create({
   input: {
     height: 54,
     borderRadius: radius.md,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    color: colors.text,
+    borderColor: c.hairlineSoft,
+    color: c.text,
     ...type.bodyLg,
     paddingHorizontal: spacing.lg,
   },
   inputFocused: {
-    borderColor: colors.accent,
+    borderColor: c.accent,
   },
   grid: {
     flexDirection: 'row',
@@ -345,25 +352,25 @@ const styles = StyleSheet.create({
     flexBasis: '47%',
     flexGrow: 1,
     borderRadius: radius.md,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     paddingVertical: spacing.lg,
     paddingHorizontal: spacing.lg,
     minHeight: 76,
     justifyContent: 'center',
   },
   cardSelected: {
-    borderColor: colors.accent,
-    backgroundColor: colors.accentSoft,
+    borderColor: c.accent,
+    backgroundColor: c.accentSoft,
   },
   cardLabel: {
     ...type.bodySemiBold,
-    color: colors.text,
+    color: c.text,
   },
   cardNative: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     marginTop: spacing.xs,
   },
   actions: {
@@ -377,7 +384,7 @@ const styles = StyleSheet.create({
   },
   saveError: {
     ...type.bodySm,
-    color: colors.danger,
+    color: c.danger,
     textAlign: 'center',
     marginTop: spacing.sm,
   },

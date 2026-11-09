@@ -15,16 +15,9 @@ import { EmptyBlock } from '@/components/home/empty-block';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { useToast } from '@/components/toast';
-import {
-  border,
-  colors,
-  control,
-  icon,
-  opacity,
-  radius,
-  spacing,
-  type,
-} from '@/constants/tokens';
+import { border, control, icon, opacity, radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
+
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import {
   addMemory,
@@ -51,6 +44,8 @@ const COUNTER_WARNING_AT = MAX_NOTE_LENGTH - 50;
  * every chat turn, so the user stays in control of what the model remembers.
  */
 export default function MemoryScreen() {
+const tc = useThemedColors();
+const styles = useThemedStyles(stylesFactory);
   const toast = useToast();
   const bottomInset = useMiniPlayerInset();
   const [notes, setNotes] = useState<MemoryNote[]>([]);
@@ -205,7 +200,7 @@ export default function MemoryScreen() {
               value={draft}
               onChangeText={setDraft}
               placeholder="e.g. I prefer Telugu songs and a 320 kbps stream"
-              placeholderTextColor={colors.textSecondary}
+              placeholderTextColor={tc.textSecondary}
               style={styles.input}
               multiline
               maxLength={MAX_NOTE_LENGTH}
@@ -331,7 +326,7 @@ export default function MemoryScreen() {
                         <SymbolView
                           name={{ ios: 'pencil', android: 'edit', web: 'edit' }}
                           size={icon.sm}
-                          tintColor={colors.textSecondary}
+                          tintColor={tc.textSecondary}
                         />
                       </PressableScale>
                       <PressableScale
@@ -343,7 +338,7 @@ export default function MemoryScreen() {
                         <SymbolView
                           name={{ ios: 'trash', android: 'delete', web: 'delete' }}
                           size={16}
-                          tintColor={colors.danger}
+                          tintColor={tc.danger}
                         />
                       </PressableScale>
                     </View>
@@ -363,6 +358,7 @@ export default function MemoryScreen() {
  * cap, so a screen reader is not announcing every single keystroke.
  */
 function NoteCounter({ length }: { length: number }) {
+const styles = useThemedStyles(stylesFactory);
   const nearLimit = length >= COUNTER_WARNING_AT;
   return (
     <Text
@@ -374,10 +370,10 @@ function NoteCounter({ length }: { length: number }) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   flex: {
     flex: 1,
@@ -388,16 +384,16 @@ const styles = StyleSheet.create({
   },
   note: {
     ...type.body,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     marginBottom: spacing.lg,
   },
   composer: {
     gap: spacing.sm,
     padding: spacing.md,
     borderRadius: radius.lg,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.glass,
+    borderColor: c.glass,
   },
   composerFooter: {
     flexDirection: 'row',
@@ -407,19 +403,19 @@ const styles = StyleSheet.create({
   },
   counter: {
     ...type.timecode,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     fontVariant: ['tabular-nums'],
   },
   counterWarning: {
-    color: colors.warning,
+    color: c.warning,
   },
   input: {
     minHeight: 76,
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.sm,
     borderRadius: radius.md,
-    backgroundColor: colors.surfaceRaised,
-    color: colors.text,
+    backgroundColor: c.surfaceRaised,
+    color: c.text,
     ...type.bodyLg,
     textAlignVertical: 'top',
   },
@@ -429,14 +425,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   saveDisabled: {
     opacity: opacity.disabled,
   },
   saveText: {
     ...type.button,
-    color: colors.accentInk,
+    color: c.accentInk,
   },
   listHeader: {
     flexDirection: 'row',
@@ -447,28 +443,28 @@ const styles = StyleSheet.create({
   },
   listTitle: {
     ...type.overline,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   clearText: {
     ...type.bodySemiBold,
-    color: colors.danger,
+    color: c.danger,
   },
   empty: {
     padding: spacing.xl,
     borderRadius: radius.lg,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     alignItems: 'center',
     gap: spacing.xs,
   },
   emptyTitle: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
   },
   emptyBody: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
   card: {
@@ -478,14 +474,14 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     marginBottom: spacing.sm,
     borderRadius: radius.lg,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   cardText: {
     ...type.body,
     flex: 1,
-    color: colors.text,
+    color: c.text,
   },
   cardActions: {
     flexDirection: 'row',
@@ -518,13 +514,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: border.thin,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   cancelText: {
     ...type.button,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   inlineSaveButton: {
     alignSelf: 'center',

@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router, useIsFocused } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useEffect, useState } from 'react';
@@ -21,7 +22,6 @@ import { ScreenHeader } from '@/components/screen-header';
 import { useToast } from '@/components/toast';
 import { SettingsGroup, SettingsRow } from '@/components/ui';
 import {
-    colors,
     control,
     opacity,
     radius,
@@ -53,10 +53,20 @@ import {
 } from '@/state/preferences';
 import { resetAppData } from '@/state/reset';
 import { clearSearchHistory } from '@/state/search-history';
+import { setTheme } from '@/state/theme';
 import { confirm } from '@/utils/confirm';
 import { haptics } from '@/utils/haptics';
+import {
+    type ThemeColors,
+    usePalette,
+    useThemedColors,
+    useThemedStyles,
+} from '@/theme';
+import { THEME_LIST, type Palette } from '@/theme/palettes';
 
 export default function SettingsScreen() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const player = usePlayerActions();
   const playerQueue = usePlayerQueue();
   const favorites = useFavorites();
@@ -66,6 +76,10 @@ export default function SettingsScreen() {
   const toast = useToast();
   const bottomInset = useMiniPlayerInset();
   const isFocused = useIsFocused();
+  // Provider subscription — the screen re-renders in place on every change so
+  // the picker's checkmark (and, after style conversion, the page itself)
+  // follows the new palette instantly.
+  const { id: themeId } = usePalette();
   const [name, setName] = useState('');
   const [language, setLanguage] = useState<LanguageCode | null>(null);
   const [country, setCountry] = useState<CountryCode | null>(null);
@@ -159,6 +173,11 @@ export default function SettingsScreen() {
     setAudioQuality(value).then(() => {
       toast(value === '96' ? 'Data saver on (96 kbps)' : 'High quality (320 kbps)');
     });
+  };
+
+  const changeTheme = (item: Palette) => {
+    if (themeId === item.id) return;
+    void setTheme(item.id).then(() => toast(`${item.label} theme on`));
   };
 
   const toggleAutoplay = () => {
@@ -293,7 +312,7 @@ export default function SettingsScreen() {
             value={name}
             onChangeText={setName}
             placeholder="Your name"
-            placeholderTextColor={colors.textSecondary}
+            placeholderTextColor={tc.textSecondary}
             maxLength={20}
             autoCapitalize="words"
             autoCorrect={false}
@@ -368,6 +387,37 @@ export default function SettingsScreen() {
           </Text>
         </SettingsGroup>
 
+        <SettingsGroup title="Appearance">
+          <Text style={[styles.label, styles.labelSpaced]}>Accent colour — applies instantly</Text>
+          <View
+            style={styles.languageGrid}
+            accessibilityRole="radiogroup"
+            accessibilityLabel="Accent colour">
+            {THEME_LIST.map((item) => (
+              <PressableScale
+                key={item.id}
+                onPress={() => changeTheme(item)}
+                style={[
+                  styles.languageCard,
+                  themeId === item.id && styles.languageCardActive,
+                ]}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: themeId === item.id }}>
+                <LinearGradient
+                  colors={item.swatch}
+                  start={{ x: 0, y: 0.5 }}
+                  end={{ x: 1, y: 0.5 }}
+                  style={styles.themeSwatch}
+                />
+                <Text style={styles.languageLabel}>{item.label}</Text>
+              </PressableScale>
+            ))}
+          </View>
+          <Text style={styles.hint}>
+            Recolours buttons, the player glow and the tab tint. Dark surfaces stay dark.
+          </Text>
+        </SettingsGroup>
+
         <SettingsGroup title="Playback">
           <SettingsRow
             label={sleepLabel}
@@ -389,9 +439,9 @@ export default function SettingsScreen() {
               <View pointerEvents="none">
                 <Switch
                   value={autoplay}
-                  trackColor={{ false: colors.surface3, true: colors.accent }}
-                  thumbColor={colors.onAccent}
-                  ios_backgroundColor={colors.surface3}
+                  trackColor={{ false: tc.surface3, true: tc.accent }}
+                  thumbColor={tc.onAccent}
+                  ios_backgroundColor={tc.surface3}
                 />
               </View>
             }
@@ -509,10 +559,11 @@ export default function SettingsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) =>
+  StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   content: {
     padding: spacing.lg,
@@ -530,13 +581,13 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accentSoft,
+    backgroundColor: c.accentSoft,
     borderWidth: 1,
-    borderColor: colors.accentBorder,
+    borderColor: c.accentBorder,
   },
   avatarLabel: {
     ...type.display,
-    color: colors.accent,
+    color: c.accent,
   },
   heroText: {
     flex: 1,
@@ -544,15 +595,15 @@ const styles = StyleSheet.create({
   },
   heroName: {
     ...type.title,
-    color: colors.text,
+    color: c.text,
   },
   heroMeta: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   label: {
     ...type.caption,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   labelSpaced: {
     marginTop: spacing.sm,
@@ -560,10 +611,10 @@ const styles = StyleSheet.create({
   input: {
     height: control.md,
     borderRadius: radius.sm,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    color: colors.text,
+    borderColor: c.hairlineSoft,
+    color: c.text,
     ...type.body,
     paddingHorizontal: spacing.md,
   },
@@ -578,30 +629,36 @@ const styles = StyleSheet.create({
     minHeight: control.md,
     justifyContent: 'center',
     borderRadius: radius.sm,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
   },
   languageCardActive: {
-    borderColor: colors.accent,
-    backgroundColor: colors.accentSoft,
+    borderColor: c.accent,
+    backgroundColor: c.accentSoft,
   },
   languageLabel: {
     ...type.bodySemiBold,
-    color: colors.text,
+    color: c.text,
   },
   languageNative: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     marginTop: 1,
+  },
+  themeSwatch: {
+    height: 22,
+    borderRadius: radius.xs,
+    marginBottom: spacing.sm,
+    alignSelf: 'stretch',
   },
   save: {
     minHeight: control.md,
     paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: spacing.sm,
@@ -611,21 +668,21 @@ const styles = StyleSheet.create({
   },
   saveLabel: {
     ...type.button,
-    color: colors.accentInk,
+    color: c.accentInk,
   },
   hint: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   hintWarning: {
-    color: colors.warning,
+    color: c.warning,
   },
   aboutRow: {
     ...type.bodyMedium,
-    color: colors.text,
+    color: c.text,
   },
   aboutBody: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
 });

@@ -5,15 +5,8 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { ArtworkVisibilityProvider } from '@/components/artwork-visibility';
 import { NowPlayingBubble } from '@/components/now-playing-bubble';
-import { colors, fade, layout, spacing } from '@/constants/tokens';
-
-/**
- * Home's ambient light, layered behind every tab: a violet wash that fades
- * into the flat background by mid-screen, plus a faint cyan glow behind the
- * greeting. Same recipe as the player's backdrop, dialed down.
- */
-const AMBIENT_TOP: [string, string] = [colors.ambientVioletSoft, fade.violet];
-const AMBIENT_GLOW: [string, string] = [colors.accentFaint, fade.accent];
+import { layout, spacing } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 type TabScreenProps = {
   children: ReactNode;
@@ -42,6 +35,13 @@ export function TabScreen({
   showMiniPlayer = true,
   contentStyle,
 }: TabScreenProps) {
+  const styles = useThemedStyles(stylesFactory);
+  const tc = useThemedColors();
+  // Home's ambient light, layered behind every tab: a violet wash that fades
+  // into the flat background by mid-screen, plus a faint glow behind the
+  // greeting. Re-derived from the palette on every theme switch.
+  const ambientTop: [string, string] = [tc.ambientVioletSoft, tc.fade.violet];
+  const ambientGlow: [string, string] = [tc.accentFaint, tc.fade.accent];
   const insets = useSafeAreaInsets();
   const bubbleBottom = Platform.OS === 'ios' ? layout.tabBar + insets.bottom : 0;
 
@@ -50,14 +50,14 @@ export function TabScreen({
       <SafeAreaView style={styles.safeArea} edges={['top']}>
         <LinearGradient
           pointerEvents="none"
-          colors={AMBIENT_TOP}
+          colors={ambientTop}
           start={{ x: 0.5, y: 0 }}
           end={{ x: 0.5, y: 1 }}
           style={styles.ambientTop}
         />
         <LinearGradient
           pointerEvents="none"
-          colors={AMBIENT_GLOW}
+          colors={ambientGlow}
           start={{ x: 0.5, y: 0 }}
           end={{ x: 0.5, y: 1 }}
           style={styles.ambientGlow}
@@ -78,10 +78,10 @@ export function TabScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   ambientTop: {
     position: 'absolute',

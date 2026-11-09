@@ -8,8 +8,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { Button } from '@/components/ui';
-import { colors, control, icon as iconSize, radius, spacing, type } from '@/constants/tokens';
+import { control, icon as iconSize, radius, spacing, type } from '@/constants/tokens';
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 
 type Icon = { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
@@ -35,28 +36,34 @@ const ICONS = {
 
 type Tone = 'accent' | 'success' | 'danger' | 'neutral';
 
-const TONES: Record<Tone, { tint: string; background: string; border: string }> = {
-  accent: {
-    tint: colors.accent,
-    background: colors.accentSoft,
-    border: colors.accentBorder,
-  },
-  success: {
-    tint: colors.success,
-    background: colors.successSoft,
-    border: colors.successBorder,
-  },
-  danger: {
-    tint: colors.danger,
-    background: colors.dangerSoft,
-    border: colors.dangerBorder,
-  },
-  neutral: {
-    tint: colors.textSecondary,
-    background: colors.surface,
-    border: colors.hairlineSoft,
-  },
-};
+/**
+ * Badge colouring per status tone. The neutral/status families never change;
+ * the accent triplet reads the live palette so the badge follows the theme.
+ */
+function toneStyles(c: ThemeColors): Record<Tone, { tint: string; background: string; border: string }> {
+  return {
+    accent: {
+      tint: c.accent,
+      background: c.accentSoft,
+      border: c.accentBorder,
+    },
+    success: {
+      tint: c.success,
+      background: c.successSoft,
+      border: c.successBorder,
+    },
+    danger: {
+      tint: c.danger,
+      background: c.dangerSoft,
+      border: c.dangerBorder,
+    },
+    neutral: {
+      tint: c.textSecondary,
+      background: c.surface,
+      border: c.hairlineSoft,
+    },
+  };
+}
 
 const MONTHS = [
   'Jan',
@@ -106,6 +113,7 @@ function autoCheckLabel(value: Updates.UpdatesCheckAutomaticallyValue | null): s
 }
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
+  const styles = useThemedStyles(stylesFactory);
   return (
     <View style={styles.card}>
       <Text style={styles.cardTitle} accessibilityRole="header">
@@ -125,6 +133,7 @@ function InfoRow({
   value: string;
   selectable?: boolean;
 }) {
+  const styles = useThemedStyles(stylesFactory);
   return (
     <View style={styles.infoRow}>
       <Text style={styles.infoLabel}>{label}</Text>
@@ -140,6 +149,7 @@ function InfoRow({
 }
 
 function Step({ children }: { children: ReactNode }) {
+  const styles = useThemedStyles(stylesFactory);
   return (
     <View style={styles.step}>
       <View style={styles.dot} />
@@ -158,6 +168,8 @@ function Step({ children }: { children: ReactNode }) {
  * screen explains that state instead of failing silently.
  */
 export default function UpdatesScreen() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const bottomInset = useMiniPlayerInset();
   const enabled = Updates.isEnabled;
   const {
@@ -211,14 +223,14 @@ export default function UpdatesScreen() {
     try {
       await Updates.reloadAsync({
         reloadScreenOptions: {
-          backgroundColor: colors.bg,
-          spinner: { enabled: true, color: colors.accent, size: 'medium' },
+          backgroundColor: tc.bg,
+          spinner: { enabled: true, color: tc.accent, size: 'medium' },
         },
       });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not restart.');
     }
-  }, []);
+  }, [tc.bg, tc.accent]);
 
   // One automatic check per visit: the update page is already a deliberate
   // action, and expo-updates also checks on cold launch.
@@ -290,7 +302,7 @@ export default function UpdatesScreen() {
   }
 
   const percent = Math.round(Math.min(Math.max(downloadProgress ?? 0, 0), 1) * 100);
-  const toneStyle = TONES[tone];
+  const toneStyle = toneStyles(tc)[tone];
 
   let buttonLabel = 'Check for updates';
   let buttonLoading = isChecking;
@@ -413,7 +425,7 @@ export default function UpdatesScreen() {
             <SymbolView
               name={showTechnical ? ICONS.chevronUp : ICONS.chevronDown}
               size={iconSize.md}
-              tintColor={colors.textSecondary}
+              tintColor={tc.textSecondary}
             />
           </PressableScale>
 
@@ -467,10 +479,10 @@ export default function UpdatesScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   content: {
     padding: spacing.lg,
@@ -496,7 +508,7 @@ const styles = StyleSheet.create({
   },
   statusBody: {
     ...type.body,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
     maxWidth: 320,
   },
@@ -508,25 +520,25 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     marginTop: spacing.xs,
     borderRadius: radius.pill,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     overflow: 'hidden',
   },
   progressFill: {
     height: '100%',
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   card: {
     padding: spacing.lg,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     gap: spacing.sm,
   },
   cardTitle: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
     marginBottom: spacing.xs,
   },
   infoRow: {
@@ -537,11 +549,11 @@ const styles = StyleSheet.create({
   },
   infoLabel: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   infoValue: {
     ...type.bodySm,
-    color: colors.text,
+    color: c.text,
     flexShrink: 1,
     textAlign: 'right',
   },
@@ -560,7 +572,7 @@ const styles = StyleSheet.create({
   },
   disclosureSubtitle: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   disclosureBody: {
     gap: spacing.sm,
@@ -568,15 +580,15 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
     marginVertical: spacing.sm,
-    backgroundColor: colors.hairlineSoft,
+    backgroundColor: c.hairlineSoft,
   },
   detailTitle: {
     ...type.bodySemiBold,
-    color: colors.text,
+    color: c.text,
   },
   detailText: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   step: {
     flexDirection: 'row',
@@ -588,19 +600,19 @@ const styles = StyleSheet.create({
     height: 6,
     marginTop: 7,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   stepText: {
     ...type.body,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     flex: 1,
   },
   emphasis: {
     ...type.bodyMedium,
-    color: colors.text,
+    color: c.text,
   },
   code: {
     ...type.bodySm,
-    color: colors.accent,
+    color: c.accent,
   },
 });

@@ -1,4 +1,5 @@
 import { useEffect, useId } from 'react';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 import {
   StyleSheet,
   View,
@@ -35,7 +36,6 @@ import {
   type BackdropRibbon,
   type BackdropPaletteId,
 } from '@/constants/backdrops';
-import { colors } from '@/constants/tokens';
 
 type AmbientBackdropProps = {
   /** Palette id from `BACKDROP_PALETTES`. Defaults to the brand aurora. */
@@ -65,6 +65,7 @@ export function AmbientBackdrop({
   dim = false,
   style,
 }: AmbientBackdropProps) {
+  const styles = useThemedStyles(stylesFactory);
   const { width, height } = useWindowDimensions();
   const reduceMotion = useReducedMotion();
   const breathe = useSharedValue(0);
@@ -257,6 +258,7 @@ function MusicNote({
   height: number;
   moving: boolean;
 }) {
+  const styles = useThemedStyles(stylesFactory);
   const drift = useSharedValue(0);
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const size = width * note.size;
@@ -324,6 +326,7 @@ function Visualizer({
   height: number;
   moving: boolean;
 }) {
+  const styles = useThemedStyles(stylesFactory);
   const barWidth = width * bars.width;
   const gap = width * bars.gap;
   const tallest = width * Math.max(...bars.heights);
@@ -368,6 +371,7 @@ function VisualizerBar({
   index: number;
   moving: boolean;
 }) {
+  const styles = useThemedStyles(stylesFactory);
   const pulse = useSharedValue(1);
 
   useEffect(() => {
@@ -413,9 +417,9 @@ function VisualizerBar({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   root: {
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
     overflow: 'hidden',
   },
   note: {
@@ -430,6 +434,6 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   dim: {
-    backgroundColor: colors.scrimSoft,
+    backgroundColor: c.scrimSoft,
   },
 });

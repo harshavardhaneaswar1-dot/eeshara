@@ -17,9 +17,10 @@ import { MediaSquareCard } from '@/components/home/cards';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { SkeletonGrid } from '@/components/home/skeleton-shelf';
 import { ScreenHeader } from '@/components/screen-header';
-import { colors, motion, spacing, type } from '@/constants/tokens';
+import { motion, spacing, type } from '@/constants/tokens';
 import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 import { useArtworkReporter } from '@/utils/visible-artwork';
 
@@ -32,6 +33,8 @@ type ChartsState = {
 };
 
 export default function ChartsScreen() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   useClearImagesOnBlur();
   const bottomInset = useMiniPlayerInset();
   const chartArt = useArtworkReporter<ChartRef>((item) => chartToCard(item).artwork);
@@ -159,8 +162,8 @@ export default function ChartsScreen() {
                 <RefreshControl
                   refreshing={refreshing}
                   onRefresh={refresh}
-                  tintColor={colors.accent}
-                  colors={[colors.accent]}
+                  tintColor={tc.accent}
+                  colors={[tc.accent]}
                 />
               }
               renderItem={({ item }: ListRenderItemInfo<ChartRef>) => {
@@ -201,10 +204,10 @@ export default function ChartsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   fill: {
     flex: 1,
@@ -234,11 +237,11 @@ const styles = StyleSheet.create({
   },
   listTitle: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
   },
   listCount: {
     ...type.caption,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   gridContent: {
     paddingHorizontal: spacing.lg,

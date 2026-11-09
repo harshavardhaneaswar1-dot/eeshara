@@ -18,8 +18,8 @@
  * tinted inline highlights — so assistant replies do not read as one flat
  * block of body text.
  */
-import { memo, useMemo } from 'react';
-import { Linking, StyleSheet, Text, View } from 'react-native';
+import { memo, useMemo, useState } from 'react';
+import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
   ChartBlock,
@@ -27,7 +27,8 @@ import {
   isChartLanguage,
   isMindMapLanguage,
 } from '@/components/chat/chart-block';
-import { colors, fonts, radius } from '@/constants/tokens';
+import { fonts, radius } from '@/constants/tokens';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 
 type InlineToken = {
   type:
@@ -490,6 +491,7 @@ function parseBlocks(source: string): Block[] {
 }
 
 function Inline({ text }: { text: string }) {
+  const styles = useThemedStyles(stylesFactory);
   return (
     <>
       {parseInline(text).map((token, index) => {
@@ -573,7 +575,101 @@ function Inline({ text }: { text: string }) {
   );
 }
 
+/** Minimum width a table column gets before the table starts scrolling. */
+const TABLE_COLUMN_MIN_WIDTH = 80;
+/** Longest a single column grows before its text wraps instead. */
+const TABLE_COLUMN_MAX_WIDTH = 260;
+/** Rough average glyph width at the table's 13px font size. */
+const TABLE_CHAR_WIDTH = 7;
+
+/**
+ * Wide tables scroll sideways inside their own frame. Squeezing every column
+ * into the chat width made cells wrap into tall towers, so each column asks
+ * for enough width for its content and the table scrolls when that overflows.
+ */
+function MarkdownTable({ header, rows }: { header: string[]; rows: string[][] }) {
+  const styles = useThemedStyles(stylesFactory);
+  const [viewportWidth, setViewportWidth] = useState(0);
+
+  // Size each column from its longest cell, then share any leftover width
+  // proportionally so tables that already fit still fill the row evenly.
+  const columnWidths = useMemo(() => {
+    const lengths = header.map((cell, cellIndex) =>
+      Math.max(
+        4,
+        Math.min(
+          36,
+          Math.max(
+            cell.length,
+            ...rows.map((row) => (row[cellIndex] ?? '').length),
+          ),
+        ),
+      ),
+    );
+    const desired = lengths.map((length) =>
+      Math.min(
+        TABLE_COLUMN_MAX_WIDTH,
+        Math.max(TABLE_COLUMN_MIN_WIDTH, length * TABLE_CHAR_WIDTH + 20),
+      ),
+    );
+    const desiredTotal = desired.reduce((sum, width) => sum + width, 0);
+    const slack = Math.max(0, viewportWidth - desiredTotal);
+    const totalLength = lengths.reduce((sum, length) => sum + length, 0) || 1;
+    return desired.map(
+      (columnWidth, cellIndex) => columnWidth + (lengths[cellIndex] / totalLength) * slack,
+    );
+  }, [header, rows, viewportWidth]);
+
+  const contentWidth = columnWidths.reduce((sum, width) => sum + width, 0);
+  const canScroll = viewportWidth > 0 && contentWidth > viewportWidth + 1;
+
+  return (
+    <ScrollView
+      horizontal
+      nestedScrollEnabled
+      scrollEnabled={canScroll}
+      showsHorizontalScrollIndicator={canScroll}
+      style={styles.tableScroll}
+      onLayout={(event) => {
+        const next = event.nativeEvent.layout.width;
+        if (next > 0 && Math.abs(next - viewportWidth) > 1) setViewportWidth(next);
+      }}>
+      <View style={[styles.table, { width: contentWidth }]}>
+        <View style={[styles.tableRow, styles.tableHeaderRow]}>
+          {header.map((cell, cellIndex) => (
+            <Text
+              key={cellIndex}
+              selectable
+              style={[
+                styles.tableCell,
+                styles.tableHeaderCell,
+                { width: columnWidths[cellIndex] },
+              ]}>
+              <Inline text={cell} />
+            </Text>
+          ))}
+        </View>
+        {rows.map((row, rowIndex) => (
+          <View
+            key={rowIndex}
+            style={[styles.tableRow, rowIndex % 2 === 1 && styles.tableRowAlt]}>
+            {header.map((_, cellIndex) => (
+              <Text
+                key={cellIndex}
+                selectable
+                style={[styles.tableCell, { width: columnWidths[cellIndex] }]}>
+                <Inline text={row[cellIndex] ?? ''} />
+              </Text>
+            ))}
+          </View>
+        ))}
+      </View>
+    </ScrollView>
+  );
+}
+
 function MarkdownTextImpl({ text }: { text: string }) {
+  const styles = useThemedStyles(stylesFactory);
   const blocks = useMemo(() => parseBlocks(text), [text]);
   // A short lead sentence set slightly larger gives longer answers an
   // editorial shape instead of one flat column of 16px text.
@@ -607,50 +703,8 @@ function MarkdownTextImpl({ text }: { text: string }) {
                 ))}
               </View>
             );
-          case 'table': {
-            // Size columns by their longest content instead of equal widths —
-            // otherwise a "#" column eats as much space as "Notes".
-            const weights = block.header.map((cell, cellIndex) =>
-              Math.max(
-                4,
-                Math.min(
-                  48,
-                  Math.max(
-                    cell.length,
-                    ...block.rows.map((row) => (row[cellIndex] ?? '').length),
-                  ),
-                ),
-              ),
-            );
-            return (
-              <View key={index} style={styles.table}>
-                <View style={[styles.tableRow, styles.tableHeaderRow]}>
-                  {block.header.map((cell, cellIndex) => (
-                    <Text
-                      key={cellIndex}
-                      selectable
-                      style={[styles.tableCell, styles.tableHeaderCell, { flex: weights[cellIndex] }]}>
-                      <Inline text={cell} />
-                    </Text>
-                  ))}
-                </View>
-                {block.rows.map((row, rowIndex) => (
-                  <View
-                    key={rowIndex}
-                    style={[styles.tableRow, rowIndex % 2 === 1 && styles.tableRowAlt]}>
-                    {block.header.map((_, cellIndex) => (
-                      <Text
-                        key={cellIndex}
-                        selectable
-                        style={[styles.tableCell, { flex: weights[cellIndex] }]}>
-                        <Inline text={row[cellIndex] ?? ''} />
-                      </Text>
-                    ))}
-                  </View>
-                ))}
-              </View>
-            );
-          }
+          case 'table':
+            return <MarkdownTable key={index} header={block.header} rows={block.rows} />;
           case 'code': {
             const codeFallback = (
               <View style={styles.codeBlock}>
@@ -723,7 +777,7 @@ function MarkdownTextImpl({ text }: { text: string }) {
  */
 export const MarkdownText = memo(MarkdownTextImpl);
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   root: {
     gap: 12,
   },
@@ -731,7 +785,7 @@ const styles = StyleSheet.create({
     fontFamily: fonts.body,
     fontSize: 16,
     lineHeight: 26,
-    color: colors.text,
+    color: c.text,
   },
   /** First paragraph of a multi-block reply, set like a magazine deck. */
   paragraphLead: {
@@ -740,7 +794,7 @@ const styles = StyleSheet.create({
     lineHeight: 28,
   },
   heading: {
-    color: colors.text,
+    color: c.text,
   },
   h1: {
     fontFamily: fonts.display,
@@ -752,7 +806,7 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodySemiBold,
     fontSize: 19,
     lineHeight: 27,
-    color: colors.accent,
+    color: c.accent,
   },
   /** Section label: tiny, bold, spaced — a completely different texture. */
   h3: {
@@ -761,7 +815,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     letterSpacing: 1.4,
     textTransform: 'uppercase',
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   bold: {
     fontFamily: fonts.bodySemiBold,
@@ -777,24 +831,24 @@ const styles = StyleSheet.create({
   },
   highlight: {
     fontFamily: fonts.bodyMedium,
-    color: colors.accent,
-    backgroundColor: colors.accentSoft,
+    color: c.accent,
+    backgroundColor: c.accentSoft,
   },
   inlineCode: {
     fontFamily: fonts.mono,
     fontSize: 14,
-    color: colors.accent,
-    backgroundColor: colors.accentSoft,
+    color: c.accent,
+    backgroundColor: c.accentSoft,
     borderRadius: 4,
   },
   link: {
-    color: colors.accent,
+    color: c.accent,
     textDecorationLine: 'underline',
   },
   /** Inline formula: italic reads as math without pulling in a math font. */
   mathInline: {
     fontFamily: fonts.bodyItalic,
-    color: colors.text,
+    color: c.text,
   },
   /** Display formula: centred on its own tinted row, like the code block. */
   mathBlock: {
@@ -808,7 +862,7 @@ const styles = StyleSheet.create({
     fontFamily: fonts.body,
     fontSize: 17,
     lineHeight: 28,
-    color: colors.text,
+    color: c.text,
     textAlign: 'center',
   },
   list: {
@@ -823,25 +877,28 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodySemiBold,
     fontSize: 16,
     lineHeight: 26,
-    color: colors.accent,
+    color: c.accent,
   },
   listText: {
     flex: 1,
     fontFamily: fonts.body,
     fontSize: 16,
     lineHeight: 26,
-    color: colors.text,
+    color: c.text,
+  },
+  tableScroll: {
+    width: '100%',
   },
   table: {
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     borderRadius: radius.sm,
     overflow: 'hidden',
   },
   tableRow: {
     flexDirection: 'row',
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.hairlineSoft,
+    borderTopColor: c.hairlineSoft,
   },
   tableHeaderRow: {
     borderTopWidth: 0,
@@ -856,11 +913,11 @@ const styles = StyleSheet.create({
     fontFamily: fonts.body,
     fontSize: 13,
     lineHeight: 19,
-    color: colors.text,
+    color: c.text,
   },
   tableHeaderCell: {
     fontFamily: fonts.bodySemiBold,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   codeBlock: {
     backgroundColor: 'rgba(255, 255, 255, 0.06)',
@@ -872,21 +929,21 @@ const styles = StyleSheet.create({
     fontFamily: fonts.mono,
     fontSize: 13,
     lineHeight: 20,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   quote: {
     borderLeftWidth: 2,
-    borderLeftColor: colors.accentBorder,
+    borderLeftColor: c.accentBorder,
     paddingLeft: 12,
   },
   quoteText: {
     fontFamily: fonts.bodyItalic,
     fontSize: 17,
     lineHeight: 27,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   hr: {
     height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.hairlineSoft,
+    backgroundColor: c.hairlineSoft,
   },
 });

@@ -7,9 +7,10 @@ import { HomeTab } from '@/components/home/home-tab';
 import { SleepTimerSheet } from '@/components/home/sleep-timer-sheet';
 import { PressableScale } from '@/components/pressable-scale';
 import { TabScreen } from '@/components/tabs/tab-screen';
-import { colors, control, radius, spacing, type } from '@/constants/tokens';
+import { control, radius, spacing, type } from '@/constants/tokens';
 import { useNow } from '@/hooks/use-now';
 import { usePlayerPrefs } from '@/state/player';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import {
   languageLabel,
   loadPreferences,
@@ -30,6 +31,8 @@ function timeGreeting(now: number): string {
 }
 
 export default function HomeRoute() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [timerVisible, setTimerVisible] = useState(false);
 
@@ -86,7 +89,7 @@ export default function HomeRoute() {
                 <SymbolView
                   name={{ ios: 'chart.bar.fill', android: 'bar_chart', web: 'bar_chart' }}
                   size={20}
-                  tintColor={colors.textSecondary}
+                  tintColor={tc.textSecondary}
                 />
               </PressableScale>
               <PressableScale
@@ -97,7 +100,7 @@ export default function HomeRoute() {
                 <SymbolView
                   name={{ ios: 'moon.zzz.fill', android: 'bedtime', web: 'bedtime' }}
                   size={20}
-                  tintColor={sleepActive ? colors.accent : colors.textSecondary}
+                  tintColor={sleepActive ? tc.accent : tc.textSecondary}
                 />
               </PressableScale>
               <PressableScale
@@ -108,7 +111,7 @@ export default function HomeRoute() {
                 <SymbolView
                   name={{ ios: 'gearshape.fill', android: 'settings', web: 'settings' }}
                   size={20}
-                  tintColor={colors.textSecondary}
+                  tintColor={tc.textSecondary}
                 />
               </PressableScale>
             </View>
@@ -121,7 +124,7 @@ export default function HomeRoute() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -134,11 +137,11 @@ const styles = StyleSheet.create({
   },
   greeting: {
     ...type.displayLg,
-    color: colors.text,
+    color: c.text,
   },
   tagline: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     marginTop: 2,
   },
   actions: {
@@ -152,8 +155,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.pill,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
 });

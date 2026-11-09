@@ -2,9 +2,11 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { LibraryTab } from '@/components/library/library-tab';
 import { TabScreen } from '@/components/tabs/tab-screen';
-import { colors, type } from '@/constants/tokens';
+import { type } from '@/constants/tokens';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 
 export default function LibraryRoute() {
+  const styles = useThemedStyles(stylesFactory);
   return (
     <TabScreen
       header={
@@ -20,16 +22,16 @@ export default function LibraryRoute() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   headerWrap: {
     gap: 2,
   },
   title: {
     ...type.display,
-    color: colors.text,
+    color: c.text,
   },
   subtitle: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
 });

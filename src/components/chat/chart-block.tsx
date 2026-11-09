@@ -30,7 +30,8 @@ import Svg, {
   Text as SvgText,
 } from 'react-native-svg';
 
-import { colors, fonts, radius, spacing } from '@/constants/tokens';
+import { fonts, radius, spacing } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 type ChartKind = 'line' | 'area' | 'bar' | 'scatter' | 'pie';
 type Datum = { label: string; value: number };
@@ -44,19 +45,26 @@ const CHART_LANGUAGES = new Set(['chart', 'graph', 'plot']);
 const MIND_MAP_LANGUAGES = new Set(['mindmap', 'mind-map', 'mind_map', 'tree']);
 const MIND_DIRECTIONS = new Set<MindDirection>(['left', 'right', 'up', 'down']);
 
-/** Palette cycled across series so multi-line charts stay legible in dark mode. */
-const PALETTE = [
-  colors.accent,
-  '#8B7BF7',
-  colors.success,
-  colors.warning,
-  colors.danger,
-  '#38BDF8',
-  '#F472B6',
-  '#A3E635',
-];
+/**
+ * Palette cycled across series so multi-line charts stay legible in dark mode.
+ * The lead entries follow the active accent; status/series colours stay fixed.
+ */
+function seriesPalette(c: ThemeColors): string[] {
+  return [
+    c.accent,
+    '#8B7BF7',
+    c.success,
+    c.warning,
+    c.danger,
+    '#38BDF8',
+    '#F472B6',
+    '#A3E635',
+  ];
+}
 
 const SVG_HEIGHT = 200;
+/** Height beyond which a chart or mind map scrolls inside its own frame. */
+const BLOCK_MAX_HEIGHT = 280;
 const PAD_LEFT = 44;
 const PAD_RIGHT = 12;
 const PAD_TOP = 14;
@@ -101,7 +109,7 @@ function toData(raw: unknown): Datum[] {
   return out;
 }
 
-function parseChart(source: string): Chart | null {
+function parseChart(source: string, paletteColors: readonly string[]): Chart | null {
   let json: unknown;
   try {
     json = JSON.parse(source);
@@ -152,7 +160,7 @@ function parseChart(source: string): Chart | null {
 
   series = series.map((entry, index) => ({
     ...entry,
-    color: entry.color || PALETTE[index % PALETTE.length],
+    color: entry.color || paletteColors[index % paletteColors.length],
   }));
 
   return {
@@ -317,6 +325,9 @@ function arcPath(cx: number, cy: number, r: number, start: number, end: number):
 }
 
 function Pie({ chart, size }: { chart: Chart; size: number }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
+  const PALETTE = seriesPalette(tc);
   const data = chart.series[0]?.data ?? [];
   const total = data.reduce((sum, datum) => sum + Math.max(0, datum.value), 0);
   if (total <= 0) return null;
@@ -339,7 +350,7 @@ function Pie({ chart, size }: { chart: Chart; size: number }) {
                 key={index}
                 d={arcPath(cx, cy, r, angle, angle + sweep)}
                 fill={PALETTE[index % PALETTE.length]}
-                stroke={colors.bg}
+                stroke={tc.bg}
                 strokeWidth={1.5}
               />
             );
@@ -369,6 +380,7 @@ function Pie({ chart, size }: { chart: Chart; size: number }) {
 }
 
 function ChartBody({ chart, width }: { chart: Chart; width: number }) {
+  const tc = useThemedColors();
   const labels = chart.series[0]?.data.map((datum) => datum.label) ?? [];
   const allValues = chart.series.flatMap((entry) => entry.data.map((datum) => datum.value));
   const rawMin = Math.min(...allValues);
@@ -404,14 +416,14 @@ function ChartBody({ chart, width }: { chart: Chart; width: number }) {
               y1={y}
               x2={width - PAD_RIGHT}
               y2={y}
-              stroke={colors.hairlineSoft}
+              stroke={tc.hairlineSoft}
               strokeWidth={1}
             />
             <SvgText
               x={PAD_LEFT - 6}
               y={y + 3.5}
               fontSize={10}
-              fill={colors.textSecondary}
+              fill={tc.textSecondary}
               textAnchor="end">
               {formatTick(value)}
             </SvgText>
@@ -424,7 +436,7 @@ function ChartBody({ chart, width }: { chart: Chart; width: number }) {
         y1={zeroY}
         x2={width - PAD_RIGHT}
         y2={zeroY}
-        stroke={colors.textSecondary}
+        stroke={tc.textSecondary}
         strokeWidth={1}
       />
 
@@ -435,7 +447,7 @@ function ChartBody({ chart, width }: { chart: Chart; width: number }) {
             x={chart.type === 'bar' ? bandX(index) : pointX(index)}
             y={SVG_HEIGHT - 8}
             fontSize={10}
-            fill={colors.textSecondary}
+            fill={tc.textSecondary}
             textAnchor="middle">
             {label.length > 8 ? `${label.slice(0, 7)}…` : label}
           </SvgText>
@@ -518,9 +530,41 @@ function ChartBody({ chart, width }: { chart: Chart; width: number }) {
   );
 }
 
+/**
+ * Keeps a tall chart from taking over the reply: content over the cap scrolls
+ * vertically inside the block. Short charts stay compact because the frame
+ * hugs its content until the cap is reached, and gestures pass through when
+ * there is nothing to scroll.
+ */
+function ChartFrame({ children }: { children: ReactNode }) {
+  const styles = useThemedStyles(stylesFactory);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [contentHeight, setContentHeight] = useState(0);
+  const scrollable = contentHeight > viewportHeight + 1;
+
+  return (
+    <ScrollView
+      nestedScrollEnabled
+      scrollEnabled={scrollable}
+      showsVerticalScrollIndicator={scrollable}
+      style={styles.frame}
+      onLayout={(event) => {
+        const next = event.nativeEvent.layout.height;
+        if (next > 0 && Math.abs(next - viewportHeight) > 1) setViewportHeight(next);
+      }}
+      onContentSizeChange={(_, height) => {
+        if (Math.abs(height - contentHeight) > 1) setContentHeight(height);
+      }}>
+      {children}
+    </ScrollView>
+  );
+}
+
 export function ChartBlock({ source, fallback }: { source: string; fallback: ReactNode }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const [width, setWidth] = useState(0);
-  const chart = useMemo(() => parseChart(source), [source]);
+  const chart = useMemo(() => parseChart(source, seriesPalette(tc)), [source, tc]);
 
   if (!chart) return <>{fallback}</>;
 
@@ -532,41 +576,55 @@ export function ChartBlock({ source, fallback }: { source: string; fallback: Rea
   const showLegend = chart.series.length > 1 || chart.type === 'pie';
 
   return (
-    <View style={styles.root}>
-      {chart.title ? <Text style={styles.title}>{chart.title}</Text> : null}
-      <View style={styles.plotHost} onLayout={onLayout}>
-        {chart.type === 'pie' ? (
-          <Pie chart={chart} size={Math.min(width || 160, 180)} />
-        ) : width > 0 ? (
-          <ChartBody chart={chart} width={width} />
-        ) : null}
-      </View>
-      {showLegend && chart.type !== 'pie' && (
-        <View style={styles.legendWrap}>
-          {chart.series.map((entry, index) => (
-            <View key={index} style={styles.legendRow}>
-              <View style={[styles.legendDot, { backgroundColor: entry.color }]} />
-              <Text style={styles.legendLabel} numberOfLines={1}>
-                {entry.name || `Series ${index + 1}`}
-              </Text>
-            </View>
-          ))}
+    <ChartFrame>
+      <View style={styles.root}>
+        {chart.title ? <Text style={styles.title}>{chart.title}</Text> : null}
+        <View style={styles.plotHost} onLayout={onLayout}>
+          {chart.type === 'pie' ? (
+            <Pie chart={chart} size={Math.min(width || 160, 180)} />
+          ) : width > 0 ? (
+            <ChartBody chart={chart} width={width} />
+          ) : null}
         </View>
-      )}
-      {chart.unit ? <Text style={styles.unit}>Values in {chart.unit}</Text> : null}
-    </View>
+        {showLegend && chart.type !== 'pie' && (
+          <View style={styles.legendWrap}>
+            {chart.series.map((entry, index) => (
+              <View key={index} style={styles.legendRow}>
+                <View style={[styles.legendDot, { backgroundColor: entry.color }]} />
+                <Text style={styles.legendLabel} numberOfLines={1}>
+                  {entry.name || `Series ${index + 1}`}
+                </Text>
+              </View>
+            ))}
+          </View>
+        )}
+        {chart.unit ? <Text style={styles.unit}>Values in {chart.unit}</Text> : null}
+      </View>
+    </ChartFrame>
   );
 }
 
 const MIND_PADDING = 24;
 /** Vertical spacing between stacked branches on the horizontal axis. */
-const MIND_ROW_STEP = 44;
+const MIND_ROW_STEP = 56;
 /** Horizontal spacing between levels and between stacked vertical branches. */
-const MIND_COL_STEP = 150;
+const MIND_COL_STEP = 176;
+/**
+ * The root-to-first-ring lead. Longer than the per-level step so the centre
+ * breathes and the eye reads the hub before the branches, instead of the
+ * first pills crowding the root pill.
+ */
+const MIND_ROOT_STEP = 250;
 /** Vertical spacing between levels on the up/down axis. */
 const MIND_LEVEL_STEP = 74;
-const MIND_NODE_W = 110;
-const MIND_NODE_H = 30;
+/** Pill size — labels wrap onto two lines inside instead of being sliced. */
+const MIND_NODE_W = 136;
+const MIND_NODE_H = 40;
+/** Breathing room enforced between any two pills. */
+const MIND_NODE_GAP = 8;
+/** Characters that fit on one pill line at the label size. */
+const MIND_LINE_CHARS = 18;
+const MIND_MAX_LINES = 2;
 
 type PlacedMindNode = {
   node: MindNode;
@@ -576,11 +634,49 @@ type PlacedMindNode = {
   depth: number;
   /** Direction of the edge from the parent; null on the root. */
   direction: MindDirection | null;
-  parent: { x: number; y: number } | null;
+  /** Index of this node's parent in the placed list; null on the root. */
+  parentIndex: number | null;
+  /** The label pre-wrapped to the pill's line budget. */
+  lines: string[];
 };
 
 function isHorizontalDirection(direction: MindDirection): boolean {
   return direction === 'left' || direction === 'right';
+}
+
+/**
+ * SVG text cannot wrap on its own, so each label is pre-wrapped to at most two
+ * pill lines. Only what still overflows the second line is ellipsized — short
+ * labels now render whole instead of being sliced at 16 characters.
+ */
+function wrapMindLabel(label: string): string[] {
+  const words = label.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [''];
+  const lines: string[] = [];
+  let current = '';
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index];
+    const candidate = current ? `${current} ${word}` : word;
+    if (!current || candidate.length <= MIND_LINE_CHARS) {
+      current = candidate;
+      continue;
+    }
+    lines.push(current);
+    if (lines.length === MIND_MAX_LINES - 1) {
+      const rest = words.slice(index).join(' ');
+      lines.push(
+        rest.length > MIND_LINE_CHARS ? `${rest.slice(0, MIND_LINE_CHARS - 1)}…` : rest,
+      );
+      return lines;
+    }
+    current = word;
+  }
+  if (current) lines.push(current);
+  return lines
+    .slice(0, MIND_MAX_LINES)
+    .map((line) =>
+      line.length > MIND_LINE_CHARS ? `${line.slice(0, MIND_LINE_CHARS - 1)}…` : line,
+    );
 }
 
 /** Rows (or columns) a branch needs so its descendants do not overlap. */
@@ -612,16 +708,25 @@ function layoutBranch(
   y: number,
   depth: number,
   direction: MindDirection | null,
-  parent: { x: number; y: number } | null,
+  parentIndex: number | null,
   out: PlacedMindNode[],
 ) {
-  out.push({ node, x, y, depth, direction, parent });
+  const index = out.length;
+  out.push({
+    node,
+    x,
+    y,
+    depth,
+    direction,
+    parentIndex,
+    lines: wrapMindLabel(node.label),
+  });
   if (node.children.length === 0) return;
 
   // Each direction gets its own group, so one parent can fan out all four ways.
   const groups = new Map<MindDirection, MindNode[]>();
-  node.children.forEach((child, index) => {
-    const childDir = childDirection(child, direction, index);
+  node.children.forEach((child, childIndex) => {
+    const childDir = childDirection(child, direction, childIndex);
     const list = groups.get(childDir) ?? [];
     list.push(child);
     groups.set(childDir, list);
@@ -632,24 +737,79 @@ function layoutBranch(
     const total = spans.reduce((sum, span) => sum + span, 0);
 
     if (isHorizontalDirection(groupDir)) {
+      // The root's first ring gets the longer lead; deeper levels stay tight.
+      const step = depth === 0 ? MIND_ROOT_STEP : MIND_COL_STEP;
       let cursor = y - (total * MIND_ROW_STEP) / 2;
-      children.forEach((child, index) => {
-        const span = spans[index];
+      children.forEach((child, childIndex) => {
+        const span = spans[childIndex];
         const childY = cursor + (span * MIND_ROW_STEP) / 2;
-        const childX = x + (groupDir === 'right' ? 1 : -1) * MIND_COL_STEP;
+        const childX = x + (groupDir === 'right' ? 1 : -1) * step;
         cursor += span * MIND_ROW_STEP;
-        layoutBranch(child, childX, childY, depth + 1, groupDir, { x, y }, out);
+        layoutBranch(child, childX, childY, depth + 1, groupDir, index, out);
       });
     } else {
       let cursor = x - (total * MIND_COL_STEP) / 2;
-      children.forEach((child, index) => {
-        const span = spans[index];
+      children.forEach((child, childIndex) => {
+        const span = spans[childIndex];
         const childX = cursor + (span * MIND_COL_STEP) / 2;
         const childY = y + (groupDir === 'down' ? 1 : -1) * MIND_LEVEL_STEP;
         cursor += span * MIND_COL_STEP;
-        layoutBranch(child, childX, childY, depth + 1, groupDir, { x, y }, out);
+        layoutBranch(child, childX, childY, depth + 1, groupDir, index, out);
       });
     }
+  }
+}
+
+/**
+ * Branches are laid out independently around their own parent, so pills from
+ * different parents can land on the same spot (a left branch's downward
+ * children stacking onto the root's downward children, for example — the two
+ * labels then print over each other). This pass pushes the later pill — and
+ * the whole branch it carries — away along that branch's own stacking axis
+ * until every pair clears with a gap.
+ */
+function resolveMindCollisions(placed: PlacedMindNode[]) {
+  const childrenOf = new Map<number, number[]>();
+  placed.forEach((entry, index) => {
+    if (entry.parentIndex === null) return;
+    const list = childrenOf.get(entry.parentIndex) ?? [];
+    list.push(index);
+    childrenOf.set(entry.parentIndex, list);
+  });
+
+  const shiftBranch = (index: number, dx: number, dy: number) => {
+    const entry = placed[index];
+    entry.x += dx;
+    entry.y += dy;
+    for (const childIndex of childrenOf.get(index) ?? []) {
+      shiftBranch(childIndex, dx, dy);
+    }
+  };
+
+  const overlaps = (a: PlacedMindNode, b: PlacedMindNode) =>
+    Math.abs(a.x - b.x) < MIND_NODE_W + MIND_NODE_GAP &&
+    Math.abs(a.y - b.y) < MIND_NODE_H + MIND_NODE_GAP;
+
+  for (let pass = 0; pass < 3; pass += 1) {
+    let moved = false;
+    for (let i = 0; i < placed.length; i += 1) {
+      for (let j = i + 1; j < placed.length; j += 1) {
+        const anchor = placed[i];
+        const mover = placed[j];
+        if (!overlaps(anchor, mover)) continue;
+        moved = true;
+        // Horizontal branches stack vertically and vertical branches stack
+        // horizontally — push the mover along the axis it stacks on.
+        if (mover.direction !== null && isHorizontalDirection(mover.direction)) {
+          const step = MIND_NODE_H + MIND_NODE_GAP;
+          shiftBranch(j, 0, mover.y >= anchor.y ? step : -step);
+        } else {
+          const step = MIND_NODE_W + MIND_NODE_GAP;
+          shiftBranch(j, mover.x >= anchor.x ? step : -step, 0);
+        }
+      }
+    }
+    if (!moved) break;
   }
 }
 
@@ -657,6 +817,9 @@ function layoutBranch(
 function buildMindMapLayout(map: MindMap) {
   const placed: PlacedMindNode[] = [];
   layoutBranch(map.root, 0, 0, 0, null, null, placed);
+  // Independent branches may collide — clear every overlap before the canvas
+  // is measured so connectors and centring follow the final positions.
+  resolveMindCollisions(placed);
 
   let reachX = 0;
   let reachY = 0;
@@ -676,10 +839,16 @@ function buildMindMapLayout(map: MindMap) {
   };
 }
 
-function connectorPath(entry: PlacedMindNode, offsetX: number, offsetY: number): string {
-  if (!entry.parent || !entry.direction) return '';
-  const px = entry.parent.x + offsetX;
-  const py = entry.parent.y + offsetY;
+function connectorPath(
+  entry: PlacedMindNode,
+  placed: PlacedMindNode[],
+  offsetX: number,
+  offsetY: number,
+): string {
+  if (entry.parentIndex === null || !entry.direction) return '';
+  const parent = placed[entry.parentIndex];
+  const px = parent.x + offsetX;
+  const py = parent.y + offsetY;
   const cx = entry.x + offsetX;
   const cy = entry.y + offsetY;
 
@@ -714,87 +883,114 @@ function connectorPath(entry: PlacedMindNode, offsetX: number, offsetY: number):
 /**
  * The root sits at the centre of the canvas; branches grow left, right, up or
  * down according to the model's direction tags, with untagged children
- * inheriting their parent's side. Wide maps open centred on the root.
+ * inheriting their parent's side. Wide maps open centred on the root, and tall
+ * maps scroll vertically inside a capped frame instead of stretching the reply.
  */
 function MindMapCanvas({ map }: { map: MindMap }) {
-  const scrollRef = useRef<ScrollView>(null);
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
+  const PALETTE = seriesPalette(tc);
+  const hScrollRef = useRef<ScrollView>(null);
+  const vScrollRef = useRef<ScrollView>(null);
   const centeredRef = useRef(false);
   const [viewportWidth, setViewportWidth] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
   const layout = useMemo(() => buildMindMapLayout(map), [map]);
+  const scrollable = viewportHeight > 0 && layout.height > viewportHeight + 1;
 
   useEffect(() => {
-    if (centeredRef.current || viewportWidth <= 0 || layout.width <= viewportWidth) return;
+    if (centeredRef.current || viewportWidth <= 0 || viewportHeight <= 0) return;
     centeredRef.current = true;
-    scrollRef.current?.scrollTo({
-      x: (layout.width - viewportWidth) / 2,
+    hScrollRef.current?.scrollTo({
+      x: Math.max(0, (layout.width - viewportWidth) / 2),
       animated: false,
     });
-  }, [viewportWidth, layout.width]);
+    vScrollRef.current?.scrollTo({
+      y: Math.max(0, (layout.height - viewportHeight) / 2),
+      animated: false,
+    });
+  }, [viewportWidth, viewportHeight, layout.width, layout.height]);
 
   return (
     <ScrollView
-      ref={scrollRef}
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      style={styles.scroll}
+      ref={vScrollRef}
+      nestedScrollEnabled
+      scrollEnabled={scrollable}
+      showsVerticalScrollIndicator={scrollable}
+      style={styles.mindFrame}
       onLayout={(event) => {
-        const next = event.nativeEvent.layout.width;
-        if (next > 0 && Math.abs(next - viewportWidth) > 1) setViewportWidth(next);
+        const next = event.nativeEvent.layout.height;
+        if (next > 0 && Math.abs(next - viewportHeight) > 1) setViewportHeight(next);
       }}>
-      <Svg width={layout.width} height={layout.height} style={styles.svg}>
-        {/* Connectors first so they sit behind the node pills */}
-        {layout.placed.map((entry, index) => {
-          if (!entry.parent || !entry.direction) return null;
-          return (
-            <Path
-              key={`edge-${index}`}
-              d={connectorPath(entry, layout.offsetX, layout.offsetY)}
-              stroke={PALETTE[entry.depth % PALETTE.length]}
-              strokeWidth={2}
-              fill="none"
-              opacity={0.55}
-            />
-          );
-        })}
-
-        {layout.placed.map((entry, index) => {
-          const color = PALETTE[entry.depth % PALETTE.length];
-          const cx = entry.x + layout.offsetX;
-          const cy = entry.y + layout.offsetY;
-          const isRoot = entry.depth === 0;
-          return (
-            <G key={`node-${index}`}>
-              <Rect
-                x={cx - MIND_NODE_W / 2}
-                y={cy - MIND_NODE_H / 2}
-                width={MIND_NODE_W}
-                height={MIND_NODE_H}
-                rx={MIND_NODE_H / 2}
-                fill={color}
-                opacity={isRoot ? 1 : 0.15}
-                stroke={color}
-                strokeWidth={isRoot ? 0 : 1.5}
+      <ScrollView
+        ref={hScrollRef}
+        horizontal
+        nestedScrollEnabled
+        showsHorizontalScrollIndicator={false}
+        style={styles.scroll}
+        onLayout={(event) => {
+          const next = event.nativeEvent.layout.width;
+          if (next > 0 && Math.abs(next - viewportWidth) > 1) setViewportWidth(next);
+        }}>
+        <Svg width={layout.width} height={layout.height} style={styles.svg}>
+          {/* Connectors first so they sit behind the node pills */}
+          {layout.placed.map((entry, index) => {
+            if (entry.parentIndex === null || !entry.direction) return null;
+            return (
+              <Path
+                key={`edge-${index}`}
+                d={connectorPath(entry, layout.placed, layout.offsetX, layout.offsetY)}
+                stroke={PALETTE[entry.depth % PALETTE.length]}
+                strokeWidth={2}
+                fill="none"
+                opacity={0.55}
               />
-              <SvgText
-                x={cx}
-                y={cy + 4}
-                fontSize={isRoot ? 12 : 11}
-                fontFamily={isRoot ? fonts.bodySemiBold : fonts.body}
-                fill={isRoot ? colors.onAccent : colors.text}
-                textAnchor="middle">
-                {entry.node.label.length > 18
-                  ? `${entry.node.label.slice(0, 16)}…`
-                  : entry.node.label}
-              </SvgText>
-            </G>
-          );
-        })}
-      </Svg>
+            );
+          })}
+
+          {layout.placed.map((entry, index) => {
+            const color = PALETTE[entry.depth % PALETTE.length];
+            const cx = entry.x + layout.offsetX;
+            const cy = entry.y + layout.offsetY;
+            const isRoot = entry.depth === 0;
+            const lineHeight = isRoot ? 14 : 13;
+            const baseline = cy + (isRoot ? 4.5 : 4);
+            return (
+              <G key={`node-${index}`}>
+                <Rect
+                  x={cx - MIND_NODE_W / 2}
+                  y={cy - MIND_NODE_H / 2}
+                  width={MIND_NODE_W}
+                  height={MIND_NODE_H}
+                  rx={MIND_NODE_H / 2}
+                  fill={color}
+                  opacity={isRoot ? 1 : 0.15}
+                  stroke={color}
+                  strokeWidth={isRoot ? 0 : 1.5}
+                />
+                {entry.lines.map((line, lineIndex) => (
+                  <SvgText
+                    key={lineIndex}
+                    x={cx}
+                    y={baseline + (lineIndex - (entry.lines.length - 1) / 2) * lineHeight}
+                    fontSize={isRoot ? 12 : 11}
+                    fontFamily={isRoot ? fonts.bodySemiBold : fonts.body}
+                    fill={isRoot ? tc.onAccent : tc.text}
+                    textAnchor="middle">
+                    {line}
+                  </SvgText>
+                ))}
+              </G>
+            );
+          })}
+        </Svg>
+      </ScrollView>
     </ScrollView>
   );
 }
 
 export function MindMapBlock({ source, fallback }: { source: string; fallback: ReactNode }) {
+  const styles = useThemedStyles(stylesFactory);
   const map = useMemo(() => parseMindMap(source), [source]);
   if (!map) return <>{fallback}</>;
 
@@ -806,13 +1002,21 @@ export function MindMapBlock({ source, fallback }: { source: string; fallback: R
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   root: {
     backgroundColor: 'rgba(255, 255, 255, 0.04)',
     borderRadius: radius.sm,
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.sm,
     gap: spacing.xs,
+  },
+  frame: {
+    width: '100%',
+    maxHeight: BLOCK_MAX_HEIGHT,
+  },
+  mindFrame: {
+    width: '100%',
+    maxHeight: BLOCK_MAX_HEIGHT,
   },
   scroll: {
     width: '100%',
@@ -823,7 +1027,7 @@ const styles = StyleSheet.create({
   title: {
     fontFamily: fonts.bodySemiBold,
     fontSize: 14,
-    color: colors.text,
+    color: c.text,
   },
   plotHost: {
     width: '100%',
@@ -856,18 +1060,18 @@ const styles = StyleSheet.create({
   legendLabel: {
     fontFamily: fonts.body,
     fontSize: 12,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     flexShrink: 1,
   },
   legendValue: {
     marginLeft: 'auto',
     fontFamily: fonts.bodyMedium,
     fontSize: 12,
-    color: colors.text,
+    color: c.text,
   },
   unit: {
     fontFamily: fonts.body,
     fontSize: 11,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
 });

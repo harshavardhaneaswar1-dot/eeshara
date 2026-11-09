@@ -2,7 +2,8 @@ import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, control, radius, spacing, type } from '@/constants/tokens';
+import { control, radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 type BlockIcon = { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
 
@@ -16,10 +17,12 @@ type EmptyBlockProps = {
 };
 
 export function EmptyBlock({ icon, title, body, actionLabel, onAction, tone }: EmptyBlockProps) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   return (
     <View style={[styles.wrap, tone === 'danger' && styles.wrapDanger]}>
       <View style={styles.icon}>
-        <SymbolView name={icon} size={26} tintColor={tone === 'danger' ? colors.danger : colors.textSecondary} />
+        <SymbolView name={icon} size={26} tintColor={tone === 'danger' ? tc.danger : tc.textSecondary} />
       </View>
       <Text style={styles.title} accessibilityRole="header">
         {title}
@@ -38,39 +41,39 @@ export function EmptyBlock({ icon, title, body, actionLabel, onAction, tone }: E
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   wrap: {
     alignItems: 'center',
     gap: spacing.sm,
     paddingVertical: spacing.xl,
     paddingHorizontal: spacing.lg,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   wrapDanger: {
-    borderColor: colors.dangerBorder,
-    backgroundColor: colors.dangerSoft,
+    borderColor: c.dangerBorder,
+    backgroundColor: c.dangerSoft,
   },
   icon: {
     width: 56,
     height: 56,
     borderRadius: radius.pill,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
   title: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
     textAlign: 'center',
   },
   body: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
     maxWidth: 300,
   },
@@ -79,12 +82,12 @@ const styles = StyleSheet.create({
     height: control.md,
     paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
   actionLabel: {
     ...type.button,
-    color: colors.accentInk,
+    color: c.accentInk,
   },
 });

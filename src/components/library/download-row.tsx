@@ -15,7 +15,8 @@ import Animated, {
 import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { fonts, radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
 type Props = {
@@ -31,6 +32,8 @@ type Props = {
  * exposes the live percentage plus a cancel action.
  */
 function DownloadRowImpl({ track, progress, onCancel }: Props) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const artwork = useVisibleArtwork(track.artwork ? rowArtwork(track.artwork) : undefined);
   const known = progress >= 0;
   const percent = known ? Math.round(Math.min(Math.max(progress, 0), 1) * 100) : 0;
@@ -73,7 +76,7 @@ function DownloadRowImpl({ track, progress, onCancel }: Props) {
           <SymbolView
             name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
             size={20}
-            tintColor={colors.textSecondary}
+            tintColor={tc.textSecondary}
           />
         </View>
       )}
@@ -109,7 +112,7 @@ function DownloadRowImpl({ track, progress, onCancel }: Props) {
           <SymbolView
             name={{ ios: 'xmark', android: 'close', web: 'close' }}
             size={16}
-            tintColor={colors.textSecondary}
+            tintColor={tc.textSecondary}
           />
         </PressableScale>
       </View>
@@ -119,7 +122,7 @@ function DownloadRowImpl({ track, progress, onCancel }: Props) {
 
 export const DownloadRow = memo(DownloadRowImpl);
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   wrap: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -132,13 +135,13 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: radius.sm,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
   },
   artFallback: {
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.hairline,
+    borderColor: c.hairline,
   },
   meta: {
     flex: 1,
@@ -148,23 +151,23 @@ const styles = StyleSheet.create({
   title: {
     ...type.body,
     fontFamily: fonts.bodySemiBold,
-    color: colors.text,
+    color: c.text,
   },
   artist: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   progressTrack: {
     height: 3,
     marginTop: 5,
     borderRadius: radius.pill,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
     overflow: 'hidden',
   },
   progressFill: {
     height: '100%',
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   progressUnknown: {
     width: '35%',
@@ -177,7 +180,7 @@ const styles = StyleSheet.create({
   },
   percent: {
     ...type.micro,
-    color: colors.accent,
+    color: c.accent,
     fontVariant: ['tabular-nums'],
   },
   cancel: {

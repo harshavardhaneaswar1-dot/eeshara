@@ -20,7 +20,7 @@ import { SavedPlaylistsShelf } from '@/components/home/saved-playlists-shelf';
 import { SectionHeader } from '@/components/home/section-header';
 import { ShelfList } from '@/components/home/shelf';
 import { SkeletonShelf } from '@/components/home/skeleton-shelf';
-import { colors, layout, motion, spacing, type } from '@/constants/tokens';
+import { layout, motion, spacing, type } from '@/constants/tokens';
 import { getPlaylistTracks } from '@/api/jiosaavn';
 import { getYouTubePlaylist } from '@/api/youtube';
 import type { Track } from '@/api/types';
@@ -35,6 +35,7 @@ import { useFavorites } from '@/state/favorites';
 import { MIN_TRACKS_FOR_TOP, usePlayStats } from '@/state/play-stats';
 import { usePlayerActions, usePlayerQueue } from '@/state/player';
 import { useSavedPlaylists, type SavedPlaylist } from '@/state/playlists';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 import { openSavedPlaylist } from '@/utils/open-saved-playlist';
 import { dedupeTracks } from '@/utils/track-text';
@@ -100,6 +101,7 @@ type HomeSection = {
 };
 
 function SectionSeparator() {
+  const styles = useThemedStyles(stylesFactory);
   return <View style={styles.separator} />;
 }
 
@@ -108,6 +110,8 @@ type HomeTabProps = {
 };
 
 function HomeTabImpl({ language }: HomeTabProps) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   // Home's busiest screen: it renders up to ten shelves. Reading only the action
   // and queue slices keeps the 1 Hz transport tick from re-rendering every card.
   const player = usePlayerActions();
@@ -486,8 +490,8 @@ function HomeTabImpl({ language }: HomeTabProps) {
             allTrending.refresh();
             moods.refresh();
           }}
-          tintColor={colors.accent}
-          colors={[colors.accent]}
+          tintColor={tc.accent}
+          colors={[tc.accent]}
         />
       }
     />
@@ -498,7 +502,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
 // every mounted card on each parent render.
 export const HomeTab = memo(HomeTabImpl);
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   scroll: {
     flex: 1,
   },
@@ -520,15 +524,15 @@ const styles = StyleSheet.create({
   },
   offline: {
     borderRadius: 12,
-    backgroundColor: colors.dangerSoft,
+    backgroundColor: c.dangerSoft,
     borderWidth: 1,
-    borderColor: colors.dangerBorder,
+    borderColor: c.dangerBorder,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
   },
   offlineText: {
     ...type.bodySm,
-    color: colors.danger,
+    color: c.danger,
     textAlign: 'center',
   },
 });

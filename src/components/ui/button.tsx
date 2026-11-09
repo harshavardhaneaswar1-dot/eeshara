@@ -3,14 +3,8 @@ import type { ReactNode } from 'react';
 
 import { PressableScale } from '@/components/pressable-scale';
 import { AppText } from '@/components/ui/text';
-import {
-  colors,
-  control,
-  icon as iconSize,
-  opacity,
-  radius,
-  spacing,
-} from '@/constants/tokens';
+import { control, icon as iconSize, opacity, radius, spacing } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 export type ButtonSize = 'md' | 'lg';
@@ -52,7 +46,20 @@ export function Button({
   style,
   accessibilityHint,
 }: ButtonProps) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const inactive = disabled || loading;
+
+  // Reads the palette at render: the accent pill, the glass outline and the
+  // danger wash are the three brand roles of the button.
+  const container =
+    variant === 'primary'
+      ? { backgroundColor: tc.accent }
+      : variant === 'danger'
+        ? { backgroundColor: tc.dangerSoft }
+        : variant === 'secondary'
+          ? { backgroundColor: tc.glass, borderWidth: 1, borderColor: tc.hairlineSoft }
+          : undefined;
 
   return (
     <PressableScale
@@ -65,7 +72,7 @@ export function Button({
       style={[
         styles.base,
         { height: HEIGHT[size] },
-        variantStyles[variant].container,
+        container,
         fullWidth && styles.fullWidth,
         inactive && styles.inactive,
         style,
@@ -74,7 +81,7 @@ export function Button({
         {loading ? (
           <ActivityIndicator
             size="small"
-            color={variant === 'primary' ? colors.onAccent : colors.text}
+            color={variant === 'primary' ? tc.onAccent : tc.text}
           />
         ) : (
           icon
@@ -93,7 +100,7 @@ export function Button({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   base: {
     justifyContent: 'center',
     paddingHorizontal: spacing.lg,
@@ -116,25 +123,6 @@ const styles = StyleSheet.create({
     marginRight: spacing.xs,
   },
 });
-
-const variantStyles = {
-  primary: StyleSheet.create({
-    container: { backgroundColor: colors.accent },
-  }),
-  secondary: StyleSheet.create({
-    container: {
-      backgroundColor: colors.glass,
-      borderWidth: 1,
-      borderColor: colors.hairlineSoft,
-    },
-  }),
-  ghost: StyleSheet.create({
-    container: { backgroundColor: 'transparent' },
-  }),
-  danger: StyleSheet.create({
-    container: { backgroundColor: colors.dangerSoft },
-  }),
-} as const;
 
 /** Icon size that pairs with a `md` button. */
 export const BUTTON_ICON_SIZE = iconSize.md;

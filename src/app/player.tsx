@@ -1,4 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
+import { type ThemeColors, useThemedColors, useThemedStyles, withAlpha } from '@/theme';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -19,6 +20,7 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
+  withDelay,
   withSequence,
   withSpring,
   withTiming,
@@ -33,24 +35,25 @@ import { ArtworkVisibilityProvider, VisibleArtworkImage } from '@/components/art
 import { DownloadButton } from '@/components/download-button';
 import { SleepTimerSheet } from '@/components/home/sleep-timer-sheet';
 import { PlaylistPickerSheet } from '@/components/playlist-picker-sheet';
+import { PlayerShell } from '@/components/player-skeleton';
 import { PressableScale } from '@/components/pressable-scale';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
 import {
-  colors,
-  control,
-  fade,
-  motion,
-  overlay,
-  radius,
-  shadow,
-  spacing,
-  springs,
-  type,
+    control,
+    motion,
+    overlay,
+    radius,
+    shadow,
+    spacing,
+    springs,
+    type,
 } from '@/constants/tokens';
+
 import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
 import { useFavorites } from '@/state/favorites';
 import { usePlayer } from '@/state/player';
+import { stampPlayerReturn } from '@/state/player-return';
 import { formatCount } from '@/utils/format-count';
 import { haptics } from '@/utils/haptics';
 
@@ -85,17 +88,28 @@ type Gradient = [string, string, string];
  */
 const QUEUE_COMMIT = 55;
 const QUEUE_FLICK_VELOCITY = -650;
+/**
+ * Upward travel (px) at which the queue doorway has fully dissolved. Sits past
+ * the commit distance so a committed pull is already mostly transparent when
+ * the queue page takes over — the hand-off reads as one motion.
+ */
+const QUEUE_BAR_FADE = 90;
+/** How long the doorway stays dissolved while the queue page covers it. */
+const QUEUE_BAR_RESET_MS = 300;
 /** Fraction of page height over which the dim/scale ramp saturates. */
 const QUEUE_FADE_SPAN = 0.45;
 /** Spring that flies the page off the top once the queue is committed. */
 const QUEUE_EXIT_SPRING = { damping: 26, stiffness: 420, mass: 0.6 } as const;
 
-const DEFAULT_GRADIENT: Gradient = [colors.ambientViolet, colors.ambientFade, colors.bg];
-const BOTTOM_SCRIM: [string, string] = [fade.scrim, colors.scrim];
 const ART_SWIPE_COMMIT = 64;
 const ART_SWIPE_FOLLOW = 0.35;
 const SPRING_BACK = { mass: 0.8, damping: 18, stiffness: 220 } as const;
-const DISMISS_COMMIT = 80;
+/**
+ * The downward share of the screen at which a page-down drag commits the
+ * close. The page then carries itself the rest of the way down while the
+ * route pops — the arrival's own motion, reversed.
+ */
+const DISMISS_COMMIT_FRACTION = 0.1;
 const WAVE_BARS = 52;
 
 /**
@@ -154,6 +168,7 @@ const WaveBars = memo(function WaveBars({
   fill?: boolean;
   width?: number;
 }) {
+  const styles = useThemedStyles(stylesFactory);
   return (
     <View style={[styles.waveRow, fill ? { width } : null]}>
       {bars.map((barHeight, index) => (
@@ -167,6 +182,12 @@ const WaveBars = memo(function WaveBars({
 });
 
 export default function PlayerScreen() {
+const tc = useThemedColors();
+const styles = useThemedStyles(stylesFactory);
+// Palette-driven gradients — the ambient glow behind the artwork and the
+// bottom scrim re-derive on every theme switch.
+const pageGradient: Gradient = [tc.ambientViolet, tc.ambientFade, tc.bg];
+const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
   const {
     track,
     phase,
@@ -198,6 +219,10 @@ export default function PlayerScreen() {
   const { isFavorite, toggleFavorite } = useFavorites();
   const toast = useToast();
   const { width, height } = useWindowDimensions();
+  // Downward travel a page-down drag needs before the close commits — a
+  // fraction of the screen, per the same choreography the mini player's
+  // own take-over mark follows.
+  const dismissCommit = height * DISMISS_COMMIT_FRACTION;
   const [barWidth, setBarWidth] = useState(0);
   const [scrubFrac, setScrubFrac] = useState<number | null>(null);
   // Committed seek target (seconds) held after release until the native
@@ -225,6 +250,10 @@ export default function PlayerScreen() {
   const [lastAudibleVolume, setLastAudibleVolume] = useState(1);
 
   const closePlayer = useCallback(() => {
+    // Stamp first: a returning mini player reads this moment on its fresh
+    // mount and appears in the dock with NO arrival motion — see
+    // state/player-return.
+    stampPlayerReturn();
     if (router.canGoBack()) {
       router.back();
     } else {
@@ -240,6 +269,9 @@ export default function PlayerScreen() {
   // Raw upward travel from the page gesture — kept linear so the commit maths
   // in onEnd can compare it against QUEUE_COMMIT, and rubber-banded on read.
   const queueY = useSharedValue(0);
+  // Upward travel of the slim queue doorway itself. Drives its lift and fade,
+  // the same hand-off the mini-player uses when it lifts into the player.
+  const queueBarY = useSharedValue(0);
   const dismissY = useSharedValue(0);
   const openQueuePage = useCallback(() => {
     if (queueNavRef.current) return;
@@ -553,7 +585,7 @@ export default function PlayerScreen() {
             // dead air before the queue appeared. The queue modal covers the
             // exit immediately, and its own staggered rows carry the reveal.
             openQueuePage();
-          } else if (e.translationY > DISMISS_COMMIT) {
+          } else if (e.translationY > dismissCommit) {
             dismissCommittedSV.value = true;
             dismissY.value = withSpring(height, { damping: 22, stiffness: 260 });
             buzzOpen();
@@ -574,10 +606,48 @@ export default function PlayerScreen() {
         })
         .runOnJS(true),
     // Shared values are stable refs — the gesture never needs rebuilding for
-    // them, and `height` is the only changing input (dismiss travel + queue
-    // exit distance).
+    // them, and `height`/`dismissCommit` are the only changing inputs
+    // (dismiss travel + queue exit distance).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [closePlayer, openQueuePage, height, buzzOpen, buzzCommit],
+    [closePlayer, openQueuePage, height, dismissCommit, buzzOpen, buzzCommit],
+  );
+
+  // The close-anywhere detector — the downward twin of the mini player's
+  // launch pad. It wraps the whole page, so a down-drag can START anywhere:
+  // over content that can really scroll the native scroll gesture wins and
+  // this pan loses silently (scrolling simply scrolls); over chrome, the
+  // artwork and the transport it is the way home. It only follows downward
+  // travel and commits at 10% of the screen — the page then carries itself
+  // down while the route pops.
+  const closeDownGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        // Downward activation only; a horizontal start
+        // keeps the waveform scrub in charge.
+        .activeOffsetY(16)
+        .failOffsetX([-12, 12])
+        .onUpdate((e) => {
+          'worklet';
+          dismissY.value = Math.max(0, e.translationY);
+        })
+        .onFinalize((e, success) => {
+          'worklet';
+          if (!success) return; // the scroll or another pan owns the drag
+          if (e.translationY > dismissCommit) {
+            dismissY.value = withSpring(height, { damping: 22, stiffness: 260 });
+            buzzOpen();
+            closePlayer();
+          } else {
+            dismissY.value = withSpring(0, SPRING_BACK);
+          }
+        })
+        .runOnJS(true),
+    // dismissY is a stable shared value; closePlayer/buzzOpen are stable
+    // callbacks; height/dismissCommit are plain numbers. Gesture worklets
+    // mutate Reanimated shared values by design — the compiler lint cannot
+    // see past the worklet boundary.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [closePlayer, buzzOpen, height, dismissCommit],
   );
 
   // The deck lives inside the body ScrollView. Without a simultaneous
@@ -612,6 +682,49 @@ export default function PlayerScreen() {
     [openQueuePage, scrollGesture],
   );
 
+  // The queue doorway's own pan: the bar rides the finger upward and dissolves
+  // on the way, the same hand-off the mini-player makes into the player. Kept
+  // separate from `queueSwipeGesture` so a swipe on the deck opens the queue
+  // without dragging the bar. Settles only in onFinalize — an onEnd here would
+  // run first and the following finalize spring would cancel the commit tc.fade.
+  const queueBarGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetY(-14)
+        .failOffsetY(12)
+        .failOffsetX([-24, 24])
+        .onUpdate((e) => {
+          'worklet';
+          queueBarY.value = Math.min(Math.max(0, -e.translationY), QUEUE_BAR_FADE);
+        })
+        // openQueuePage touches queueNavRef, but only when the gesture fires.
+        // eslint-disable-next-line react-hooks/refs
+        .onFinalize((e, success) => {
+          'worklet';
+          const up = -e.translationY;
+          if (success && (up > QUEUE_COMMIT || e.velocityY < QUEUE_FLICK_VELOCITY)) {
+            // Finish the dissolve under the incoming queue page instead of
+            // snapping back to full opacity for the length of the push, then
+            // re-arm while the page covers the player. The player stays
+            // mounted beneath /queue, so an invisible bar would greet the user
+            // when they close it again.
+            queueBarY.value = withSequence(
+              withTiming(QUEUE_BAR_FADE, { duration: motion.fast }),
+              withDelay(QUEUE_BAR_RESET_MS, withTiming(0, { duration: 0 })),
+            );
+            openQueuePage();
+            return;
+          }
+          // Short releases and cancelled gestures spring home — the style
+          // fades the bar back in as it returns.
+          queueBarY.value = withSpring(0, SPRING_BACK);
+        })
+        .runOnJS(true),
+    // queueBarY is a stable shared value — intentionally not a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [openQueuePage],
+  );
+
   // Re-arm the page gesture every time this screen regains focus. The queue is
   // opened with push(), so the player stays MOUNTED underneath it: without
   // this reset the committed flags stay true and every later swipe is ignored,
@@ -621,6 +734,7 @@ export default function PlayerScreen() {
     queueCommittedSV.value = false;
     dismissCommittedSV.value = false;
     queueY.value = 0;
+    queueBarY.value = 0;
     dismissY.value = 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isFocused]);
@@ -716,6 +830,17 @@ export default function PlayerScreen() {
       transform: [{ translateY: dismissY.value - up }, { scale: 1 - progress * 0.06 }],
     };
   }, [height]);
+  // The queue doorway lifts and dissolves with the finger, mirroring the
+  // mini-player's hand-off into the player. Only the bar animates — the page
+  // stays put, so the bar reads as the element being pulled up into the queue.
+  const queueBarStyle = useAnimatedStyle(() => {
+    'worklet';
+    const lifted = Math.min(Math.max(queueBarY.value, 0), QUEUE_BAR_FADE);
+    return {
+      opacity: 1 - lifted / QUEUE_BAR_FADE,
+      transform: [{ translateY: -lifted }],
+    };
+  });
   const artStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: artX.value }],
   }));
@@ -745,7 +870,7 @@ export default function PlayerScreen() {
   if (!track) {
     return (
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-        <LinearGradient colors={DEFAULT_GRADIENT} style={StyleSheet.absoluteFill} />
+        <LinearGradient colors={pageGradient} style={StyleSheet.absoluteFill} />
         <View style={styles.header}>
           <PressableScale
             onPress={closePlayer}
@@ -756,7 +881,7 @@ export default function PlayerScreen() {
             <SymbolView
               name={{ ios: 'chevron.down', android: 'keyboard_arrow_down', web: 'expand_more' }}
               size={24}
-              tintColor={colors.text}
+              tintColor={tc.text}
             />
           </PressableScale>
           <View style={styles.headerCenter} pointerEvents="box-none">
@@ -767,7 +892,7 @@ export default function PlayerScreen() {
         <View style={styles.emptyWrap}>
           <View style={styles.emptyDisc}>
             <LinearGradient
-              colors={['rgba(255, 255, 255, 0.10)', fade.white]}
+              colors={['rgba(255, 255, 255, 0.10)', tc.fade.white]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={StyleSheet.absoluteFill}
@@ -779,7 +904,7 @@ export default function PlayerScreen() {
               <SymbolView
                 name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
                 size={28}
-                tintColor={colors.accentInk}
+                tintColor={tc.accentInk}
               />
             </View>
           </View>
@@ -801,29 +926,26 @@ export default function PlayerScreen() {
   return (
     <ArtworkVisibilityProvider>
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-        {/* Blurred artwork backdrop. Rendered at a third of the screen and
-            scaled 3.6× past the blur's soft edges, so the wash costs a ninth
-            of the bitmap while still carrying the track's colour. The brand
-            scrims on top keep text contrast independent of the artwork. */}
-        {track.artwork ? (
-          <View style={styles.bgArtHost} pointerEvents="none">
-            <VisibleArtworkImage
-              uri={track.artwork}
-              style={[styles.bgArt, { width: width / 3, height: height / 3 }]}
-              contentFit="cover"
-              blurRadius={10}
-              cachePolicy="disk"
-            />
-          </View>
-        ) : null}
-        <LinearGradient colors={DEFAULT_GRADIENT} style={StyleSheet.absoluteFill} />
-        <LinearGradient colors={BOTTOM_SCRIM} style={StyleSheet.absoluteFill} pointerEvents="none" />
+        {/* Phase 1 — the standing structure. The silhouette mirrors everything
+            the page paints that needs no playback data: the colourwash, the
+            grab handle, the header chrome, the artwork frame standing empty
+            at its real geometry. Content fades in over it — artwork through
+            its own decode transition, titles through the entering staggers
+            below — so no frame is ever blank while something loads. The
+            expansion overlay carries this same component as the hand-off
+            skeleton, which is why card → page reads as one page arriving. */}
+        <PlayerShell />
+        <LinearGradient colors={pageGradient} style={StyleSheet.absoluteFill} />
+        <LinearGradient colors={bottomScrim} style={StyleSheet.absoluteFill} pointerEvents="none" />
 
+      <GestureDetector gesture={closeDownGesture}>
       <Animated.View style={[styles.flex, pageStyle]}>
-          {/* Top Dismiss Grab Handle — the ONLY surface that owns the page
-              gesture. Previously the gesture wrapped the whole page, so a
-              vertical drag anywhere (including a scrub attempt on the
-              waveform) dismissed the player or opened the queue. */}
+          {/* Top Dismiss Grab Handle — owns the page's UP strokes on this
+              zone and shares the down-close with the page-wide detector
+              that wraps everything below. Previously the gesture wrapped
+              the whole page AND claimed both directions, so a vertical
+              drag anywhere (including a scrub attempt on the waveform)
+              dismissed the player or opened the queue. */}
           <GestureDetector gesture={pageGesture}>
             <View
               style={styles.dragHandleZone}
@@ -846,7 +968,7 @@ export default function PlayerScreen() {
               <SymbolView
                 name={{ ios: 'chevron.down', android: 'keyboard_arrow_down', web: 'expand_more' }}
                 size={26}
-                tintColor={colors.text}
+                tintColor={tc.text}
               />
             </PressableScale>
 
@@ -870,7 +992,7 @@ export default function PlayerScreen() {
                   <SymbolView
                     name={{ ios: 'moon.fill', android: 'dark_mode', web: 'dark_mode' }}
                     size={12}
-                    tintColor={colors.accent}
+                    tintColor={tc.accent}
                   />
                   <Text style={styles.sleepChipText}>
                     {sleepEndOfTrack
@@ -897,7 +1019,7 @@ export default function PlayerScreen() {
                 <SymbolView
                   name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
                   size={22}
-                  tintColor={colors.textSecondary}
+                  tintColor={tc.textSecondary}
                 />
               </PressableScale>
               <PressableScale
@@ -915,7 +1037,7 @@ export default function PlayerScreen() {
                       : { ios: 'moon', android: 'dark_mode', web: 'dark_mode' }
                   }
                   size={20}
-                  tintColor={sleepActive ? colors.accent : colors.textSecondary}
+                  tintColor={sleepActive ? tc.accent : tc.textSecondary}
                 />
               </PressableScale>
             </View>
@@ -951,7 +1073,7 @@ export default function PlayerScreen() {
                         <SymbolView
                           name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
                           size={56}
-                          tintColor={colors.textSecondary}
+                          tintColor={tc.textSecondary}
                         />
                       </View>
                     )}
@@ -960,7 +1082,7 @@ export default function PlayerScreen() {
                   {/* Diagonal sheen: a single translucent gradient over the
                       top half, the way a printed sleeve catches light. */}
                   <LinearGradient
-                    colors={['rgba(255, 255, 255, 0.16)', fade.white]}
+                    colors={['rgba(255, 255, 255, 0.16)', tc.fade.white]}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 0.7, y: 1 }}
                     style={styles.artSheen}
@@ -987,7 +1109,7 @@ export default function PlayerScreen() {
                             : { ios: 'heart', android: 'favorite_border', web: 'favorite_border' }
                         }
                         size={20}
-                        tintColor={favorited ? colors.accent : colors.text}
+                        tintColor={favorited ? tc.accent : tc.text}
                       />
                     </Animated.View>
                   </PressableScale>
@@ -1015,7 +1137,7 @@ export default function PlayerScreen() {
                         web: 'warning',
                       }}
                       size={13}
-                      tintColor={colors.danger}
+                      tintColor={tc.danger}
                     />
                     <Text style={styles.playbackErrorTitle}>Playback failed</Text>
                   </View>
@@ -1029,7 +1151,7 @@ export default function PlayerScreen() {
                     <SymbolView
                       name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }}
                       size={13}
-                      tintColor={colors.accent}
+                      tintColor={tc.accent}
                     />
                     <Text style={styles.playbackErrorRetryText}>Retry</Text>
                   </PressableScale>
@@ -1062,7 +1184,7 @@ export default function PlayerScreen() {
                   <SymbolView
                     name={{ ios: 'waveform', android: 'graphic_eq', web: 'graphic_eq' }}
                     size={12}
-                    tintColor={colors.accent}
+                    tintColor={tc.accent}
                   />
                   <Text numberOfLines={1} style={styles.statsText}>
                     {ytStats.likeCount > 0 ? `${formatCount(ytStats.likeCount)} likes` : ''}
@@ -1081,7 +1203,7 @@ export default function PlayerScreen() {
           <GestureDetector gesture={queueSwipeGesture}>
           <View style={styles.deck}>
           <LinearGradient
-            colors={[fade.accent, 'rgba(51, 217, 232, 0.55)', fade.accent]}
+            colors={[tc.fade.accent, withAlpha(tc.accent, 0.55), tc.fade.accent]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
             style={styles.deckSeam}
@@ -1153,7 +1275,7 @@ export default function PlayerScreen() {
                 <SymbolView
                   name={{ ios: 'shuffle', android: 'shuffle', web: 'shuffle' }}
                   size={18}
-                  tintColor={shuffle ? colors.accent : colors.textSecondary}
+                  tintColor={shuffle ? tc.accent : tc.textSecondary}
                 />
               </Animated.View>
             </PressableScale>
@@ -1169,7 +1291,7 @@ export default function PlayerScreen() {
               <SymbolView
                 name={{ ios: 'gobackward.10', android: 'replay_10', web: 'replay_10' }}
                 size={22}
-                tintColor={colors.textSecondary}
+                tintColor={tc.textSecondary}
               />
             </PressableScale>
 
@@ -1186,7 +1308,7 @@ export default function PlayerScreen() {
               <SymbolView
                 name={{ ios: 'backward.fill', android: 'skip_previous', web: 'skip_previous' }}
                 size={28}
-                tintColor={colors.text}
+                tintColor={tc.text}
               />
             </PressableScale>
 
@@ -1201,7 +1323,7 @@ export default function PlayerScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={playing ? 'Pause' : error ? 'Retry' : 'Play'}>
                 {showSpinner ? (
-                  <ActivityIndicator size="large" color={colors.accentInk} />
+                  <ActivityIndicator size="large" color={tc.accentInk} />
                 ) : (
                   <Animated.View
                     key={error ? 'retry' : playing ? 'pause' : 'play'}
@@ -1215,7 +1337,7 @@ export default function PlayerScreen() {
                             : { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }
                       }
                       size={32}
-                      tintColor={colors.accentInk}
+                      tintColor={tc.accentInk}
                     />
                   </Animated.View>
                 )}
@@ -1235,7 +1357,7 @@ export default function PlayerScreen() {
               <SymbolView
                 name={{ ios: 'forward.fill', android: 'skip_next', web: 'skip_next' }}
                 size={28}
-                tintColor={colors.text}
+                tintColor={tc.text}
               />
             </PressableScale>
 
@@ -1250,7 +1372,7 @@ export default function PlayerScreen() {
               <SymbolView
                 name={{ ios: 'goforward.10', android: 'forward_10', web: 'forward_10' }}
                 size={22}
-                tintColor={colors.textSecondary}
+                tintColor={tc.textSecondary}
               />
             </PressableScale>
 
@@ -1275,7 +1397,7 @@ export default function PlayerScreen() {
                       : { ios: 'repeat', android: 'repeat', web: 'repeat' }
                   }
                   size={18}
-                  tintColor={repeat === 'off' ? colors.textSecondary : colors.accent}
+                  tintColor={repeat === 'off' ? tc.textSecondary : tc.accent}
                 />
               </Animated.View>
             </PressableScale>
@@ -1303,7 +1425,7 @@ export default function PlayerScreen() {
               <SymbolView
                 name={{ ios: 'plus.circle', android: 'add_circle', web: 'add_circle' }}
                 size={22}
-                tintColor={colors.textSecondary}
+                tintColor={tc.textSecondary}
               />
               <Text style={styles.actionPillText}>Playlist</Text>
             </PressableScale>
@@ -1322,7 +1444,7 @@ export default function PlayerScreen() {
               <SymbolView
                 name={{ ios: 'text.quote', android: 'lyrics', web: 'lyrics' }}
                 size={22}
-                tintColor={colors.textSecondary}
+                tintColor={tc.textSecondary}
               />
               <Text style={styles.actionPillText}>Lyrics</Text>
             </PressableScale>
@@ -1334,8 +1456,10 @@ export default function PlayerScreen() {
           </GestureDetector>
 
           {/* Slim queue doorway — fixed below the scroll area so it is always
-              reachable, even when the body overflows. Tap or swipe up. */}
-          <GestureDetector gesture={queueSwipeGesture}>
+              reachable, even when the body overflows. Tap or swipe up; the
+              swipe lifts and dissolves the bar on its way to the queue. */}
+          <GestureDetector gesture={queueBarGesture}>
+          <Animated.View style={queueBarStyle}>
           <PressableScale
             onPress={openQueuePage}
             haptic={false}
@@ -1360,7 +1484,7 @@ export default function PlayerScreen() {
                   <SymbolView
                     name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
                     size={16}
-                    tintColor={colors.textSecondary}
+                    tintColor={tc.textSecondary}
                   />
                 </View>
               )}
@@ -1380,12 +1504,14 @@ export default function PlayerScreen() {
               <SymbolView
                 name={{ ios: 'chevron.up', android: 'expand_less', web: 'expand_less' }}
                 size={16}
-                tintColor={colors.textSecondary}
+                tintColor={tc.textSecondary}
               />
             </View>
           </PressableScale>
+          </Animated.View>
           </GestureDetector>
         </Animated.View>
+        </GestureDetector>
       <AnimatedSheet
         visible={moreSheetVisible}
         onClose={() => setMoreSheetVisible(false)}
@@ -1394,7 +1520,7 @@ export default function PlayerScreen() {
           <SymbolView
             name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
             size={20}
-            tintColor={colors.accent}
+            tintColor={tc.accent}
           />
           <Text style={styles.moreTitle} accessibilityRole="header">
             More
@@ -1422,7 +1548,7 @@ export default function PlayerScreen() {
                 <SymbolView
                   name={{ ios: 'square.and.arrow.up', android: 'share', web: 'share' }}
                   size={18}
-                  tintColor={colors.accent}
+                  tintColor={tc.accent}
                 />
               </View>
               <Text style={styles.sheetActionLabel}>Share track</Text>
@@ -1441,7 +1567,7 @@ export default function PlayerScreen() {
                   <SymbolView
                     name={{ ios: 'link', android: 'link', web: 'link' }}
                     size={18}
-                    tintColor={colors.accent}
+                    tintColor={tc.accent}
                   />
                 </View>
                 <Text style={styles.sheetActionLabel}>Copy link</Text>
@@ -1464,7 +1590,7 @@ export default function PlayerScreen() {
                 <SymbolView
                   name={{ ios: 'info.circle', android: 'info', web: 'info' }}
                   size={18}
-                  tintColor={colors.accent}
+                  tintColor={tc.accent}
                 />
               </View>
               <Text style={styles.sheetActionLabel}>Track details</Text>
@@ -1475,7 +1601,7 @@ export default function PlayerScreen() {
                     : { ios: 'chevron.down', android: 'expand_more', web: 'expand_more' }
                 }
                 size={16}
-                tintColor={colors.textSecondary}
+                tintColor={tc.textSecondary}
               />
             </PressableScale>
 
@@ -1515,7 +1641,7 @@ export default function PlayerScreen() {
                       : { ios: 'speaker.slash.fill', android: 'volume_off', web: 'volume_off' }
                   }
                   size={20}
-                  tintColor={volume > 0 ? colors.text : colors.textSecondary}
+                  tintColor={volume > 0 ? tc.text : tc.textSecondary}
                 />
               </PressableScale>
               <View style={styles.volumeText}>
@@ -1565,10 +1691,10 @@ export default function PlayerScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   flex: {
     flex: 1,
@@ -1597,7 +1723,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 5,
     borderRadius: 2.5,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
   },
   header: {
     flexDirection: 'row',
@@ -1638,11 +1764,11 @@ const styles = StyleSheet.create({
     width: 5,
     height: 5,
     borderRadius: radius.dot,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   headerLabel: {
     ...type.overline,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     letterSpacing: 1.8,
   },
   sleepChip: {
@@ -1652,13 +1778,13 @@ const styles = StyleSheet.create({
     height: 28,
     paddingHorizontal: spacing.md,
     borderRadius: radius.pill,
-    backgroundColor: colors.accentSoft,
+    backgroundColor: c.accentSoft,
     borderWidth: 1,
-    borderColor: colors.accent,
+    borderColor: c.accent,
   },
   sleepChipText: {
     ...type.micro,
-    color: colors.accent,
+    color: c.accent,
     letterSpacing: 1,
     fontVariant: ['tabular-nums'],
   },
@@ -1682,8 +1808,8 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
     borderTopWidth: 1,
-    borderColor: colors.hairlineSoft,
-    backgroundColor: colors.glass,
+    borderColor: c.hairlineSoft,
+    backgroundColor: c.glass,
   },
   deckSeam: {
     position: 'absolute',
@@ -1703,13 +1829,13 @@ const styles = StyleSheet.create({
     position: 'absolute',
     borderRadius: radius.pill,
     borderWidth: 1,
-    borderColor: colors.glassWeak,
+    borderColor: c.glassWeak,
   },
   artWrap: {
     borderRadius: radius.lg,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   artSheen: {
     position: 'absolute',
@@ -1727,7 +1853,7 @@ const styles = StyleSheet.create({
   art: {
     width: '100%',
     height: '100%',
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
   },
   /** Trims the 12.5% black bars baked into YouTube's 4:3 thumbnails. */
   artCrop: {
@@ -1737,7 +1863,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.hairline,
+    borderColor: c.hairline,
   },
   likeButton: {
     position: 'absolute',
@@ -1750,11 +1876,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: overlay.sheet,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   likeButtonFavorited: {
-    borderColor: colors.accent,
-    backgroundColor: colors.accentInk,
+    borderColor: c.accent,
+    backgroundColor: c.accentInk,
   },
   meta: {
     alignItems: 'center',
@@ -1765,12 +1891,12 @@ const styles = StyleSheet.create({
   },
   title: {
     ...type.displayLg,
-    color: colors.text,
+    color: c.text,
     textAlign: 'center',
   },
   artist: {
     ...type.body,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
   artistLink: {
@@ -1779,7 +1905,7 @@ const styles = StyleSheet.create({
   },
   album: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
   statsRow: {
@@ -1790,13 +1916,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 5,
     borderRadius: radius.pill,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   statsText: {
     ...type.micro,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     fontVariant: ['tabular-nums'],
   },
   playbackError: {
@@ -1805,9 +1931,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.md,
-    backgroundColor: colors.dangerSoft,
+    backgroundColor: c.dangerSoft,
     borderWidth: 1,
-    borderColor: colors.dangerBorder,
+    borderColor: c.dangerBorder,
     maxWidth: 320,
   },
   playbackErrorHead: {
@@ -1817,11 +1943,11 @@ const styles = StyleSheet.create({
   },
   playbackErrorTitle: {
     ...type.bodySemiBold,
-    color: colors.danger,
+    color: c.danger,
   },
   playbackErrorBody: {
     ...type.bodySm,
-    color: colors.text,
+    color: c.text,
     textAlign: 'center',
   },
   playbackErrorRetry: {
@@ -1831,13 +1957,13 @@ const styles = StyleSheet.create({
     minHeight: 32,
     paddingHorizontal: spacing.md,
     borderRadius: radius.pill,
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
     borderWidth: 1,
-    borderColor: colors.accentLine,
+    borderColor: c.accentLine,
   },
   playbackErrorRetryText: {
     ...type.label,
-    color: colors.accent,
+    color: c.accent,
   },
   waveArea: {
     width: '100%',
@@ -1859,10 +1985,10 @@ const styles = StyleSheet.create({
   waveBar: {
     flex: 1,
     borderRadius: 2,
-    backgroundColor: colors.hairlineSoft,
+    backgroundColor: c.hairlineSoft,
   },
   waveBarFill: {
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   // Clipped to the animated width — the inner row is pinned to the measured
   // wave width so its bars align with the base layer underneath.
@@ -1881,7 +2007,7 @@ const styles = StyleSheet.create({
   },
   time: {
     ...type.micro,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     fontVariant: ['tabular-nums'],
   },
   controls: {
@@ -1902,7 +2028,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
   },
   controlGhostActive: {
-    backgroundColor: colors.accentSoft,
+    backgroundColor: c.accentSoft,
   },
   controlSide: {
     width: 46,
@@ -1914,14 +2040,14 @@ const styles = StyleSheet.create({
     padding: 5,
     borderRadius: radius.pill,
     borderWidth: 1,
-    borderColor: colors.accentBorder,
-    backgroundColor: colors.accentFaint,
+    borderColor: c.accentBorder,
+    backgroundColor: c.accentFaint,
   },
   playButton: {
     width: 68,
     height: 68,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1934,9 +2060,9 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
     borderRadius: radius.lg,
-    backgroundColor: colors.glassWeak,
+    backgroundColor: c.glassWeak,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   actionPillItem: {
     flexDirection: 'row',
@@ -1948,11 +2074,11 @@ const styles = StyleSheet.create({
   actionPillDivider: {
     width: 1,
     height: 18,
-    backgroundColor: colors.hairlineSoft,
+    backgroundColor: c.hairlineSoft,
   },
   actionPillText: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   moreHead: {
     flexDirection: 'row',
@@ -1961,12 +2087,12 @@ const styles = StyleSheet.create({
   },
   moreTitle: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
     flex: 1,
   },
   moreSubtitle: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   moreScroll: {
     flexGrow: 0,
@@ -1986,9 +2112,9 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: spacing.md,
     borderRadius: radius.sm,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   sheetActionIcon: {
     width: 30,
@@ -1996,18 +2122,18 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accentSoft,
+    backgroundColor: c.accentSoft,
   },
   sheetActionLabel: {
     ...type.bodyMedium,
-    color: colors.text,
+    color: c.text,
     flex: 1,
   },
   detailsPanel: {
     borderRadius: radius.sm,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    backgroundColor: colors.glass,
+    borderColor: c.hairlineSoft,
+    backgroundColor: c.glass,
     paddingHorizontal: spacing.md,
   },
   detailRow: {
@@ -2019,25 +2145,25 @@ const styles = StyleSheet.create({
   },
   detailRowDivider: {
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.hairlineSoft,
+    borderTopColor: c.hairlineSoft,
   },
   detailLabel: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     minWidth: 68,
   },
   detailValue: {
     ...type.bodyMedium,
-    color: colors.text,
+    color: c.text,
     flex: 1,
     textAlign: 'right',
   },
   volumePanel: {
     padding: spacing.sm,
     borderRadius: radius.sm,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     gap: spacing.sm,
   },
   volumeHead: {
@@ -2051,16 +2177,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.pill,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   volumeStepDisabled: {
     opacity: 0.4,
   },
   volumeStepText: {
     ...type.title,
-    color: colors.text,
+    color: c.text,
   },
   volumeText: {
     flex: 1,
@@ -2068,23 +2194,23 @@ const styles = StyleSheet.create({
   },
   volumeLabel: {
     ...type.bodyMedium,
-    color: colors.text,
+    color: c.text,
   },
   volumeValue: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     fontVariant: ['tabular-nums'],
   },
   volumeMeter: {
     height: 4,
     borderRadius: radius.progress,
-    backgroundColor: colors.hairlineSoft,
+    backgroundColor: c.hairlineSoft,
     overflow: 'hidden',
   },
   volumeMeterFill: {
     height: '100%',
     borderRadius: radius.progress,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   queueBar: {
     width: '100%',
@@ -2097,8 +2223,8 @@ const styles = StyleSheet.create({
     // Continues the deck's material to the screen edge, under a hairline, so
     // the two read as one console.
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.hairlineSoft,
-    backgroundColor: colors.glass,
+    borderTopColor: c.hairlineSoft,
+    backgroundColor: c.glass,
   },
   queueHead: {
     flex: 1,
@@ -2111,7 +2237,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: radius.sm,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
   },
   queueArtFallback: {
     alignItems: 'center',
@@ -2124,7 +2250,7 @@ const styles = StyleSheet.create({
   },
   queueTrack: {
     ...type.bodySemiBold,
-    color: colors.text,
+    color: c.text,
   },
   queueEnd: {
     flexDirection: 'row',
@@ -2133,19 +2259,19 @@ const styles = StyleSheet.create({
   },
   queueTitle: {
     ...type.overline,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   queueCountBadge: {
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: radius.pill,
-    backgroundColor: colors.accentSoft,
+    backgroundColor: c.accentSoft,
     borderWidth: 1,
-    borderColor: colors.accentBorder,
+    borderColor: c.accentBorder,
   },
   queueCount: {
     ...type.micro,
-    color: colors.accent,
+    color: c.accent,
     fontVariant: ['tabular-nums'],
   },
   emptyWrap: {
@@ -2162,9 +2288,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     overflow: 'hidden',
     marginBottom: spacing.lg,
     ...shadow.art,
@@ -2178,16 +2304,16 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   emptyText: {
     ...type.displayLg,
-    color: colors.text,
+    color: c.text,
     textAlign: 'center',
   },
   emptySubText: {
     ...type.body,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
     maxWidth: 300,
   },

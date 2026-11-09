@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
 
-import { colors } from '@/constants/tokens';
+import type { ThemeColors } from '@/theme';
 import { fileExtension, fileKind, type FileKind, type RecentFile } from '@/state/recent-files';
 
 export type FileVisual = {
@@ -10,67 +10,72 @@ export type FileVisual = {
   background: string;
 };
 
-export function visualFor(kind: FileKind): FileVisual {
+/**
+ * Icon/tint/background for a file kind. Status roles (YT red, success, amber,
+ * warning) are constant across themes; the generic cases follow the active
+ * accent, so callers pass the palette from `useThemedColors()`.
+ */
+export function visualFor(kind: FileKind, c: ThemeColors): FileVisual {
   switch (kind) {
     case 'pdf':
       return {
         icon: { ios: 'doc.richtext', android: 'picture_as_pdf', web: 'picture_as_pdf' },
-        tint: colors.ytRed,
-        background: colors.ytSoft,
+        tint: c.ytRed,
+        background: c.ytSoft,
       };
     case 'sheet':
       return {
         icon: { ios: 'tablecells', android: 'table_chart', web: 'table_chart' },
-        tint: colors.success,
-        background: colors.successSoft,
+        tint: c.success,
+        background: c.successSoft,
       };
     case 'word':
       return {
         icon: { ios: 'doc.fill', android: 'description', web: 'description' },
-        tint: colors.accent,
-        background: colors.accentFaint,
+        tint: c.accent,
+        background: c.accentFaint,
       };
     case 'slides':
       return {
         icon: { ios: 'rectangle.stack.fill', android: 'slideshow', web: 'slideshow' },
-        tint: colors.amber,
-        background: colors.amberSoft,
+        tint: c.amber,
+        background: c.amberSoft,
       };
     case 'image':
       return {
         icon: { ios: 'photo.fill', android: 'image', web: 'image' },
-        tint: colors.accent,
-        background: colors.accentFaint,
+        tint: c.accent,
+        background: c.accentFaint,
       };
     case 'audio':
       return {
         icon: { ios: 'music.note', android: 'music_note', web: 'music_note' },
-        tint: colors.amber,
-        background: colors.amberSoft,
+        tint: c.amber,
+        background: c.amberSoft,
       };
     case 'video':
       return {
         icon: { ios: 'play.rectangle.fill', android: 'movie', web: 'movie' },
-        tint: colors.ytRed,
-        background: colors.ytSoft,
+        tint: c.ytRed,
+        background: c.ytSoft,
       };
     case 'archive':
       return {
         icon: { ios: 'archivebox.fill', android: 'folder_zip', web: 'folder_zip' },
-        tint: colors.warning,
-        background: colors.warningSoft,
+        tint: c.warning,
+        background: c.warningSoft,
       };
     case 'other':
       return {
         icon: { ios: 'doc.fill', android: 'description', web: 'description' },
-        tint: colors.textSecondary,
-        background: colors.glassWeak,
+        tint: c.textSecondary,
+        background: c.glassWeak,
       };
     default:
       return {
         icon: { ios: 'doc.text', android: 'description', web: 'description' },
-        tint: colors.accent,
-        background: colors.accentFaint,
+        tint: c.accent,
+        background: c.accentFaint,
       };
   }
 }

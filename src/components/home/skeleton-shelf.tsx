@@ -10,7 +10,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { colors, radius, spacing } from '@/constants/tokens';
+import { radius, spacing } from '@/constants/tokens';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 
 import { SQUARE_CARD_WIDTH } from './cards';
 
@@ -62,6 +63,7 @@ function useSkeletonAnim() {
  * content arrives. Static (no loops) under reduce-motion.
  */
 export function SkeletonShelf({ count = 4 }: { count?: number }) {
+  const styles = useThemedStyles(stylesFactory);
   const { pulseStyle, sweepStyle, reduceMotion } = useSkeletonAnim();
 
   return (
@@ -82,7 +84,7 @@ export function SkeletonShelf({ count = 4 }: { count?: number }) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   host: {
     overflow: 'hidden',
   },
@@ -98,13 +100,13 @@ const styles = StyleSheet.create({
     width: SQUARE_CARD_WIDTH,
     height: SQUARE_CARD_WIDTH,
     borderRadius: radius.md,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
     marginBottom: spacing.sm,
   },
   line: {
     height: 10,
     borderRadius: 5,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
   },
   lineShort: {
     width: '60%',
@@ -119,7 +121,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: radius.sm,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
   },
   skeletonMeta: {
     flex: 1,
@@ -141,7 +143,7 @@ const styles = StyleSheet.create({
   gridArt: {
     aspectRatio: 1,
     borderRadius: radius.md,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
     marginBottom: spacing.sm,
   },
   sweepBand: {
@@ -149,7 +151,7 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     width: SWEEP_WIDTH,
-    backgroundColor: colors.shimmer,
+    backgroundColor: c.shimmer,
   },
 });
 
@@ -159,6 +161,7 @@ const styles = StyleSheet.create({
  * charts and playlists.
  */
 export function SkeletonRows({ count = 6 }: { count?: number }) {
+  const styles = useThemedStyles(stylesFactory);
   const { pulseStyle, sweepStyle, reduceMotion } = useSkeletonAnim();
 
   return (
@@ -186,6 +189,7 @@ export function SkeletonRows({ count = 6 }: { count?: number }) {
  * themselves with flex so no measuring pass is needed.
  */
 export function SkeletonGrid({ count = 6 }: { count?: number }) {
+  const styles = useThemedStyles(stylesFactory);
   const { pulseStyle, sweepStyle, reduceMotion } = useSkeletonAnim();
 
   return (

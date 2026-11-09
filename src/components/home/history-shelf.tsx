@@ -6,7 +6,8 @@ import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { ShelfList } from '@/components/home/shelf';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { fonts, radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
 /** Compact "recently played" row — roughly two cards per screen. */
@@ -19,6 +20,8 @@ type HistoryShelfProps = {
 };
 
 function RecentCard({ track, onPress }: { track: Track; onPress: () => void }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const artwork = useVisibleArtwork(track.artwork ? rowArtwork(track.artwork) : undefined);
   return (
     <PressableScale
@@ -40,7 +43,7 @@ function RecentCard({ track, onPress }: { track: Track; onPress: () => void }) {
           <SymbolView
             name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
             size={18}
-            tintColor={colors.textSecondary}
+            tintColor={tc.textSecondary}
           />
         </View>
       )}
@@ -76,7 +79,7 @@ export function HistoryShelf({ tracks, onPlayIndex }: HistoryShelfProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   card: {
     width: RECENT_CARD_WIDTH,
     height: 64,
@@ -85,21 +88,21 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     paddingHorizontal: spacing.sm,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   art: {
     width: 48,
     height: 48,
     borderRadius: radius.sm,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
   },
   artFallback: {
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.hairline,
+    borderColor: c.hairline,
   },
   meta: {
     flex: 1,
@@ -109,10 +112,10 @@ const styles = StyleSheet.create({
   title: {
     ...type.body,
     fontFamily: fonts.bodySemiBold,
-    color: colors.text,
+    color: c.text,
   },
   artist: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
 });

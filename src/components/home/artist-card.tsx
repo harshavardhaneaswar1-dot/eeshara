@@ -5,7 +5,8 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { PressableScale } from '@/components/pressable-scale';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
-import { colors, gradients, radius, spacing, type } from '@/constants/tokens';
+import { radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { thumbArtwork } from '@/utils/thumb-artwork';
 
 export const ARTIST_CARD_WIDTH = 112;
@@ -19,6 +20,8 @@ type ArtistCardProps = {
 
 /** Circular artist photo (initial-letter circle until it loads) with name. */
 function ArtistCardImpl({ name, image, onPress }: ArtistCardProps) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const artwork = useVisibleArtwork(image ? thumbArtwork(image) : undefined);
   return (
     <PressableScale
@@ -27,7 +30,7 @@ function ArtistCardImpl({ name, image, onPress }: ArtistCardProps) {
       accessibilityRole="button"
       accessibilityLabel={name}>
       <LinearGradient
-        colors={gradients.aurora}
+        colors={tc.gradients.aurora}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={styles.ring}>
@@ -55,7 +58,7 @@ function ArtistCardImpl({ name, image, onPress }: ArtistCardProps) {
 
 export const ArtistCard = memo(ArtistCardImpl);
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   card: {
     width: ARTIST_CARD_WIDTH,
     alignItems: 'center',
@@ -69,21 +72,21 @@ const styles = StyleSheet.create({
     width: ARTIST_PHOTO_SIZE,
     height: ARTIST_PHOTO_SIZE,
     borderRadius: ARTIST_PHOTO_SIZE / 2,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
   },
   photoFallback: {
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.hairline,
+    borderColor: c.hairline,
   },
   initial: {
     ...type.display,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   name: {
     ...type.bodySm,
-    color: colors.text,
+    color: c.text,
     textAlign: 'center',
   },
 });

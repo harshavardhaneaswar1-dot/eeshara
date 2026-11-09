@@ -13,7 +13,8 @@ import {
 import { EmptyBlock } from '@/components/home/empty-block';
 import { SkeletonRows } from '@/components/home/skeleton-shelf';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, control, layout, radius, spacing, type } from '@/constants/tokens';
+import { control, layout, radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 import {
   fileKind,
@@ -123,8 +124,10 @@ function FileRow({
   item: RecentFile;
   onLongPress?: (file: RecentFile) => void;
 }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const longPressed = useRef(false);
-  const visual = visualFor(fileKind(item.name, item.mimeType));
+  const visual = visualFor(fileKind(item.name, item.mimeType), tc);
   const meta = [item.folder, formatSize(item.size), formatWhen(item.modifiedAt)]
     .filter(Boolean)
     .join(' · ');
@@ -175,7 +178,7 @@ function FileRow({
       <SymbolView
         name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
         size={18}
-        tintColor={colors.textSecondary}
+        tintColor={tc.textSecondary}
       />
     </PressableScale>
   );
@@ -190,6 +193,8 @@ function FilterBar({
   counts: Record<FilterKind, number>;
   onChange: (kind: FilterKind) => void;
 }) {
+  const tc = useThemedColors();
+  const filterStyles = useThemedStyles(filterStylesFactory);
   return (
     <ScrollView
       horizontal
@@ -209,7 +214,7 @@ function FilterBar({
             <SymbolView
               name={f.icon}
               size={15}
-              tintColor={isActive ? colors.accent : colors.textSecondary}
+              tintColor={isActive ? tc.accent : tc.textSecondary}
             />
             <Text style={[filterStyles.chipLabel, isActive && filterStyles.chipLabelActive]}>
               {f.label}
@@ -228,7 +233,7 @@ function FilterBar({
   );
 }
 
-const filterStyles = StyleSheet.create({
+const filterStylesFactory = (c: ThemeColors) => StyleSheet.create({
   bar: {
     flexDirection: 'row',
     gap: spacing.sm,
@@ -242,40 +247,40 @@ const filterStyles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 8,
     borderRadius: radius.pill,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   chipActive: {
-    backgroundColor: colors.accentFaint,
-    borderColor: colors.accentBorder,
+    backgroundColor: c.accentFaint,
+    borderColor: c.accentBorder,
   },
   chipLabel: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   chipLabelActive: {
-    color: colors.accent,
+    color: c.accent,
   },
   badge: {
     minWidth: 18,
     height: 18,
     borderRadius: 9,
-    backgroundColor: colors.glassWeak,
+    backgroundColor: c.glassWeak,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
   },
   badgeActive: {
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
   },
   badgeText: {
     fontSize: 10,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     fontWeight: '600',
   },
   badgeTextActive: {
-    color: colors.accent,
+    color: c.accent,
   },
 });
 
@@ -290,6 +295,8 @@ export function FilesTab({
   /** Lets the route search every listed file without owning the loader. */
   onFilesChange?: (files: RecentFile[]) => void;
 }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   // TEMP fixtures (see sample-files.ts): dev-only in-memory text files.
   const [samples] = useState(createSampleFiles);
   const [granted, setGranted] = useState(() => isFileAccessGranted());
@@ -458,7 +465,7 @@ export function FilesTab({
             <SymbolView
               name={{ ios: 'folder.badge.gearshape', android: 'folder_open', web: 'folder_open' }}
               size={28}
-              tintColor={colors.accent}
+              tintColor={tc.accent}
             />
           </View>
           <Text style={styles.permissionTitle}>Show recent files</Text>
@@ -481,7 +488,7 @@ export function FilesTab({
             <SymbolView
               name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }}
               size={15}
-              tintColor={colors.textSecondary}
+              tintColor={tc.textSecondary}
             />
             <Text style={styles.permissionRetryLabel}>I already allowed it</Text>
           </PressableScale>
@@ -522,9 +529,9 @@ export function FilesTab({
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void load('refresh')}
-            tintColor={colors.accent}
-            colors={[colors.accent]}
-            progressBackgroundColor={colors.surfaceRaised}
+            tintColor={tc.accent}
+            colors={[tc.accent]}
+            progressBackgroundColor={tc.surfaceRaised}
           />
         }
         ListEmptyComponent={
@@ -551,9 +558,9 @@ export function FilesTab({
         <RefreshControl
           refreshing={refreshing}
           onRefresh={() => void load('refresh')}
-          tintColor={colors.accent}
-          colors={[colors.accent]}
-          progressBackgroundColor={colors.surfaceRaised}
+          tintColor={tc.accent}
+          colors={[tc.accent]}
+          progressBackgroundColor={tc.surfaceRaised}
         />
       }
       ListHeaderComponent={
@@ -624,7 +631,7 @@ export function FilesTab({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   center: {
     flex: 1,
     justifyContent: 'center',
@@ -635,29 +642,29 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.xl,
     borderRadius: radius.lg,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   permissionIcon: {
     width: 62,
     height: 62,
     borderRadius: radius.pill,
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
     borderWidth: 1,
-    borderColor: colors.accentLine,
+    borderColor: c.accentLine,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: spacing.xs,
   },
   permissionTitle: {
     ...type.display,
-    color: colors.text,
+    color: c.text,
     textAlign: 'center',
   },
   permissionBody: {
     ...type.body,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
   permissionButton: {
@@ -665,13 +672,13 @@ const styles = StyleSheet.create({
     height: control.md,
     paddingHorizontal: spacing.xl,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
   permissionButtonLabel: {
     ...type.button,
-    color: colors.accentInk,
+    color: c.accentInk,
   },
   permissionRetry: {
     flexDirection: 'row',
@@ -684,7 +691,7 @@ const styles = StyleSheet.create({
   },
   permissionRetryLabel: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   skeletonHost: {
     paddingTop: spacing.md,
@@ -708,11 +715,11 @@ const styles = StyleSheet.create({
   },
   listHeaderTitle: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
   },
   listHeaderCount: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   accessBanner: {
     flexDirection: 'row',
@@ -722,9 +729,9 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
     padding: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   bannerCopy: {
     flex: 1,
@@ -732,34 +739,34 @@ const styles = StyleSheet.create({
   },
   bannerTitle: {
     ...type.bodyMedium,
-    color: colors.text,
+    color: c.text,
   },
   bannerBody: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   bannerButton: {
     minHeight: control.md,
     paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
   bannerButtonLabel: {
     ...type.button,
-    color: colors.accentInk,
+    color: c.accentInk,
   },
   errorBanner: {
-    borderColor: colors.danger,
+    borderColor: c.danger,
   },
   bannerAction: {
     ...type.bodyMedium,
-    color: colors.accent,
+    color: c.accent,
   },
   sectionTitle: {
     ...type.overline,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textTransform: 'uppercase',
     marginTop: spacing.lg,
     marginBottom: spacing.sm,
@@ -772,9 +779,9 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     marginHorizontal: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   fileIcon: {
     width: 44,
@@ -789,11 +796,11 @@ const styles = StyleSheet.create({
   },
   fileName: {
     ...type.bodyMedium,
-    color: colors.text,
+    color: c.text,
   },
   fileMeta: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   separator: {
     height: spacing.sm,

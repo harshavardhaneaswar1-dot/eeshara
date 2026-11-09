@@ -3,9 +3,10 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import type { Track } from '@/api/types';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, spacing, type } from '@/constants/tokens';
+import { fonts, spacing, type } from '@/constants/tokens';
 import { usePlaylistTracks } from '@/hooks/use-playlist-tracks';
 import { useSavedPlaylists, type SavedPlaylist } from '@/state/playlists';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 
 import { TrackCard, SQUARE_CARD_WIDTH } from './cards';
 import { EmptyBlock } from './empty-block';
@@ -30,6 +31,7 @@ export function SavedPlaylistsShelf({
   onPressPlaylist,
   onPlayTrack,
 }: SavedPlaylistsShelfProps) {
+  const styles = useThemedStyles(stylesFactory);
   if (playlists.length === 0) return null;
 
   return (
@@ -55,6 +57,7 @@ function SavedPlaylistRow({
   onPressPlaylist: (playlist: SavedPlaylist) => void;
   onPlayTrack: (playlist: SavedPlaylist, track: Track) => void;
 }) {
+  const styles = useThemedStyles(stylesFactory);
   const { tracks, total, status, error, retry } = usePlaylistTracks(playlist);
   const { updatePlaylistCount } = useSavedPlaylists();
 
@@ -134,7 +137,7 @@ function SavedPlaylistRow({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   list: {
     gap: spacing.xl,
   },
@@ -156,16 +159,16 @@ const styles = StyleSheet.create({
   },
   title: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
   },
   caption: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   link: {
     ...type.bodySm,
     fontFamily: fonts.bodySemiBold,
-    color: colors.accent,
+    color: c.accent,
     paddingBottom: 2,
   },
 });

@@ -10,7 +10,8 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, icon as iconSize, motion, radius, spacing, type } from '@/constants/tokens';
+import { fonts, icon as iconSize, motion, radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 type HeaderIcon = { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
 
@@ -23,7 +24,6 @@ type SectionHeaderProps = {
   onSeeAll?: () => void;
 };
 
-const CHIP_GRADIENT: [string, string] = [colors.ambientVioletSoft, colors.accentFaint];
 
 function HeaderLink({
   label,
@@ -34,6 +34,7 @@ function HeaderLink({
   accessibilityLabel: string;
   onPress: () => void;
 }) {
+  const styles = useThemedStyles(stylesFactory);
   const reduceMotion = useReducedMotion();
   const nudge = useSharedValue(0);
 
@@ -75,15 +76,19 @@ export function SectionHeader({
   seeAllLabel = 'See all',
   onSeeAll,
 }: SectionHeaderProps) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
+  // Shelf-identity chip: ambient wash → accent haze, following the palette.
+  const chipGradient: [string, string] = [tc.ambientVioletSoft, tc.accentFaint];
   return (
     <View style={styles.row}>
       {icon && (
         <LinearGradient
-          colors={CHIP_GRADIENT}
+          colors={chipGradient}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={styles.iconChip}>
-          <SymbolView name={icon} size={15} tintColor={colors.accent} />
+          <SymbolView name={icon} size={15} tintColor={tc.accent} />
         </LinearGradient>
       )}
       <View style={styles.titleWrap}>
@@ -103,7 +108,7 @@ export function SectionHeader({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -124,16 +129,16 @@ const styles = StyleSheet.create({
   },
   title: {
     ...type.display,
-    color: colors.text,
+    color: c.text,
   },
   caption: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   link: {
     ...type.bodySm,
     fontFamily: fonts.bodySemiBold,
-    color: colors.accent,
+    color: c.accent,
   },
   chevron: {
     fontSize: iconSize.sm,

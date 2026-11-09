@@ -4,6 +4,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
+import * as WebBrowser from 'expo-web-browser';
 import {
   useCallback,
   useDeferredValue,
@@ -43,18 +44,27 @@ import {
   NoApiKeysError,
   requestChatReply,
   type ChatAttachment,
+  type ChatLibraryActionResult,
+  type ChatLibraryPlaylist,
+  type ChatLibrarySnapshot,
+  type ChatLibraryTrack,
+  type ChatLibraryUpdate,
   type ChatMusicResult,
   type ChatMusicSearchResult,
   type ChatMusicState,
   type ChatMusicTrack,
   type ChatPlaybackAction,
   type ChatPlaybackResult,
+  type ChatPlaylistAction,
   type ChatQueueResult,
+  type ChatSleepTimerAction,
+  type ChatSource,
   type ChatToolStatus,
 } from '@/api/chat-ai';
 import { prepareChatAttachment } from '@/api/chat-attachments';
 import { resolveMusicLink } from '@/api/music-link';
 import type { Track } from '@/api/types';
+import { IS_WEB } from '@/api/web-proxy';
 import { searchYouTube } from '@/api/youtube';
 import { AnimatedSheet } from '@/components/animated-sheet';
 import { MarkdownText } from '@/components/markdown-text';
@@ -65,17 +75,18 @@ import { TabScreen } from '@/components/tabs/tab-screen';
 import { useToast } from '@/components/toast';
 import { TrackMenuButton } from '@/components/track-menu-button';
 import {
-  colors,
-  fonts,
-  layout,
-  motion,
-  opacity,
-  radius,
-  shadow,
-  spacing,
-  type,
+    fonts,
+    layout,
+    motion,
+    opacity,
+    radius,
+    shadow,
+    spacing,
+    type,
 } from '@/constants/tokens';
 import { runSearch } from '@/hooks/use-track-search';
+import { useSpeech } from '@/hooks/use-speech';
+import { useVoiceInput } from '@/hooks/use-voice-input';
 import {
   PROVIDERS,
   getAllApiKeys,
@@ -91,13 +102,18 @@ import {
   type ChatSession,
   type ChatSessionMessage,
 } from '@/state/chat-sessions';
+import { useDownloadsActions, useDownloadsShelf } from '@/state/downloads';
+import { useFavorites } from '@/state/favorites';
 import {
   NVIDIA_MODEL_ID,
   loadChatModel,
   saveChatModel,
   type ChatModelId,
 } from '@/state/model-choice';
+import { usePlayStats } from '@/state/play-stats';
 import { usePlayerActions } from '@/state/player';
+import { useSavedPlaylists, type SavedPlaylist } from '@/state/playlists';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 import { normalizeText } from '@/utils/track-text';
 import { confirm } from '@/utils/confirm';
@@ -165,6 +181,62 @@ function chatErrorDetail(message: ChatMessage): string | null {
   return match?.[1]?.trim() || null;
 }
 
+type NotesReplyParts = {
+  before: string;
+  notes: string;
+  after: string;
+};
+
+/**
+ * A notes reply may keep one short line of chat around a notes fence. Split
+ * it so conversation renders outside the card and only the notes body goes
+ * inside. The tilde fence is preferred because notes can contain code fences;
+ * the backtick form is accepted when a model falls back to it.
+ */
+function splitNotesReply(text: string): NotesReplyParts {
+  const match =
+    /~{3,}[ \t]*notes[^\n]*\n([\s\S]*?)\n?~{3,}/i.exec(text) ??
+    /`{3,}[ \t]*notes[^\n]*\n([\s\S]*)`{3,}/i.exec(text);
+  if (!match) {
+    // If only the opening fence survived, still keep the intro outside and
+    // drop a stray closing fence from the body.
+    const openOnly = /^[ \t]*[~`]{3,}[ \t]*notes?[^\n]*\n/im.exec(text);
+    if (openOnly) {
+      return {
+        before: text.slice(0, openOnly.index).trim(),
+        notes: text
+          .slice(openOnly.index + openOnly[0].length)
+          .replace(/\n?[ \t]*[~`]{3,}[ \t]*$/i, '')
+          .trim(),
+        after: '',
+      };
+    }
+    // If the model ignored the fence entirely, still keep its short intro
+    // outside the card by splitting at the first Markdown heading.
+    const heading = /^#{1,6}\s+\S/m.exec(text);
+    if (heading && heading.index > 0) {
+      return {
+        before: text.slice(0, heading.index).trim(),
+        notes: text.slice(heading.index).trim(),
+        after: '',
+      };
+    }
+    return { before: '', notes: text.trim(), after: '' };
+  }
+  const notes = (match[1] ?? '').trim();
+  return {
+    before: text.slice(0, match.index).trim(),
+    notes: notes || text.trim(),
+    after: text.slice(match.index + match[0].length).trim(),
+  };
+}
+
+/** The same reply flattened for announcements, shares and history previews. */
+function plainNotesReply(text: string): string {
+  const { before, notes, after } = splitNotesReply(text);
+  return [before, notes, after].filter(Boolean).join('\n\n');
+}
+
 /** "4m ago" for Recent chats — no date library, no extra state. */
 function formatSessionAge(updatedAt: number): string {
   const elapsed = Date.now() - updatedAt;
@@ -214,9 +286,10 @@ function sessionPreview(session: ChatSession, query: string): string {
   const matched = needle
     ? session.messages.find((message) => normalizeText(message.text).includes(needle))
     : null;
-  const text =
-    matched?.text ?? session.messages[session.messages.length - 1]?.text ?? '';
-  return text.replace(/\s+/g, ' ').trim();
+  const source = matched ?? session.messages[session.messages.length - 1];
+  const text = source?.text ?? '';
+  const plain = source?.kind === 'notes' ? plainNotesReply(text) : text;
+  return plain.replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -236,6 +309,41 @@ function copyChatSession(session: ChatSession): ChatSession {
 
 function toChatTrack(track: Track): ChatMusicTrack {
   return { title: track.title, artist: track.artist, source: track.source };
+}
+
+/** Direct link for a stored track, when the catalog gave us one. */
+function trackLink(track: Track): string | undefined {
+  if (track.permaUrl) return track.permaUrl;
+  if (track.source === 'youtube' && track.videoId) {
+    return `https://www.youtube.com/watch?v=${track.videoId}`;
+  }
+  return undefined;
+}
+
+function toLibraryTrack(track: Track, count?: number): ChatLibraryTrack {
+  const url = trackLink(track);
+  return {
+    title: track.title,
+    artist: track.artist,
+    source: track.source,
+    ...(url ? { url } : {}),
+    ...(count != null ? { count } : {}),
+  };
+}
+
+function toLibraryPlaylist(playlist: SavedPlaylist): ChatLibraryPlaylist {
+  return {
+    id: playlist.id,
+    title: playlist.title,
+    kind: playlist.kind,
+    source: playlist.source,
+    count: playlist.count,
+  };
+}
+
+function formatVoiceDuration(ms: number): string {
+  const seconds = Math.min(60, Math.max(0, Math.floor(ms / 1000)));
+  return `0:${String(seconds).padStart(2, '0')}`;
 }
 
 function toolStatusText(status: ChatToolStatus): string {
@@ -272,6 +380,48 @@ function toolStatusText(status: ChatToolStatus): string {
       clear_queue: 'Clearing the queue…',
     };
     return labels[status.action] ?? 'Controlling playback…';
+  }
+  if (status.kind === 'library') {
+    const labels: Record<string, string> = {
+      overview: 'Reading your library…',
+      playlists: 'Reading your playlists…',
+      favorites: 'Reading your favorites…',
+      downloads: 'Reading your downloads…',
+      history: 'Reading your listening history…',
+      top: 'Reading your most-played songs…',
+      stats: 'Reading your listening stats…',
+    };
+    return labels[status.section] ?? 'Reading your library…';
+  }
+  if (status.kind === 'update') {
+    const labels: Record<string, string> = {
+      favorite: 'Adding to favorites…',
+      unfavorite: 'Removing from favorites…',
+      download: 'Saving for offline…',
+      remove_download: 'Removing the download…',
+    };
+    return labels[status.action] ?? 'Updating your library…';
+  }
+  if (status.kind === 'playlist') {
+    const title = status.title ? `“${status.title}”` : 'the playlist';
+    const labels: Record<string, string> = {
+      create: 'Creating a playlist…',
+      rename: `Renaming ${title}…`,
+      delete: `Deleting ${title}…`,
+      add_tracks: `Adding songs to ${title}…`,
+      remove_track: `Removing a song from ${title}…`,
+    };
+    return labels[status.action] ?? 'Editing your playlist…';
+  }
+  if (status.kind === 'sleep') {
+    if (status.action === 'set') {
+      return status.minutes
+        ? `Setting the sleep timer for ${status.minutes} minutes…`
+        : 'Setting the sleep timer…';
+    }
+    return status.action === 'end_of_track'
+      ? 'Stopping after this song…'
+      : 'Clearing the sleep timer…';
   }
   if (status.kind === 'queue') {
     if (status.title) {
@@ -312,6 +462,8 @@ function SheetAction({
   icon: ComponentProps<typeof SymbolView>['name'];
   onPress: () => void;
 }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   return (
     <PressableScale
       onPress={onPress}
@@ -319,7 +471,7 @@ function SheetAction({
       accessibilityRole="button"
       accessibilityLabel={label}>
       <View style={styles.sheetActionIcon}>
-        <SymbolView name={icon} size={16} tintColor={colors.accent} />
+        <SymbolView name={icon} size={16} tintColor={tc.accent} />
       </View>
       <Text style={styles.sheetActionLabel}>{label}</Text>
     </PressableScale>
@@ -328,6 +480,7 @@ function SheetAction({
 
 /** One dot of the pending-reply pulse; the phase keeps the three out of sync. */
 function TypingDot({ progress, phase }: { progress: SharedValue<number>; phase: number }) {
+  const styles = useThemedStyles(stylesFactory);
   const reduceMotion = useReducedMotion();
   const dotStyle = useAnimatedStyle(() => {
     if (reduceMotion) return { opacity: opacity.muted };
@@ -342,6 +495,7 @@ function TypingDot({ progress, phase }: { progress: SharedValue<number>; phase: 
 
 /** Three breathing dots while the assistant works — quieter than a spinner. */
 function TypingDots() {
+  const styles = useThemedStyles(stylesFactory);
   const reduceMotion = useReducedMotion();
   const progress = useSharedValue(0);
 
@@ -381,6 +535,8 @@ function TranscriptAction({
   accent?: boolean;
   accessibilityHint?: string;
 }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   return (
     <PressableScale
       onPress={onPress}
@@ -393,7 +549,7 @@ function TranscriptAction({
       <SymbolView
         name={icon}
         size={12}
-        tintColor={accent ? colors.accent : colors.textSecondary}
+        tintColor={accent ? tc.accent : tc.textSecondary}
       />
       <Text style={[styles.msgActionLabel, accent && styles.msgActionLabelAccent]}>
         {label}
@@ -402,7 +558,50 @@ function TranscriptAction({
   );
 }
 
+/** Tappable pages behind a web answer, opened in the in-app browser. */
+function SourceCards({
+  sources,
+  onOpen,
+}: {
+  sources: ChatSource[];
+  onOpen: (source: ChatSource) => void;
+}) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
+  return (
+    <View style={styles.sourceList}>
+      <Text style={styles.sourceHeading}>Sources</Text>
+      {sources.map((source) => (
+        <PressableScale
+          key={source.url}
+          onPress={() => onOpen(source)}
+          haptic={false}
+          style={styles.sourceCard}
+          accessibilityRole="link"
+          accessibilityLabel={`Open source: ${source.title}`}
+          accessibilityHint={formatHost(source.url)}>
+          <View style={styles.sourceBody}>
+            <Text numberOfLines={1} style={styles.sourceTitle}>
+              {source.title}
+            </Text>
+            <Text numberOfLines={1} style={styles.sourceHost}>
+              {formatHost(source.url)}
+            </Text>
+          </View>
+          <SymbolView
+            name={{ ios: 'arrow.up.right', android: 'open_in_new', web: 'open_in_new' }}
+            size={13}
+            tintColor={tc.textSecondary}
+          />
+        </PressableScale>
+      ))}
+    </View>
+  );
+}
+
 export function AssistantTab() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const insets = useSafeAreaInsets();
   const [messages, setMessages] = useState<ChatMessage[]>([CHAT_WELCOME]);
   // True while a provider request is in flight — drives the typing row and
@@ -444,6 +643,49 @@ export function AssistantTab() {
 
   const player = usePlayerActions();
   const toast = useToast();
+  const favorites = useFavorites();
+  const downloadsShelf = useDownloadsShelf();
+  const downloadsActions = useDownloadsActions();
+  const playStats = usePlayStats();
+  const playlists = useSavedPlaylists();
+
+  // Read-aloud pauses whatever is playing and restores it only if this hook
+  // paused it. Talking over music helps nobody, but resuming a deliberately
+  // paused player would be worse.
+  const resumeAfterSpeechRef = useRef(false);
+  const speech = useSpeech({
+    onStart: () => {
+      if (resumeAfterSpeechRef.current) return;
+      const snapshot = player.getState();
+      if (!snapshot.isPlaying) return;
+      resumeAfterSpeechRef.current = true;
+      player.pause();
+    },
+    onEnd: () => {
+      if (!resumeAfterSpeechRef.current) return;
+      resumeAfterSpeechRef.current = false;
+      player.resume();
+    },
+  });
+
+  const voice = useVoiceInput({
+    onTranscript: (text) => {
+      setDraft((previous) => {
+        const base = previous.trimEnd();
+        return base ? `${base} ${text}` : text;
+      });
+      haptics.light();
+      AccessibilityInfo.announceForAccessibility('Transcript added to your message');
+    },
+    onError: (message) => toast(message, 'error'),
+    pausePlayback: () => {
+      const snapshot = player.getState();
+      if (!snapshot.isPlaying) return false;
+      player.pause();
+      return true;
+    },
+    resumePlayback: () => player.resume(),
+  });
 
   const handleChatScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -592,6 +834,7 @@ export function AssistantTab() {
 
   const resetConversation = () => {
     cancelChatRequest();
+    speech.stop();
     lastAttachmentsRef.current = [];
     setActiveSessionId(createChatSessionId());
     setMessages([CHAT_WELCOME]);
@@ -626,6 +869,7 @@ export function AssistantTab() {
   const openChatSession = (session: ChatSession) => {
     haptics.light();
     cancelChatRequest();
+    speech.stop();
     lastAttachmentsRef.current = [];
     // Treat the stored title as authoritative for this conversation.
     renamedTitlesRef.current.set(session.id, session.title);
@@ -702,7 +946,11 @@ export function AssistantTab() {
 
   const shareChat = async (session: ChatSession) => {
     const transcript = session.messages
-      .map((message) => `${message.role === 'user' ? 'You' : 'Eeshara'}: ${message.text}`)
+      .map((message) => {
+        const text =
+          message.kind === 'notes' ? plainNotesReply(message.text) : message.text;
+        return `${message.role === 'user' ? 'You' : 'Eeshara'}: ${text}`;
+      })
       .join('\n\n');
     try {
       await Share.share({ message: transcript });
@@ -722,7 +970,9 @@ export function AssistantTab() {
     const resolved = await resolveMusicLink(url);
     if (resolved.kind === 'track') {
       const { track } = resolved;
-      player.playTrack(track);
+      // A song the AI starts also brings its YouTube suggestions, so the
+      // queue never dead-ends after one track.
+      player.playTrack(track, { forceYouTubeRelated: true });
       toast('Playing now');
       return {
         kind: 'track',
@@ -821,7 +1071,7 @@ export function AssistantTab() {
   // The transport verbs are deliberately idempotent: the model may be one
   // state tick behind, and a stale pause must never toggle playback back on.
   const controlPlaybackFromChat = useCallback(
-    (action: ChatPlaybackAction): ChatPlaybackResult => {
+    async (action: ChatPlaybackAction): Promise<ChatPlaybackResult> => {
       const snapshot = player.getState();
       const result = (ok: boolean, detail: string): ChatPlaybackResult => ({
         action: action.action,
@@ -873,9 +1123,28 @@ export function AssistantTab() {
           player.removeFromQueue(target);
           return result(true, `Removed “${target.title}” from the queue.`);
         }
-        case 'clear_queue':
+        case 'clear_queue': {
+          const upcoming = snapshot.queue.length - snapshot.currentIndex - 1;
+          if (upcoming <= 0) return result(true, 'The upcoming queue is already empty.');
+          const ok = await confirm({
+            title: 'Clear the queue?',
+            message: `${upcoming} upcoming ${
+              upcoming === 1 ? 'song' : 'songs'
+            } will be removed. The current song keeps playing.`,
+            confirmLabel: 'Clear',
+            destructive: true,
+          });
+          if (!ok) {
+            return {
+              action: action.action,
+              ok: false,
+              cancelled: true,
+              detail: 'The user cancelled clearing the queue.',
+            };
+          }
           player.clearQueue();
           return result(true, 'Cleared the upcoming queue.');
+        }
       }
     },
     [player],
@@ -894,7 +1163,9 @@ export function AssistantTab() {
     if (resolved.kind === 'track') {
       const { track } = resolved;
       if (idle) {
-        player.playTrack(track);
+        // Same rule as play_music: the AI's first song seeds its YouTube
+        // suggestions into the queue.
+        player.playTrack(track, { forceYouTubeRelated: true });
         toast('Playing now');
         return {
           kind: 'track',
@@ -964,6 +1235,408 @@ export function AssistantTab() {
     };
   };
 
+  // ---- Library, playlist and sleep-timer tools ----------------------------
+
+  // Everything here reads the contexts as they were when the turn began.
+  // Playlist lookups go through the ref-backed getter so a playlist created
+  // earlier in the same tool turn is visible to the next round.
+  const sourceLibraryTracks = (source: ChatPlaylistAction['source']): Track[] => {
+    switch (source) {
+      case 'favorites':
+        return favorites.favorites;
+      case 'downloads':
+        return downloadsShelf.downloadedTracks;
+      case 'history':
+        return playStats.recentTracks;
+      case 'top':
+        return playStats.topTracks;
+      default:
+        return [];
+    }
+  };
+
+  const resolveLibraryTracks = async (
+    urls: string[],
+  ): Promise<{ tracks: Track[]; failed: number }> => {
+    const tracks: Track[] = [];
+    let failed = 0;
+    for (const url of urls) {
+      try {
+        const resolved = await resolveMusicLink(url);
+        if (resolved.kind === 'track') tracks.push(resolved.track);
+        else tracks.push(...resolved.playlist.tracks);
+      } catch {
+        failed += 1;
+      }
+    }
+    return { tracks, failed };
+  };
+
+  const resolveLibraryTrack = async (url: string): Promise<Track> => {
+    const resolved = await resolveMusicLink(url);
+    if (resolved.kind === 'playlist') {
+      throw new Error('That is a playlist link; send one song link instead.');
+    }
+    return resolved.track;
+  };
+
+  const matchPlaylists = (needle: string | undefined): SavedPlaylist[] => {
+    const all = playlists.getPlaylists();
+    const raw = (needle ?? '').trim();
+    if (!raw) return [];
+    const byId = all.find((item) => item.id === raw);
+    if (byId) return [byId];
+    const query = normalizeText(raw);
+    const exact = all.filter((item) => normalizeText(item.title) === query);
+    if (exact.length > 0) return exact;
+    return all.filter((item) => normalizeText(item.title).includes(query));
+  };
+
+  const playlistMatchFailure = (
+    action: ChatPlaylistAction,
+    matches: SavedPlaylist[],
+  ): ChatLibraryActionResult => {
+    if (matches.length === 0) {
+      return {
+        action: action.action,
+        ok: false,
+        detail: `No saved playlist matches “${action.playlist ?? ''}”.`,
+      };
+    }
+    return {
+      action: action.action,
+      ok: false,
+      detail: `Several playlists match: ${matches
+        .slice(0, 5)
+        .map((item) => `“${item.title}”`)
+        .join(', ')}. Ask the user which one they mean.`,
+    };
+  };
+
+  const getLibraryFromHost = async (): Promise<ChatLibrarySnapshot> => {
+    const week = playStats.playsSince(Date.now() - 6 * DAY_MS);
+    return {
+      playlists: playlists.getPlaylists().map(toLibraryPlaylist),
+      favorites: favorites.favorites.map((track) => toLibraryTrack(track)),
+      downloads: downloadsShelf.downloadedTracks.map((track) => toLibraryTrack(track)),
+      history: playStats.recentTracks.map((track) => toLibraryTrack(track)),
+      top: playStats.topTracks.map((track) =>
+        toLibraryTrack(track, playStats.counts[track.id]),
+      ),
+      stats: {
+        totalPlays: playStats.totalPlays,
+        distinctTracks: playStats.distinctTracks,
+        weekPlays: week.total,
+        days: week.days,
+        weekTop: week.top.map((entry) => toLibraryTrack(entry.track, entry.count)),
+      },
+    };
+  };
+
+  const updateLibraryFromHost = async (
+    action: ChatLibraryUpdate,
+  ): Promise<ChatLibraryActionResult> => {
+    let target: Track | null = player.getState().current;
+    if (action.url) {
+      try {
+        target = await resolveLibraryTrack(action.url);
+      } catch (error) {
+        return {
+          action: action.action,
+          ok: false,
+          detail:
+            error instanceof Error ? error.message : 'That song link could not be resolved.',
+        };
+      }
+    }
+    if (!target) {
+      return {
+        action: action.action,
+        ok: false,
+        detail: 'Nothing is playing and no song link was provided.',
+      };
+    }
+    const track = target;
+
+    if (action.action === 'favorite' || action.action === 'unfavorite') {
+      const saved = favorites.favorites.some((item) => item.id === track.id);
+      if (action.action === 'favorite' && saved) {
+        return {
+          action: action.action,
+          ok: true,
+          detail: `“${track.title}” is already in favorites.`,
+        };
+      }
+      if (action.action === 'unfavorite' && !saved) {
+        return {
+          action: action.action,
+          ok: true,
+          detail: `“${track.title}” is not in favorites.`,
+        };
+      }
+      favorites.toggleFavorite(track);
+      return {
+        action: action.action,
+        ok: true,
+        detail:
+          action.action === 'favorite'
+            ? `Added “${track.title}” to favorites.`
+            : `Removed “${track.title}” from favorites.`,
+      };
+    }
+
+    const downloaded = downloadsShelf.downloadedTracks.some((item) => item.id === track.id);
+    const downloading = downloadsShelf.activeTracks.some((item) => item.id === track.id);
+    if (action.action === 'download') {
+      if (downloaded) {
+        return {
+          action: action.action,
+          ok: true,
+          detail: `“${track.title}” is already downloaded.`,
+        };
+      }
+      if (downloading) {
+        return {
+          action: action.action,
+          ok: true,
+          detail: `“${track.title}” is already downloading.`,
+        };
+      }
+      downloadsActions.toggleDownload(track);
+      return {
+        action: action.action,
+        ok: true,
+        detail: `Downloading “${track.title}” for offline listening.`,
+      };
+    }
+
+    if (!downloaded) {
+      return {
+        action: action.action,
+        ok: false,
+        detail: `“${track.title}” is not downloaded.`,
+      };
+    }
+    const ok = await confirm({
+      title: 'Remove download?',
+      message: `“${track.title}” will no longer be available offline.`,
+      confirmLabel: 'Remove',
+      destructive: true,
+    });
+    if (!ok) {
+      return { action: action.action, ok: false, cancelled: true, detail: 'Cancelled.' };
+    }
+    downloadsActions.toggleDownload(track);
+    return {
+      action: action.action,
+      ok: true,
+      detail: `Removed the download of “${track.title}”.`,
+    };
+  };
+
+  const managePlaylistFromHost = async (
+    action: ChatPlaylistAction,
+  ): Promise<ChatLibraryActionResult> => {
+    const notFound = (detail: string): ChatLibraryActionResult => ({
+      action: action.action,
+      ok: false,
+      detail,
+    });
+
+    if (action.action === 'create') {
+      const title = (action.title ?? '').trim();
+      if (!title) return notFound('A playlist name is required.');
+      if (
+        playlists
+          .getPlaylists()
+          .some((item) => normalizeText(item.title) === normalizeText(title))
+      ) {
+        return notFound(`A playlist named “${title}” already exists.`);
+      }
+      let tracks = action.source ? sourceLibraryTracks(action.source) : [];
+      let failed = 0;
+      if (!action.source && action.urls?.length) {
+        const resolved = await resolveLibraryTracks(action.urls);
+        tracks = resolved.tracks;
+        failed = resolved.failed;
+      }
+      const created = playlists.createPlaylist(title, tracks);
+      const suffix =
+        failed > 0
+          ? ` ${failed} link${failed === 1 ? '' : 's'} could not be resolved.`
+          : '';
+      return {
+        action: 'create',
+        ok: true,
+        detail: `Created “${created.title}” with ${created.count} ${
+          created.count === 1 ? 'song' : 'songs'
+        }.${suffix}`,
+        playlist: toLibraryPlaylist(created),
+      };
+    }
+
+    const matches = matchPlaylists(action.playlist);
+    if (matches.length !== 1) return playlistMatchFailure(action, matches);
+    const target = matches[0]!;
+
+    if (action.action === 'rename') {
+      const title = (action.title ?? '').trim();
+      if (!title) return notFound('A new playlist name is required.');
+      if (normalizeText(title) === normalizeText(target.title)) {
+        return {
+          action: action.action,
+          ok: true,
+          detail: `“${target.title}” already has that name.`,
+        };
+      }
+      const duplicate = playlists
+        .getPlaylists()
+        .some(
+          (item) =>
+            item.id !== target.id && normalizeText(item.title) === normalizeText(title),
+        );
+      if (duplicate) return notFound(`Another playlist is already called “${title}”.`);
+      playlists.renamePlaylist(target.id, title);
+      const renamed = title.slice(0, 60);
+      return {
+        action: action.action,
+        ok: true,
+        detail: `Renamed “${target.title}” to “${renamed}”.`,
+        playlist: { ...toLibraryPlaylist(target), title: renamed },
+      };
+    }
+
+    if (action.action === 'delete') {
+      const ok = await confirm({
+        title: 'Delete playlist?',
+        message: `“${target.title}” with ${target.count} ${
+          target.count === 1 ? 'song' : 'songs'
+        } will be removed.`,
+        confirmLabel: 'Delete',
+        destructive: true,
+      });
+      if (!ok) {
+        return { action: action.action, ok: false, cancelled: true, detail: 'Cancelled.' };
+      }
+      playlists.removePlaylist(target.id);
+      return {
+        action: action.action,
+        ok: true,
+        detail: `Deleted “${target.title}”.`,
+      };
+    }
+
+    if (action.action === 'add_tracks') {
+      if (target.kind !== 'custom') {
+        return notFound('Only custom playlists can be edited. Create a new one instead.');
+      }
+      let tracks = action.source ? sourceLibraryTracks(action.source) : [];
+      let failed = 0;
+      if (!action.source && action.urls?.length) {
+        const resolved = await resolveLibraryTracks(action.urls);
+        tracks = resolved.tracks;
+        failed = resolved.failed;
+      }
+      if (tracks.length === 0) return notFound('No songs were provided to add.');
+      const added = playlists.addTracksToPlaylist(target.id, tracks);
+      const playlist = { ...toLibraryPlaylist(target), count: target.count + added };
+      if (added === 0) {
+        return {
+          action: action.action,
+          ok: true,
+          detail: `No new songs were added; “${target.title}” already has them.`,
+          playlist,
+        };
+      }
+      const suffix =
+        failed > 0
+          ? ` ${failed} link${failed === 1 ? '' : 's'} could not be resolved.`
+          : '';
+      return {
+        action: action.action,
+        ok: true,
+        detail: `Added ${added} ${added === 1 ? 'song' : 'songs'} to “${target.title}”.${suffix}`,
+        playlist,
+      };
+    }
+
+    // remove_track
+    if (target.kind !== 'custom') {
+      return notFound('Only custom playlists can be edited.');
+    }
+    const url = action.urls?.[0];
+    if (!url) return notFound('A song link is required to remove a track.');
+    let track: Track;
+    try {
+      track = await resolveLibraryTrack(url);
+    } catch (error) {
+      return notFound(
+        error instanceof Error ? error.message : 'That song link could not be resolved.',
+      );
+    }
+    const stored = (target.tracks ?? []).find(
+      (item) =>
+        item.id === track.id ||
+        (Boolean(track.permaUrl) && item.permaUrl === track.permaUrl),
+    );
+    if (!stored) return notFound(`“${track.title}” is not in “${target.title}”.`);
+    playlists.removeTrackFromPlaylist(target.id, stored.id);
+    return {
+      action: action.action,
+      ok: true,
+      detail: `Removed “${stored.title}” from “${target.title}”.`,
+      playlist: { ...toLibraryPlaylist(target), count: Math.max(0, target.count - 1) },
+    };
+  };
+
+  const setSleepTimerFromChat = async (
+    action: ChatSleepTimerAction,
+  ): Promise<ChatLibraryActionResult> => {
+    if (action.action === 'set') {
+      const minutes = Math.round(action.minutes ?? 0);
+      if (!Number.isFinite(minutes) || minutes < 1 || minutes > 720) {
+        return {
+          action: action.action,
+          ok: false,
+          detail: 'Give a sleep-timer length between 1 and 720 minutes.',
+        };
+      }
+      player.setSleepTimer(minutes);
+      return {
+        action: action.action,
+        ok: true,
+        detail: `Sleep timer set for ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}; playback will pause then.`,
+      };
+    }
+    if (action.action === 'end_of_track') {
+      player.setSleepEndOfTrack();
+      return {
+        action: action.action,
+        ok: true,
+        detail: 'Playback will pause when the current song ends.',
+      };
+    }
+    player.clearSleepTimer();
+    return { action: action.action, ok: true, detail: 'Sleep timer cleared.' };
+  };
+
+  // Open a cited page without leaving the app.
+  const openSource = async (source: ChatSource) => {
+    haptics.light();
+    try {
+      await WebBrowser.openBrowserAsync(source.url);
+    } catch {
+      toast('That link could not be opened.', 'error');
+    }
+  };
+
+  const handleVoicePress = async () => {
+    // Read-aloud and recording both own the microphone/speaker; end speech
+    // first so the recorder does not capture the assistant's own voice.
+    if (speech.speaking) speech.stop();
+    await voice.toggle();
+  };
+
   // One assistant turn against a log that already ends with the user's words.
   // Send and Retry both funnel through here, so they walk the exact same
   // provider chain, tools and error handling.
@@ -1001,6 +1674,10 @@ export function AssistantTab() {
         getCurrentTrack: () => player.getState().current,
         queueMusic: queueMusicFromChat,
         controlPlayback: controlPlaybackFromChat,
+        getLibrary: getLibraryFromHost,
+        updateLibrary: updateLibraryFromHost,
+        managePlaylist: managePlaylistFromHost,
+        setSleepTimer: setSleepTimerFromChat,
         attachments: prepared,
         signal: controller.signal,
         onToolStatus: (status) => {
@@ -1014,9 +1691,19 @@ export function AssistantTab() {
         },
       });
       if (requestRef.current !== requestToken) return;
-      setMessages((previous) => [...previous, { role: 'bot', text: reply.text }]);
-      AccessibilityInfo.announceForAccessibility(`Assistant: ${reply.text.slice(0, 300)}`);
+      setMessages((previous) => [
+        ...previous,
+        {
+          role: 'bot',
+          text: reply.text,
+          kind: reply.kind,
+          tools: reply.tools,
+          sources: reply.sources,
+        },
+      ]);
       setLastModel(reply.model);
+      const spoken = reply.kind === 'notes' ? plainNotesReply(reply.text) : reply.text;
+      AccessibilityInfo.announceForAccessibility(`Assistant: ${spoken.slice(0, 300)}`);
     } catch (error) {
       if (requestRef.current !== requestToken) return;
       if (error instanceof NoApiKeysError) setNeedsKey(true);
@@ -1041,6 +1728,9 @@ export function AssistantTab() {
   // turn, then hand the whole log to the request runner.
   const submitChat = async (rawText: string, picked: DocumentPickerAsset[]) => {
     if (busy) return;
+    // A new turn supersedes whatever the assistant was reading aloud. The
+    // speech hook's onEnd also restores music it paused for the reading.
+    speech.stop();
     atBottomRef.current = true;
     setShowScrollDown(false);
     const text = rawText.trim();
@@ -1085,6 +1775,7 @@ export function AssistantTab() {
   // history instead of repeating the user's message in the log.
   const retryLastTurn = () => {
     if (busy) return;
+    speech.stop();
     const last = messages[messages.length - 1];
     if (!last || !chatErrorDetail(last)) return;
     haptics.light();
@@ -1126,7 +1817,12 @@ export function AssistantTab() {
 
   // A send tap while busy or empty was a silent no-op; gate it visually and
   // hand the state to the screen reader too.
-  const canSend = !busy && (draft.trim().length > 0 || pendingAttachments.length > 0);
+  const canSend =
+    !busy &&
+    !voice.starting &&
+    !voice.recording &&
+    !voice.transcribing &&
+    (draft.trim().length > 0 || pendingAttachments.length > 0);
   const lastMessage = messages[messages.length - 1];
   const canRetryLast =
     !busy && lastMessage !== undefined && chatErrorDetail(lastMessage) !== null;
@@ -1213,7 +1909,7 @@ export function AssistantTab() {
                     web: 'chat_bubble',
                   }}
                   size={16}
-                  tintColor={colors.accent}
+                  tintColor={tc.accent}
                 />
               </View>
               <View style={styles.sessionCopy}>
@@ -1222,7 +1918,7 @@ export function AssistantTab() {
                     <SymbolView
                       name={{ ios: 'pin.fill', android: 'push_pin', web: 'push_pin' }}
                       size={11}
-                      tintColor={colors.accent}
+                      tintColor={tc.accent}
                     />
                   ) : null}
                   <Text numberOfLines={1} style={styles.sessionTitle}>
@@ -1314,7 +2010,7 @@ export function AssistantTab() {
                 <SymbolView
                   name={{ ios: 'line.3.horizontal', android: 'menu', web: 'menu' }}
                   size={22}
-                  tintColor={colors.text}
+                  tintColor={tc.text}
                 />
               </PressableScale>
               <Text numberOfLines={1} style={styles.title} accessibilityRole="header">
@@ -1349,13 +2045,27 @@ export function AssistantTab() {
                 // whether it is shown fresh or restored with a saved chat.
                 const isGreeting = message.role === 'bot' && message.text === CHAT_WELCOME.text;
                 const showActions = message.role === 'bot' && !isGreeting;
+                const notesParts =
+                  message.kind === 'notes' ? splitNotesReply(message.text) : null;
+                const messageKey = `message-${index}`;
+                const speakingThis = speech.activeKey === messageKey;
+                const speechText =
+                  message.kind === 'notes' ? plainNotesReply(message.text) : message.text;
+                const toggleSpeech = () => {
+                  if (speakingThis) speech.stop();
+                  else void speech.speak(messageKey, speechText);
+                };
                 return (
                   <Animated.View
                     key={index}
                     entering={isLatest ? FadeInDown.duration(motion.entrance) : undefined}
                     style={[styles.msgRow, message.role === 'user' && styles.msgRowUser]}>
                     <View
-                      style={[styles.msgBubble, message.role === 'user' && styles.msgBubbleUser]}>
+                      style={[
+                        styles.msgBubble,
+                        message.role === 'user' && styles.msgBubbleUser,
+                        message.kind === 'notes' && styles.msgBubbleNotes,
+                      ]}>
                       {message.role === 'user' ? (
                         <Text selectable style={[styles.msgText, styles.msgTextUser]}>
                           {message.text}
@@ -1370,7 +2080,7 @@ export function AssistantTab() {
                                 web: 'warning',
                               }}
                               size={14}
-                              tintColor={colors.danger}
+                              tintColor={tc.danger}
                             />
                             <Text style={styles.errorTitle}>That request failed</Text>
                           </View>
@@ -1403,6 +2113,64 @@ export function AssistantTab() {
                             )}
                           </View>
                         </View>
+                      ) : notesParts ? (
+                        <>
+                          {notesParts.before ? (
+                            <MarkdownText text={notesParts.before} />
+                          ) : null}
+                          <View style={styles.notesCard}>
+                            <View style={styles.notesHead}>
+                              <View style={styles.notesTitleRow}>
+                                <SymbolView
+                                  name={{
+                                    ios: 'doc.text',
+                                    android: 'description',
+                                    web: 'description',
+                                  }}
+                                  size={13}
+                                  tintColor={tc.accent}
+                                />
+                                <Text style={styles.notesLabel} accessibilityRole="header">
+                                  Notes
+                                </Text>
+                              </View>
+                              <View style={styles.notesActions}>
+                                <TranscriptAction
+                                  label="Copy"
+                                  icon={{
+                                    ios: 'doc.on.doc',
+                                    android: 'content_copy',
+                                    web: 'content_copy',
+                                  }}
+                                  onPress={() => void copyMessage(notesParts.notes)}
+                                  accessibilityHint="Copies these notes to the clipboard"
+                                />
+                                <TranscriptAction
+                                  label={speakingThis ? 'Stop' : 'Listen'}
+                                  icon={
+                                    speakingThis
+                                      ? { ios: 'stop.fill', android: 'stop', web: 'stop' }
+                                      : {
+                                          ios: 'speaker.wave.2.fill',
+                                          android: 'volume_up',
+                                          web: 'volume_up',
+                                        }
+                                  }
+                                  onPress={toggleSpeech}
+                                  accessibilityHint={
+                                    speakingThis
+                                      ? 'Stops reading these notes aloud'
+                                      : 'Reads these notes aloud'
+                                  }
+                                />
+                              </View>
+                            </View>
+                            <MarkdownText text={notesParts.notes} />
+                          </View>
+                          {notesParts.after ? (
+                            <MarkdownText text={notesParts.after} />
+                          ) : null}
+                        </>
                       ) : (
                         <>
                           <MarkdownText text={message.text} />
@@ -1418,10 +2186,36 @@ export function AssistantTab() {
                                 onPress={() => void copyMessage(message.text)}
                                 accessibilityHint="Copies this reply to the clipboard"
                               />
+                              <TranscriptAction
+                                label={speakingThis ? 'Stop' : 'Listen'}
+                                icon={
+                                  speakingThis
+                                    ? { ios: 'stop.fill', android: 'stop', web: 'stop' }
+                                    : {
+                                        ios: 'speaker.wave.2.fill',
+                                        android: 'volume_up',
+                                        web: 'volume_up',
+                                      }
+                                }
+                                onPress={toggleSpeech}
+                                accessibilityHint={
+                                  speakingThis
+                                    ? 'Stops reading this reply aloud'
+                                    : 'Reads this reply aloud'
+                                }
+                              />
                             </View>
                           )}
                         </>
                       )}
+                      {message.role === 'bot' &&
+                      message.sources &&
+                      message.sources.length > 0 ? (
+                        <SourceCards
+                          sources={message.sources}
+                          onOpen={(source) => void openSource(source)}
+                        />
+                      ) : null}
                     </View>
                   </Animated.View>
                 );
@@ -1463,7 +2257,7 @@ export function AssistantTab() {
                       web: 'keyboard_arrow_down',
                     }}
                     size={16}
-                    tintColor={colors.accentInk}
+                    tintColor={tc.accentInk}
                   />
                 </PressableScale>
               </Animated.View>
@@ -1491,7 +2285,7 @@ export function AssistantTab() {
                         <SymbolView
                           name={{ ios: 'doc.fill', android: 'description', web: 'description' }}
                           size={16}
-                          tintColor={colors.textSecondary}
+                          tintColor={tc.textSecondary}
                         />
                         <Text numberOfLines={2} style={styles.attachmentName}>
                           {file.name}
@@ -1508,7 +2302,7 @@ export function AssistantTab() {
                       <SymbolView
                         name={{ ios: 'xmark', android: 'close', web: 'close' }}
                         size={10}
-                        tintColor={colors.text}
+                        tintColor={tc.text}
                       />
                     </PressableScale>
                   </View>
@@ -1525,15 +2319,36 @@ export function AssistantTab() {
               <SymbolView
                 name={{ ios: 'key.fill', android: 'key', web: 'key' }}
                 size={16}
-                tintColor={colors.accent}
+                tintColor={tc.accent}
               />
               <Text style={styles.addKeyLabel}>Add an API key</Text>
               <SymbolView
                 name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
                 size={14}
-                tintColor={colors.textSecondary}
+                tintColor={tc.textSecondary}
               />
             </PressableScale>
+          )}
+          {!IS_WEB && (voice.starting || voice.recording || voice.transcribing) && (
+            <View
+              style={styles.voiceStatus}
+              accessibilityLiveRegion="polite"
+              accessibilityLabel={
+                voice.starting
+                  ? 'Opening the microphone'
+                  : voice.recording
+                    ? `Recording voice message, ${formatVoiceDuration(voice.durationMs)} elapsed`
+                    : 'Transcribing voice message'
+              }>
+              <View style={[styles.voiceDot, voice.recording && styles.voiceDotLive]} />
+              <Text style={styles.voiceStatusText}>
+                {voice.starting
+                  ? 'Opening the microphone…'
+                  : voice.recording
+                    ? `Listening… ${formatVoiceDuration(voice.durationMs)} · tap the mic to stop`
+                    : 'Transcribing your voice note…'}
+              </Text>
+            </View>
           )}
           <View style={styles.composer}>
             <View style={styles.composerField}>
@@ -1551,7 +2366,7 @@ export function AssistantTab() {
                 <SymbolView
                   name={{ ios: 'square.and.arrow.up', android: 'upload', web: 'upload' }}
                   size={18}
-                  tintColor={colors.textSecondary}
+                  tintColor={tc.textSecondary}
                 />
               </PressableScale>
               <TextInput
@@ -1559,7 +2374,7 @@ export function AssistantTab() {
                 value={draft}
                 onChangeText={setDraft}
                 placeholder="Ask anything, paste links…"
-                placeholderTextColor={colors.textSecondary}
+                placeholderTextColor={tc.textSecondary}
                 accessibilityLabel="Chat message"
                 accessibilityHint="Ask for music or paste a link. Attach files with the upload button."
                 autoCorrect={false}
@@ -1567,6 +2382,46 @@ export function AssistantTab() {
                 spellCheck={false}
                 multiline
               />
+              {!IS_WEB && (
+                <PressableScale
+                  onPress={() => void handleVoicePress()}
+                  haptic={false}
+                  hitSlop={8}
+                  disabled={voice.starting || voice.transcribing}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    voice.recording
+                      ? 'Stop recording'
+                      : voice.transcribing
+                        ? 'Transcribing voice message'
+                        : 'Record a voice message'
+                  }
+                  accessibilityHint={
+                    voice.recording
+                      ? 'Stops recording and turns your voice into text'
+                      : 'Records up to 60 seconds and turns your voice into text'
+                  }
+                  accessibilityState={{
+                    disabled: voice.starting || voice.transcribing,
+                    busy: voice.transcribing,
+                  }}>
+                  <SymbolView
+                    name={
+                      voice.recording
+                        ? {
+                            ios: 'stop.circle.fill',
+                            android: 'stop_circle',
+                            web: 'stop_circle',
+                          }
+                        : voice.transcribing
+                          ? { ios: 'waveform', android: 'graphic_eq', web: 'graphic_eq' }
+                          : { ios: 'mic.fill', android: 'mic', web: 'mic' }
+                    }
+                    size={18}
+                    tintColor={voice.recording ? tc.danger : tc.textSecondary}
+                  />
+                </PressableScale>
+              )}
             </View>
             <PressableScale
               onPress={sendChat}
@@ -1580,7 +2435,7 @@ export function AssistantTab() {
               <SymbolView
                 name={{ ios: 'arrow.up.circle.fill', android: 'send', web: 'send' }}
                 size={26}
-                tintColor={canSend ? colors.accentInk : colors.textSecondary}
+                tintColor={canSend ? tc.accentInk : tc.textSecondary}
               />
             </PressableScale>
           </View>
@@ -1639,13 +2494,13 @@ export function AssistantTab() {
             <SymbolView
               name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
               size={16}
-              tintColor={colors.textSecondary}
+              tintColor={tc.textSecondary}
             />
             <TextInput
               value={historyQuery}
               onChangeText={setHistoryQuery}
               placeholder="Search chats"
-              placeholderTextColor={colors.textSecondary}
+              placeholderTextColor={tc.textSecondary}
               style={styles.historyInput}
               accessibilityLabel="Search chat history"
               returnKeyType="search"
@@ -1662,7 +2517,7 @@ export function AssistantTab() {
                 <SymbolView
                   name={{ ios: 'xmark.circle.fill', android: 'cancel', web: 'cancel' }}
                   size={18}
-                  tintColor={colors.textSecondary}
+                  tintColor={tc.textSecondary}
                 />
               </PressableScale>
             ) : null}
@@ -1715,7 +2570,7 @@ export function AssistantTab() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1737,7 +2592,7 @@ const styles = StyleSheet.create({
   },
   title: {
     ...type.display,
-    color: colors.text,
+    color: c.text,
   },
   chatWrap: {
     flex: 1,
@@ -1766,7 +2621,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
     alignItems: 'center',
     justifyContent: 'center',
     ...shadow.bubble,
@@ -1784,17 +2639,23 @@ const styles = StyleSheet.create({
   },
   msgBubbleUser: {
     maxWidth: '82%',
-    backgroundColor: colors.glassWeak,
+    backgroundColor: c.glassWeak,
     borderRadius: 20,
     paddingHorizontal: spacing.lg,
     paddingVertical: 10,
   },
+  msgBubbleNotes: {
+    // The notes card owns its own border and padding; it fills the row instead
+    // of hugging the text so the box reads as a writing surface.
+    flex: 1,
+    gap: spacing.md,
+  },
   msgText: {
     ...type.bodyLg,
-    color: colors.text,
+    color: c.text,
   },
   msgTextUser: {
-    color: colors.text,
+    color: c.text,
   },
   msgActions: {
     flexDirection: 'row',
@@ -1809,27 +2670,95 @@ const styles = StyleSheet.create({
     minHeight: 32,
     paddingHorizontal: spacing.sm,
     borderRadius: radius.pill,
-    backgroundColor: colors.glassWeak,
+    backgroundColor: c.glassWeak,
   },
   msgActionAccent: {
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
     borderWidth: 1,
-    borderColor: colors.accentLine,
+    borderColor: c.accentLine,
   },
   msgActionLabel: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   msgActionLabelAccent: {
-    color: colors.accent,
+    color: c.accent,
+  },
+  notesCard: {
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+    borderRadius: radius.lg,
+    backgroundColor: c.glassWeak,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.lg,
+  },
+  notesHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    paddingBottom: spacing.sm,
+    marginBottom: spacing.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: c.hairlineSoft,
+  },
+  notesActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  sourceList: {
+    marginTop: spacing.sm,
+    gap: spacing.xs,
+  },
+  sourceHeading: {
+    ...type.micro,
+    color: c.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+  },
+  sourceCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 8,
+    borderRadius: radius.md,
+    backgroundColor: c.glassWeak,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.hairlineSoft,
+  },
+  sourceBody: {
+    flex: 1,
+    gap: 1,
+  },
+  sourceTitle: {
+    ...type.bodySm,
+    color: c.text,
+  },
+  sourceHost: {
+    ...type.micro,
+    color: c.textSecondary,
+  },
+  notesTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  notesLabel: {
+    ...type.label,
+    color: c.accent,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
   },
   errorCard: {
     gap: spacing.xs,
     padding: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: colors.dangerSoft,
+    backgroundColor: c.dangerSoft,
     borderWidth: 1,
-    borderColor: colors.dangerBorder,
+    borderColor: c.dangerBorder,
   },
   errorHead: {
     flexDirection: 'row',
@@ -1838,11 +2767,11 @@ const styles = StyleSheet.create({
   },
   errorTitle: {
     ...type.bodySemiBold,
-    color: colors.danger,
+    color: c.danger,
   },
   errorBody: {
     ...type.body,
-    color: colors.text,
+    color: c.text,
   },
   errorActions: {
     flexDirection: 'row',
@@ -1857,7 +2786,7 @@ const styles = StyleSheet.create({
   },
   thinkingText: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     flexShrink: 1,
   },
   typingDots: {
@@ -1871,7 +2800,7 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   thinkingStop: {
     marginLeft: 'auto',
@@ -1880,12 +2809,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: radius.pill,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.glass,
-    backgroundColor: colors.surface,
+    borderColor: c.glass,
+    backgroundColor: c.surface,
   },
   thinkingStopText: {
     ...type.label,
-    color: colors.text,
+    color: c.text,
   },
   attachmentRow: {
     flexGrow: 0,
@@ -1900,9 +2829,9 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   attachmentThumb: {
     width: '100%',
@@ -1918,7 +2847,7 @@ const styles = StyleSheet.create({
   },
   attachmentName: {
     ...type.micro,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
   attachmentRemove: {
@@ -1928,9 +2857,9 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     borderRadius: radius.pill,
-    backgroundColor: colors.glassStrong,
+    backgroundColor: c.glassStrong,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1942,13 +2871,13 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
     paddingHorizontal: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
     borderWidth: 1,
-    borderColor: colors.accentLine,
+    borderColor: c.accentLine,
   },
   addKeyLabel: {
     ...type.bodyMedium,
-    color: colors.accent,
+    color: c.accent,
     flex: 1,
   },
   composer: {
@@ -1964,13 +2893,13 @@ const styles = StyleSheet.create({
     paddingLeft: spacing.md,
     paddingRight: spacing.sm,
     borderRadius: radius.lg,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   input: {
     flex: 1,
-    color: colors.text,
+    color: c.text,
     // 16 also keeps iOS from zooming the field on focus.
     fontSize: 16,
     fontFamily: fonts.body,
@@ -1990,21 +2919,42 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   composerSendBusy: {
     opacity: 0.45,
+  },
+  voiceStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.sm,
+    paddingBottom: spacing.xs,
+  },
+  voiceDot: {
+    width: 7,
+    height: 7,
+    borderRadius: radius.pill,
+    backgroundColor: c.textSecondary,
+  },
+  voiceDotLive: {
+    backgroundColor: c.danger,
+  },
+  voiceStatusText: {
+    ...type.micro,
+    color: c.textSecondary,
+    flexShrink: 1,
   },
   sheetHead: {
     gap: 2,
   },
   sheetTitle: {
     ...type.title,
-    color: colors.text,
+    color: c.text,
   },
   sheetCaption: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   sheetActions: {
     flexDirection: 'row',
@@ -2020,9 +2970,9 @@ const styles = StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   sheetActionIcon: {
     width: 28,
@@ -2030,20 +2980,20 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
   },
   sheetActionLabel: {
     ...type.bodyMedium,
-    color: colors.text,
+    color: c.text,
     flexShrink: 1,
   },
   sheetDivider: {
     height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.hairlineSoft,
+    backgroundColor: c.hairlineSoft,
   },
   sheetSection: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textTransform: 'uppercase',
   },
   historyHead: {
@@ -2054,7 +3004,7 @@ const styles = StyleSheet.create({
   },
   historyCount: {
     ...type.micro,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     fontVariant: ['tabular-nums'],
   },
   historySearch: {
@@ -2064,15 +3014,15 @@ const styles = StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   historyInput: {
     ...type.body,
     flex: 1,
     minWidth: 0,
-    color: colors.text,
+    color: c.text,
     paddingVertical: 8,
     paddingHorizontal: 0,
   },
@@ -2090,14 +3040,14 @@ const styles = StyleSheet.create({
   },
   historyEmptyAction: {
     ...type.bodyMedium,
-    color: colors.accent,
+    color: c.accent,
   },
   sessionGroup: {
     gap: 2,
   },
   sessionGroupLabel: {
     ...type.micro,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textTransform: 'uppercase',
     letterSpacing: 0.8,
     paddingHorizontal: spacing.sm,
@@ -2105,7 +3055,7 @@ const styles = StyleSheet.create({
   },
   sheetEmpty: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     paddingVertical: spacing.sm,
   },
   sheetList: {
@@ -2130,7 +3080,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
   },
   sessionOpenActive: {
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
   },
   sessionIcon: {
     width: 28,
@@ -2138,7 +3088,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
   },
   sessionTitleRow: {
     flexDirection: 'row',
@@ -2147,12 +3097,12 @@ const styles = StyleSheet.create({
   },
   sessionTitle: {
     ...type.bodyMedium,
-    color: colors.text,
+    color: c.text,
     flexShrink: 1,
   },
   sessionPreview: {
     ...type.micro,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   sessionRename: {
     flex: 1,
@@ -2166,13 +3116,13 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     ...type.body,
-    color: colors.text,
+    color: c.text,
     paddingVertical: 8,
     paddingHorizontal: spacing.sm,
     borderRadius: radius.sm,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.accentBorder,
+    borderColor: c.accentBorder,
   },
   sessionRenameAction: {
     minHeight: 44,
@@ -2182,11 +3132,11 @@ const styles = StyleSheet.create({
   },
   sessionRenameSave: {
     ...type.bodyMedium,
-    color: colors.accent,
+    color: c.accent,
   },
   sessionRenameCancel: {
     ...type.bodyMedium,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   sessionCopy: {
     flex: 1,
@@ -2194,6 +3144,6 @@ const styles = StyleSheet.create({
   },
   sessionAge: {
     ...type.micro,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
 });

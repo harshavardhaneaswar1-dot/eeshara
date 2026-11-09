@@ -17,9 +17,10 @@ import { EmptyBlock } from '@/components/home/empty-block';
 import { ScreenHeader } from '@/components/screen-header';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
-import { colors, radius, spacing, type } from '@/constants/tokens';
+import { radius, spacing, type } from '@/constants/tokens';
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import { loadPersona, savePersona, type Persona } from '@/state/persona';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 
 /**
@@ -28,6 +29,8 @@ import { haptics } from '@/utils/haptics';
  * actually changes.
  */
 export default function PersonaScreen() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const toast = useToast();
   const bottomInset = useMiniPlayerInset();
   const [persona, setPersona] = useState<Persona>({ name: '', description: '' });
@@ -83,7 +86,7 @@ export default function PersonaScreen() {
         <ScreenHeader title="AI persona" subtitle="How your assistant talks" />
         {loading ? (
           <View style={styles.centered}>
-            <ActivityIndicator color={colors.accent} />
+            <ActivityIndicator color={tc.accent} />
           </View>
         ) : loadError ? (
           <View style={[styles.centered, styles.errorWrap]}>
@@ -117,7 +120,7 @@ export default function PersonaScreen() {
                   <SymbolView
                     name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
                     size={20}
-                    tintColor={colors.accent}
+                    tintColor={tc.accent}
                   />
                 </View>
                 <View style={styles.introText}>
@@ -140,7 +143,7 @@ export default function PersonaScreen() {
                     value={persona.name}
                     onChangeText={(text) => setPersona((current) => ({ ...current, name: text }))}
                     placeholder="Music Maestro"
-                    placeholderTextColor={colors.textSecondary}
+                    placeholderTextColor={tc.textSecondary}
                     maxLength={50}
                     returnKeyType="next"
                     accessibilityLabel="Assistant name"
@@ -161,7 +164,7 @@ export default function PersonaScreen() {
                       setPersona((current) => ({ ...current, description: text }))
                     }
                     placeholder="Warm, concise, and honest about what it doesn't know. Recommends by mood rather than genre."
-                    placeholderTextColor={colors.textSecondary}
+                    placeholderTextColor={tc.textSecondary}
                     multiline
                     textAlignVertical="top"
                     maxLength={2000}
@@ -180,7 +183,7 @@ export default function PersonaScreen() {
                   <SymbolView
                     name={{ ios: 'checkmark', android: 'check', web: 'check' }}
                     size={18}
-                    tintColor={colors.accentInk}
+                    tintColor={tc.accentInk}
                   />
                 }
               />
@@ -201,10 +204,10 @@ export default function PersonaScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   safe: {
     flex: 1,
@@ -232,9 +235,9 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     padding: spacing.lg,
     borderRadius: radius.lg,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   introIcon: {
     width: 38,
@@ -242,9 +245,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.md2,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
     borderWidth: 1,
-    borderColor: colors.accentBorder,
+    borderColor: c.accentBorder,
   },
   introText: {
     flex: 1,
@@ -252,17 +255,17 @@ const styles = StyleSheet.create({
   },
   introTitle: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
   },
   introBody: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   card: {
     borderRadius: radius.lg,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     padding: spacing.lg,
     gap: spacing.lg,
   },
@@ -276,12 +279,12 @@ const styles = StyleSheet.create({
   },
   label: {
     ...type.overline,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     letterSpacing: 1.2,
   },
   counter: {
     ...type.timecode,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     fontVariant: ['tabular-nums'],
   },
   input: {
@@ -289,10 +292,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.md2,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    color: colors.text,
+    borderColor: c.hairlineSoft,
+    color: c.text,
     ...type.body,
   },
   textArea: {
@@ -300,6 +303,6 @@ const styles = StyleSheet.create({
   },
   divider: {
     height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.hairlineSoft,
+    backgroundColor: c.hairlineSoft,
   },
 });

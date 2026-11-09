@@ -6,7 +6,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
 import { TrackMenuButton, type MenuOption } from '@/components/track-menu-button';
-import { colors, fonts, gradients, radius, spacing, type } from '@/constants/tokens';
+import { fonts, radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
 type BlockIcon = { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
@@ -25,6 +26,8 @@ export type LibraryQuickAction = {
  * an empty library still needs a way in, and a full one still needs a shortcut.
  */
 export function LibraryQuickActions({ actions }: { actions: LibraryQuickAction[] }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   return (
     <View style={styles.quickRow}>
       {actions.map((action) => (
@@ -35,11 +38,11 @@ export function LibraryQuickActions({ actions }: { actions: LibraryQuickAction[]
           accessibilityRole="button"
           accessibilityLabel={`${action.label}. ${action.hint}`}>
           <LinearGradient
-            colors={action.tint ?? gradients.aurora}
+            colors={action.tint ?? tc.gradients.aurora}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={styles.quickIcon}>
-            <SymbolView name={action.icon} size={20} tintColor={colors.text} />
+            <SymbolView name={action.icon} size={20} tintColor={tc.text} />
           </LinearGradient>
           <View style={styles.quickText}>
             <Text numberOfLines={1} style={styles.quickLabel}>
@@ -77,6 +80,8 @@ const THUMB = 52;
  * to reach with a screen reader.
  */
 export function LibraryPlaylistRow({ item }: { item: LibraryPlaylistRowData }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const { title, subtitle, artwork, icon, tint, onPress, menu } = item;
   const visibleArtwork = useVisibleArtwork(artwork ? rowArtwork(artwork) : undefined);
 
@@ -98,11 +103,11 @@ export function LibraryPlaylistRow({ item }: { item: LibraryPlaylistRowData }) {
           />
         ) : (
           <LinearGradient
-            colors={tint ?? gradients.midnight}
+            colors={tint ?? tc.gradients.midnight}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={[styles.thumb, styles.thumbGradient]}>
-            <SymbolView name={icon ?? DEFAULT_ICON} size={22} tintColor={colors.text} />
+            <SymbolView name={icon ?? DEFAULT_ICON} size={22} tintColor={tc.text} />
           </LinearGradient>
         )}
         <View style={styles.rowText}>
@@ -126,7 +131,7 @@ export function LibraryPlaylistRow({ item }: { item: LibraryPlaylistRowData }) {
           <SymbolView
             name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
             size={16}
-            tintColor={colors.textSecondary}
+            tintColor={tc.textSecondary}
           />
         </View>
       )}
@@ -134,7 +139,7 @@ export function LibraryPlaylistRow({ item }: { item: LibraryPlaylistRowData }) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   quickRow: {
     flexDirection: 'row',
     gap: spacing.sm,
@@ -149,9 +154,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   quickIcon: {
     width: 36,
@@ -168,20 +173,20 @@ const styles = StyleSheet.create({
   quickLabel: {
     ...type.body,
     fontFamily: fonts.bodyMedium,
-    color: colors.text,
+    color: c.text,
   },
   quickHint: {
     ...type.micro,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     minHeight: THUMB + spacing.sm * 2,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   rowMain: {
     flex: 1,
@@ -196,7 +201,7 @@ const styles = StyleSheet.create({
     width: THUMB,
     height: THUMB,
     borderRadius: radius.sm,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -212,11 +217,11 @@ const styles = StyleSheet.create({
   rowTitle: {
     ...type.body,
     fontFamily: fonts.bodyMedium,
-    color: colors.text,
+    color: c.text,
   },
   rowSubtitle: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   chevron: {
     width: 40,

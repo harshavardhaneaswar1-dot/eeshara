@@ -4,7 +4,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import { VisibleArtworkImage } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
 import type { MoodCard } from '@/hooks/use-mood-playlists';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { fonts, radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { thumbArtwork } from '@/utils/thumb-artwork';
 
 import { ShelfList } from './shelf';
@@ -22,6 +23,8 @@ type MoodPlaylistsProps = {
  * so the shelf reads the same regardless of which playlist backs a mood.
  */
 export function MoodPlaylists({ cards, onPressMood }: MoodPlaylistsProps) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   if (cards.length === 0) return null;
 
   return (
@@ -49,7 +52,7 @@ export function MoodPlaylists({ cards, onPressMood }: MoodPlaylistsProps) {
               <SymbolView
                 name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
                 size={24}
-                tintColor={colors.textSecondary}
+                tintColor={tc.textSecondary}
               />
             </View>
           )}
@@ -66,7 +69,7 @@ export function MoodPlaylists({ cards, onPressMood }: MoodPlaylistsProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   card: {
     width: CARD_WIDTH,
     gap: 2,
@@ -75,22 +78,22 @@ const styles = StyleSheet.create({
     width: CARD_WIDTH,
     height: CARD_WIDTH,
     borderRadius: radius.md,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
     marginBottom: spacing.sm,
   },
   artFallback: {
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.hairline,
+    borderColor: c.hairline,
   },
   label: {
     ...type.body,
     fontFamily: fonts.bodyMedium,
-    color: colors.text,
+    color: c.text,
   },
   caption: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
 });

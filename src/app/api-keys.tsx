@@ -24,8 +24,9 @@ import { verifyKey } from '@/api/key-verify';
 import { PressableScale } from '@/components/pressable-scale';
 import { ProviderCard } from '@/components/provider-card';
 import { useToast } from '@/components/toast';
-import { colors, fade, radius, shadow, spacing, type } from '@/constants/tokens';
+import { radius, shadow, spacing, type } from '@/constants/tokens';
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import {
   BACKUP_KEY_PROVIDERS,
   getAllApiKeys,
@@ -122,6 +123,8 @@ const SAVE_DELAY_MS = 700;
  * provider title, how to get the key, the direct link and the key field.
  */
 export default function ApiKeysScreen() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const blurTargetRef = useRef<View | null>(null);
   const bottomInset = useMiniPlayerInset();
   const [keys, setKeys] = useState<ProviderValues>(EMPTY_VALUES);
@@ -612,7 +615,7 @@ export default function ApiKeysScreen() {
                     <View style={styles.extraBadgeTesting}>
                       <ActivityIndicator
                         size="small"
-                        color={colors.accent}
+                        color={tc.accent}
                         style={styles.extraBadgeSpinner}
                       />
                       <Text style={styles.extraBadgeTestingText}>Testing...</Text>
@@ -636,7 +639,7 @@ export default function ApiKeysScreen() {
                     onBlur={() => flushExtraSave(provider, index)}
                     onSubmitEditing={() => flushExtraSave(provider, index)}
                     placeholder="Paste here"
-                    placeholderTextColor={colors.textSecondary}
+                    placeholderTextColor={tc.textSecondary}
                     secureTextEntry={!backupRevealed[index]}
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -670,7 +673,7 @@ export default function ApiKeysScreen() {
                             }
                       }
                       size={17}
-                      tintColor={colors.textSecondary}
+                      tintColor={tc.textSecondary}
                     />
                   </PressableScale>
                 </View>
@@ -683,7 +686,7 @@ export default function ApiKeysScreen() {
                         web: 'error',
                       }}
                       size={12}
-                      tintColor={colors.danger}
+                      tintColor={tc.danger}
                     />
                     <Text style={styles.inlineErrorText} numberOfLines={1}>
                       {errorReason}
@@ -734,7 +737,7 @@ export default function ApiKeysScreen() {
                     style={styles.stepLinkText}>
                     {link.replace(/^https?:\/\//, '')}
                   </Text>
-                  <SymbolView name={LINK_ICON} size={11} tintColor={colors.accent} />
+                  <SymbolView name={LINK_ICON} size={11} tintColor={tc.accent} />
                 </PressableScale>
               </View>
             </View>
@@ -777,7 +780,7 @@ export default function ApiKeysScreen() {
               onBlur={() => flushSave(provider.id)}
               onSubmitEditing={() => flushSave(provider.id)}
               placeholder="Paste here"
-              placeholderTextColor={colors.textSecondary}
+              placeholderTextColor={tc.textSecondary}
               secureTextEntry={!isRevealed}
               autoCapitalize="none"
               autoCorrect={false}
@@ -811,7 +814,7 @@ export default function ApiKeysScreen() {
                       }
                 }
                 size={17}
-                tintColor={colors.textSecondary}
+                tintColor={tc.textSecondary}
               />
             </PressableScale>
           </View>
@@ -824,7 +827,7 @@ export default function ApiKeysScreen() {
                   web: 'error',
                 }}
                 size={12}
-                tintColor={colors.danger}
+                tintColor={tc.danger}
               />
               <Text style={styles.inlineErrorText} numberOfLines={2}>
                 {errorReason}
@@ -846,13 +849,13 @@ export default function ApiKeysScreen() {
         pointerEvents="none">
         <View style={[StyleSheet.absoluteFill, styles.backdrop]}>
           <LinearGradient
-            colors={[colors.ambientVioletSoft, fade.violet]}
+            colors={[tc.ambientVioletSoft, tc.fade.violet]}
             start={{ x: 0.5, y: 0 }}
             end={{ x: 0.5, y: 1 }}
             style={[styles.glowBand, styles.violetBand]}
           />
           <LinearGradient
-            colors={[fade.accent, colors.accentFaint]}
+            colors={[tc.fade.accent, tc.accentFaint]}
             start={{ x: 0.5, y: 0 }}
             end={{ x: 0.5, y: 1 }}
             style={[styles.glowBand, styles.cyanBand]}
@@ -871,7 +874,7 @@ export default function ApiKeysScreen() {
             <SymbolView
               name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
               size={20}
-              tintColor={colors.text}
+              tintColor={tc.text}
             />
           </PressableScale>
           <View style={styles.headerText}>
@@ -900,7 +903,7 @@ export default function ApiKeysScreen() {
               accessibilityLabel={`${popup.title}: ${popup.message || ''}`}>
               <View style={styles.popupLeft}>
                 {popup.type === 'testing' ? (
-                  <ActivityIndicator size="small" color={colors.accent} />
+                  <ActivityIndicator size="small" color={tc.accent} />
                 ) : (
                   <SymbolView
                     name={
@@ -917,7 +920,7 @@ export default function ApiKeysScreen() {
                           }
                     }
                     size={20}
-                    tintColor={popup.type === 'success' ? colors.success : colors.danger}
+                    tintColor={popup.type === 'success' ? tc.success : tc.danger}
                   />
                 )}
               </View>
@@ -939,7 +942,7 @@ export default function ApiKeysScreen() {
               <SymbolView
                 name={{ ios: 'xmark', android: 'close', web: 'close' }}
                 size={13}
-                tintColor={colors.textSecondary}
+                tintColor={tc.textSecondary}
               />
             </PressableScale>
           </Animated.View>
@@ -1012,7 +1015,7 @@ export default function ApiKeysScreen() {
                       />
                       <LinearGradient
                         pointerEvents="none"
-                        colors={[colors.glass, fade.white]}
+                        colors={[tc.glass, tc.fade.white]}
                         start={{ x: 0.5, y: 0 }}
                         end={{ x: 0.5, y: 1 }}
                         style={styles.cardSheen}
@@ -1028,7 +1031,7 @@ export default function ApiKeysScreen() {
                             <SymbolView
                               name={PROVIDER_ICONS[provider.id]}
                               size={15}
-                              tintColor={colors.accent}
+                              tintColor={tc.accent}
                             />
                           </View>
                           <Text style={styles.providerName}>{provider.name}</Text>
@@ -1043,7 +1046,7 @@ export default function ApiKeysScreen() {
                               {testing[provider.id] ? (
                                 <ActivityIndicator
                                   size="small"
-                                  color={colors.accent}
+                                  color={tc.accent}
                                   style={styles.pillSpinner}
                                 />
                               ) : (
@@ -1104,7 +1107,7 @@ export default function ApiKeysScreen() {
                                 style={styles.keyLinkText}>
                                 {link.replace(/^https?:\/\//, '')}
                               </Text>
-                              <SymbolView name={LINK_ICON} size={11} tintColor={colors.accent} />
+                              <SymbolView name={LINK_ICON} size={11} tintColor={tc.accent} />
                             </PressableScale>
 
                             <Text style={styles.fieldLabel}>API key</Text>
@@ -1120,7 +1123,7 @@ export default function ApiKeysScreen() {
                                 onBlur={() => flushSave(provider.id)}
                                 onSubmitEditing={() => flushSave(provider.id)}
                                 placeholder={provider.placeholder}
-                                placeholderTextColor={colors.textSecondary}
+                                placeholderTextColor={tc.textSecondary}
                                 secureTextEntry={!isRevealed}
                                 autoCapitalize="none"
                                 autoCorrect={false}
@@ -1150,7 +1153,7 @@ export default function ApiKeysScreen() {
                                       : { ios: 'eye.fill', android: 'visibility', web: 'visibility' }
                                   }
                                   size={17}
-                                  tintColor={colors.textSecondary}
+                                  tintColor={tc.textSecondary}
                                 />
                               </PressableScale>
                             </View>
@@ -1163,7 +1166,7 @@ export default function ApiKeysScreen() {
                                     web: 'error',
                                   }}
                                   size={12}
-                                  tintColor={colors.danger}
+                                  tintColor={tc.danger}
                                 />
                                 <Text style={styles.inlineErrorText} numberOfLines={2}>
                                   {errors[provider.id]}
@@ -1209,10 +1212,10 @@ export default function ApiKeysScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   glowBand: {
     position: 'absolute',
@@ -1220,7 +1223,7 @@ const styles = StyleSheet.create({
     right: 0,
   },
   backdrop: {
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   violetBand: {
     top: 0,
@@ -1246,11 +1249,11 @@ const styles = StyleSheet.create({
   },
   title: {
     ...type.displayLg,
-    color: colors.text,
+    color: c.text,
   },
   subtitle: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     marginTop: 2,
   },
   backButton: {
@@ -1259,9 +1262,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   scroll: {
     flex: 1,
@@ -1280,7 +1283,7 @@ const styles = StyleSheet.create({
   },
   sectionLabel: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     letterSpacing: 1.2,
     textTransform: 'uppercase',
   },
@@ -1297,14 +1300,14 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: colors.hairlineSoft,
+    backgroundColor: c.hairlineSoft,
   },
   readinessDotOn: {
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   readinessText: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   cardsScroll: {
     flex: 1,
@@ -1317,9 +1320,9 @@ const styles = StyleSheet.create({
     marginTop: spacing.lg,
     padding: 3,
     borderRadius: radius.pill,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   pagerButton: {
     minWidth: 96,
@@ -1330,26 +1333,29 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pagerButtonActive: {
-    backgroundColor: colors.accentSoft,
+    backgroundColor: c.accentSoft,
     borderWidth: 1,
-    borderColor: colors.accentLine,
+    borderColor: c.accentLine,
   },
   pagerLabel: {
     ...type.bodySemiBold,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   pagerLabelActive: {
-    color: colors.accent,
+    color: c.accent,
   },
   cardGlow: {
     borderRadius: radius.xl,
+    // Accent-tinted halo — geometry stays the constant cardGlow recipe, the
+    // shadow colour follows the palette.
     ...shadow.cardGlow,
+    shadowColor: c.accent,
   },
   card: {
     borderRadius: radius.xl,
     borderWidth: 1,
-    borderColor: colors.accentLine,
-    backgroundColor: colors.surface,
+    borderColor: c.accentLine,
+    backgroundColor: c.surface,
     overflow: 'hidden',
   },
   cardSheen: {
@@ -1376,16 +1382,16 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accentSoft,
+    backgroundColor: c.accentSoft,
   },
   providerName: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
     flex: 1,
   },
   stepsHeading: {
     ...type.bodySemiBold,
-    color: colors.text,
+    color: c.text,
     marginTop: spacing.xs,
   },
   stepsList: {
@@ -1399,7 +1405,7 @@ const styles = StyleSheet.create({
     top: 11,
     bottom: 11,
     width: 1,
-    backgroundColor: colors.accentLine,
+    backgroundColor: c.accentLine,
   },
   stepRow: {
     flexDirection: 'row',
@@ -1413,12 +1419,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.accentLine,
-    backgroundColor: colors.surface,
+    borderColor: c.accentLine,
+    backgroundColor: c.surface,
   },
   stepBadgeText: {
     ...type.label,
-    color: colors.accent,
+    color: c.accent,
   },
   stepContent: {
     flex: 1,
@@ -1426,7 +1432,7 @@ const styles = StyleSheet.create({
   },
   stepTitle: {
     ...type.body,
-    color: colors.text,
+    color: c.text,
     flexShrink: 1,
   },
   stepLine: {
@@ -1443,7 +1449,7 @@ const styles = StyleSheet.create({
   },
   stepLinkText: {
     ...type.bodySm,
-    color: colors.accent,
+    color: c.accent,
     flexShrink: 1,
   },
   stepInputWrap: {
@@ -1456,7 +1462,7 @@ const styles = StyleSheet.create({
   stepsDivider: {
     height: 1,
     marginTop: 4,
-    backgroundColor: colors.hairlineSoft,
+    backgroundColor: c.hairlineSoft,
   },
   backupHeader: {
     marginTop: 4,
@@ -1464,12 +1470,12 @@ const styles = StyleSheet.create({
   },
   backupHeading: {
     ...type.bodySemiBold,
-    color: colors.text,
+    color: c.text,
     textAlign: 'center',
   },
   backupDescription: {
     ...type.caption,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
     marginTop: 2,
   },
@@ -1480,7 +1486,7 @@ const styles = StyleSheet.create({
   extraKeyTitle: {
     ...type.overline,
     textTransform: 'uppercase',
-    color: colors.textSecondary,
+    color: c.textSecondary,
     marginBottom: 0,
   },
   extraKeyRow: {
@@ -1494,34 +1500,34 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 5,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   headerSaveLabel: {
     ...type.micro,
-    color: colors.accentInk,
+    color: c.accentInk,
   },
   statusPill: {
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
     borderRadius: radius.pill,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    backgroundColor: colors.glass,
+    borderColor: c.hairlineSoft,
+    backgroundColor: c.glass,
   },
   statusPillOn: {
-    borderColor: colors.accentLine,
-    backgroundColor: colors.accentSoft,
+    borderColor: c.accentLine,
+    backgroundColor: c.accentSoft,
   },
   providerStatus: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   providerStatusOn: {
-    color: colors.accent,
+    color: c.accent,
   },
   providerSummary: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     lineHeight: 19,
     marginTop: spacing.xs,
   },
@@ -1535,13 +1541,13 @@ const styles = StyleSheet.create({
   },
   keyLinkText: {
     ...type.label,
-    color: colors.accent,
+    color: c.accent,
     flexShrink: 1,
   },
   fieldLabel: {
     ...type.overline,
     textTransform: 'uppercase',
-    color: colors.textSecondary,
+    color: c.textSecondary,
     marginTop: spacing.md,
     marginBottom: spacing.xs,
   },
@@ -1552,15 +1558,15 @@ const styles = StyleSheet.create({
     paddingRight: spacing.sm,
     borderRadius: radius.sm,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    backgroundColor: colors.glass,
+    borderColor: c.hairlineSoft,
+    backgroundColor: c.glass,
   },
   keyInput: {
     flex: 1,
     height: 44,
     paddingVertical: 0,
     ...type.body,
-    color: colors.text,
+    color: c.text,
   },
   revealButton: {
     width: 32,
@@ -1582,21 +1588,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm + 2,
     borderRadius: radius.md,
-    backgroundColor: colors.glassStrong,
+    backgroundColor: c.glassStrong,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     ...shadow.bubble,
   },
   popupCardSuccess: {
-    borderColor: colors.successBorder,
+    borderColor: c.successBorder,
     backgroundColor: 'rgba(16, 32, 28, 0.95)',
   },
   popupCardError: {
-    borderColor: colors.dangerBorder,
+    borderColor: c.dangerBorder,
     backgroundColor: 'rgba(40, 16, 24, 0.95)',
   },
   popupCardTesting: {
-    borderColor: colors.accentLine,
+    borderColor: c.accentLine,
     backgroundColor: 'rgba(15, 24, 40, 0.95)',
   },
   popupLeft: {
@@ -1610,17 +1616,17 @@ const styles = StyleSheet.create({
   },
   popupTitle: {
     ...type.bodySemiBold,
-    color: colors.text,
+    color: c.text,
   },
   popupTitleSuccess: {
-    color: colors.success,
+    color: c.success,
   },
   popupTitleError: {
-    color: colors.danger,
+    color: c.danger,
   },
   popupMessage: {
     ...type.caption,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     marginTop: 1,
   },
   headerRightControls: {
@@ -1632,18 +1638,18 @@ const styles = StyleSheet.create({
     transform: [{ scale: 0.7 }],
   },
   statusPillTesting: {
-    borderColor: colors.accentLine,
-    backgroundColor: colors.accentSoft,
+    borderColor: c.accentLine,
+    backgroundColor: c.accentSoft,
   },
   statusPillError: {
-    borderColor: colors.dangerBorder,
-    backgroundColor: colors.dangerSoft,
+    borderColor: c.dangerBorder,
+    backgroundColor: c.dangerSoft,
   },
   providerStatusError: {
-    color: colors.danger,
+    color: c.danger,
   },
   keyRowError: {
-    borderColor: colors.dangerBorder,
+    borderColor: c.dangerBorder,
   },
   inlineErrorRow: {
     flexDirection: 'row',
@@ -1654,7 +1660,7 @@ const styles = StyleSheet.create({
   },
   inlineErrorText: {
     ...type.caption,
-    color: colors.danger,
+    color: c.danger,
     flex: 1,
   },
   extraKeyHeaderRow: {
@@ -1673,19 +1679,19 @@ const styles = StyleSheet.create({
   },
   extraBadgeTestingText: {
     ...type.micro,
-    color: colors.accent,
+    color: c.accent,
   },
   extraBadgeSavedText: {
     ...type.micro,
-    color: colors.success,
+    color: c.success,
   },
   extraBadgeErrorText: {
     ...type.micro,
-    color: colors.danger,
+    color: c.danger,
   },
   caption: {
     ...type.caption,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
     paddingTop: spacing.lg,
     paddingHorizontal: spacing.md,

@@ -27,7 +27,7 @@ import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { useToast } from '@/components/toast';
 import { TrackRow } from '@/components/track-row';
-import { colors, motion, radius, spacing, type } from '@/constants/tokens';
+import { motion, radius, spacing, type } from '@/constants/tokens';
 import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import { usePicks } from '@/hooks/use-picks';
@@ -37,6 +37,7 @@ import { usePlayStats } from '@/state/play-stats';
 import { usePlayerActions, usePlayerQueue } from '@/state/player';
 import { useSavedPlaylists } from '@/state/playlists';
 import { languageLabel, loadPreferences } from '@/state/preferences';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { confirm } from '@/utils/confirm';
 import { haptics } from '@/utils/haptics';
 import { rowArtwork } from '@/utils/thumb-artwork';
@@ -129,6 +130,8 @@ type RemoteState = {
 };
 
 function CardListScreen({ kind, title }: { kind: CardKind; title: string }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const player = usePlayerActions();
   useClearImagesOnBlur();
   const bottomInset = useMiniPlayerInset();
@@ -261,8 +264,8 @@ function CardListScreen({ kind, title }: { kind: CardKind; title: string }) {
               <RefreshControl
                 refreshing={refreshing}
                 onRefresh={refresh}
-                tintColor={colors.accent}
-                colors={[colors.accent]}
+                tintColor={tc.accent}
+                colors={[tc.accent]}
               />
             }
             renderItem={({ item }: ListRenderItemInfo<MediaCard>) => (
@@ -314,6 +317,8 @@ function TrackListScreen({
   paramSubtitle?: string;
   paramArtwork?: string;
 }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const player = usePlayerActions();
   const { favorites } = useFavorites();
   const { downloadedTracks, activeTracks, progress, toggleDownload } = useDownloads();
@@ -532,8 +537,8 @@ function TrackListScreen({
                 if (isPickError) picks.retry();
                 else setRetryToken((t) => t + 1);
               }}
-              tintColor={colors.accent}
-              colors={[colors.accent]}
+              tintColor={tc.accent}
+              colors={[tc.accent]}
             />
           ) : undefined
         }
@@ -552,7 +557,7 @@ function TrackListScreen({
                 <SymbolView
                   name={{ ios: 'music.note.list', android: 'queue_music', web: 'queue_music' }}
                   size={36}
-                  tintColor={colors.textSecondary}
+                  tintColor={tc.textSecondary}
                 />
               </View>
             )}
@@ -572,7 +577,7 @@ function TrackListScreen({
                       value={draftName}
                       onChangeText={setDraftName}
                       placeholder="Playlist name"
-                      placeholderTextColor={colors.textSecondary}
+                      placeholderTextColor={tc.textSecondary}
                       maxLength={60}
                       returnKeyType="done"
                       onSubmitEditing={() => {
@@ -653,7 +658,7 @@ function TrackListScreen({
                 <SymbolView
                   name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
                   size={18}
-                  tintColor={colors.accentInk}
+                  tintColor={tc.accentInk}
                 />
                 <Text style={styles.playAllLabel}>Play all</Text>
               </PressableScale>
@@ -672,7 +677,7 @@ function TrackListScreen({
                 <SymbolView
                   name={{ ios: 'shuffle', android: 'shuffle', web: 'shuffle' }}
                   size={18}
-                  tintColor={colors.text}
+                  tintColor={tc.text}
                 />
                 <Text style={styles.shuffleLabel}>Shuffle</Text>
               </PressableScale>
@@ -742,10 +747,10 @@ function TrackListScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   body: {
     flex: 1,
@@ -770,11 +775,11 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
   },
   headerSubtitle: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     marginTop: 1,
   },
   headerSpacer: {
@@ -788,7 +793,7 @@ const styles = StyleSheet.create({
   },
   centeredText: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
   gridContent: {
@@ -813,22 +818,22 @@ const styles = StyleSheet.create({
     width: 168,
     height: 168,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
   },
   heroArtFallback: {
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.hairline,
+    borderColor: c.hairline,
   },
   heroTitle: {
     ...type.display,
-    color: colors.text,
+    color: c.text,
     textAlign: 'center',
   },
   heroSubtitle: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
   actions: {
@@ -842,11 +847,11 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
     paddingTop: spacing.sm,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.hairlineSoft,
+    borderTopColor: c.hairlineSoft,
   },
   downloadingLabel: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     letterSpacing: 0.4,
     textTransform: 'uppercase',
     paddingHorizontal: spacing.sm,
@@ -858,11 +863,11 @@ const styles = StyleSheet.create({
     height: 44,
     paddingHorizontal: 22,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   playAllLabel: {
     ...type.bodySemiBold,
-    color: colors.accentInk,
+    color: c.accentInk,
   },
   shuffle: {
     flexDirection: 'row',
@@ -871,13 +876,13 @@ const styles = StyleSheet.create({
     height: 44,
     paddingHorizontal: 22,
     borderRadius: radius.pill,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   shuffleLabel: {
     ...type.bodySemiBold,
-    color: colors.text,
+    color: c.text,
   },
   actionDisabled: {
     opacity: 0.4,
@@ -892,32 +897,32 @@ const styles = StyleSheet.create({
     height: 36,
     paddingHorizontal: 18,
     borderRadius: radius.pill,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
   manageDanger: {
-    backgroundColor: colors.dangerSoft,
-    borderColor: colors.dangerBorder,
+    backgroundColor: c.dangerSoft,
+    borderColor: c.dangerBorder,
   },
   manageLabel: {
     ...type.bodySemiBold,
-    color: colors.text,
+    color: c.text,
   },
   manageLabelDanger: {
-    color: colors.danger,
+    color: c.danger,
   },
   renameInput: {
     flex: 1,
     height: 44,
     borderRadius: radius.sm,
     paddingHorizontal: spacing.md,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    color: colors.text,
+    borderColor: c.hairlineSoft,
+    color: c.text,
     ...type.body,
   },
 });

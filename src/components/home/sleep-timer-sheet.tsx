@@ -4,13 +4,16 @@ import { SymbolView } from 'expo-symbols';
 
 import { AnimatedSheet } from '@/components/animated-sheet';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { fonts, radius, spacing, type } from '@/constants/tokens';
 import { useNow } from '@/hooks/use-now';
 import { usePlayerActions, usePlayerPrefs } from '@/state/player';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 const OPTIONS = [5, 10, 15, 30, 45, 60];
 
 export function SleepTimerSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   // Prefs and actions only — the sheet stays mounted even when hidden, so it
   // must not subscribe to the once-per-second transport slice.
   const { setSleepTimer, setSleepEndOfTrack, clearSleepTimer } = usePlayerActions();
@@ -50,7 +53,7 @@ export function SleepTimerSheet({ visible, onClose }: { visible: boolean; onClos
         <SymbolView
           name={{ ios: 'moon.zzz.fill', android: 'bedtime', web: 'bedtime' }}
           size={20}
-          tintColor={colors.accent}
+          tintColor={tc.accent}
         />
         <Text style={styles.title}>Sleep timer</Text>
       </View>
@@ -103,7 +106,7 @@ export function SleepTimerSheet({ visible, onClose }: { visible: boolean; onClos
           value={custom}
           onChangeText={setCustom}
           placeholder="Custom minutes"
-          placeholderTextColor={colors.textSecondary}
+          placeholderTextColor={tc.textSecondary}
           keyboardType="number-pad"
           maxLength={3}
           returnKeyType="done"
@@ -125,7 +128,7 @@ export function SleepTimerSheet({ visible, onClose }: { visible: boolean; onClos
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   head: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -133,11 +136,11 @@ const styles = StyleSheet.create({
   },
   title: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
   },
   body: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   activeRow: {
     flexDirection: 'row',
@@ -147,20 +150,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.sm,
-    backgroundColor: colors.accentSoft,
+    backgroundColor: c.accentSoft,
     borderWidth: 1,
-    borderColor: colors.accent,
+    borderColor: c.accent,
   },
   activeText: {
     ...type.bodySm,
     fontFamily: fonts.bodyMedium,
-    color: colors.accent,
+    color: c.accent,
     flex: 1,
   },
   link: {
     ...type.bodySm,
     fontFamily: fonts.bodySemiBold,
-    color: colors.accent,
+    color: c.accent,
   },
   options: {
     flexDirection: 'row',
@@ -174,9 +177,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.sm,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   optionWide: {
     minWidth: 150,
@@ -184,7 +187,7 @@ const styles = StyleSheet.create({
   optionText: {
     ...type.body,
     fontFamily: fonts.bodyMedium,
-    color: colors.text,
+    color: c.text,
   },
   customRow: {
     flexDirection: 'row',
@@ -195,17 +198,17 @@ const styles = StyleSheet.create({
     height: 46,
     borderRadius: radius.sm,
     paddingHorizontal: spacing.md,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    color: colors.text,
+    borderColor: c.hairlineSoft,
+    color: c.text,
     ...type.body,
   },
   setButton: {
     height: 46,
     paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -215,6 +218,6 @@ const styles = StyleSheet.create({
   setLabel: {
     ...type.bodySm,
     fontFamily: fonts.bodySemiBold,
-    color: colors.accentInk,
+    color: c.accentInk,
   },
 });

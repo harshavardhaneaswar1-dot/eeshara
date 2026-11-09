@@ -14,7 +14,8 @@ import { formatTime } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, radius, spacing, type } from '@/constants/tokens';
+import { radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
@@ -31,9 +32,9 @@ type QueueRowProps = {
   track: Track;
   /** Absolute position in the player's order — used for move actions. */
   position: number;
-  /** 1-based position inside the visible running order. */
+  /** 1-based position in the full play order. */
   displayIndex: number;
-  /** Number of songs in the visible running order. */
+  /** Number of songs in the full play order. */
   total: number;
   /** Stable callbacks from the player context, both keyed by track identity. */
   onPlay: (track: Track) => void;
@@ -41,6 +42,15 @@ type QueueRowProps = {
   onMove: (from: number, to: number) => void;
   /** Phase-2 gate: rows mount with fallback art until the artwork is warm. */
   artEnabled?: boolean;
+  /**
+   * Only songs ahead of the playing one can be removed: the player refuses to
+   * orphan playback by deleting history or the current track.
+   */
+  removable?: boolean;
+  /** The playing row gets the accent card wash — colour only, same size. */
+  isCurrent?: boolean;
+  /** Width of the swipe-to-remove panel; 45% of the row, set by the screen. */
+  actionWidth: number;
 };
 
 function QueueRowImpl({
@@ -52,7 +62,12 @@ function QueueRowImpl({
   onRemove,
   onMove,
   artEnabled = false,
+  removable = true,
+  isCurrent = false,
+  actionWidth,
 }: QueueRowProps) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   // Handlers read the track object, never an index: the player resolves the
   // position against the live order at call time, so this row's props (and
   // the memo bail-out) survive every queue mutation.
@@ -70,7 +85,7 @@ function QueueRowImpl({
   const handleAccessibilityAction = useCallback(
     (event: AccessibilityActionEvent) => {
       const action = event.nativeEvent.actionName;
-      if (action === 'remove') {
+      if (action === 'remove' && removable) {
         handleRemove();
       } else if (action === 'moveUp' && canMoveUp) {
         haptics.light();
@@ -80,7 +95,7 @@ function QueueRowImpl({
         onMove(position, position + 1);
       }
     },
-    [canMoveDown, canMoveUp, handleRemove, onMove, position],
+    [canMoveDown, canMoveUp, handleRemove, onMove, position, removable],
   );
 
   // Format once per URL — calling rowArtwork() per render hands expo-image a
@@ -91,15 +106,37 @@ function QueueRowImpl({
   );
   const visibleArtwork = useVisibleArtwork(artworkUri);
 
+  // The panel width is driven by the screen so it stays at 45% of the row on
+  // every device; the height fills the fixed 64pt row.
+  const renderTrash = useCallback(
+    () => (
+      <View
+        style={[styles.trash, { width: actionWidth }]}
+        accessibilityElementsHidden>
+        <SymbolView
+          name={{ ios: 'trash', android: 'delete_outline', web: 'delete_outline' }}
+          size={20}
+          tintColor={tc.danger}
+        />
+      </View>
+    ),
+    [actionWidth, styles.trash, tc.danger],
+  );
+
   const content = (
-    <View style={styles.rowWrap}>
+    <View style={[styles.rowWrap, isCurrent && styles.rowWrapCurrent]}>
       <PressableScale
         onPress={handlePress}
         style={styles.row}
         accessibilityRole="button"
-        accessibilityLabel={`Play ${track.title} by ${track.artist}. Position ${displayIndex} of ${total}`}
+        accessibilityLabel={
+          isCurrent
+            ? `Playing now: ${track.title} by ${track.artist}. Position ${displayIndex} of ${total}`
+            : `Play ${track.title} by ${track.artist}. Position ${displayIndex} of ${total}`
+        }
+        accessibilityState={{ selected: isCurrent }}
         accessibilityActions={[
-          { name: 'remove', label: 'Remove from queue' },
+          ...(removable ? [{ name: 'remove', label: 'Remove from queue' }] : []),
           ...(canMoveUp ? [{ name: 'moveUp', label: 'Move up' }] : []),
           ...(canMoveDown ? [{ name: 'moveDown', label: 'Move down' }] : []),
         ]}
@@ -120,7 +157,7 @@ function QueueRowImpl({
             <SymbolView
               name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
               size={18}
-              tintColor={colors.textSecondary}
+              tintColor={tc.textSecondary}
             />
           </View>
         )}
@@ -144,17 +181,21 @@ function QueueRowImpl({
         <SymbolView
           name={{ ios: 'line.3.horizontal', android: 'drag_handle', web: 'drag_handle' }}
           size={16}
-          tintColor={colors.textSecondary}
+          tintColor={isCurrent ? tc.accent : tc.textSecondary}
         />
       </Sortable.Handle>
     </View>
   );
 
-  // Every row in the running order is upcoming, so every row removes the same
-  // way. The trash reveals underneath as you pull — a full swipe either way
-  // fires the removal the moment the release commits (WillOpen), not after the
-  // panel's open spring settles (Open), so the list starts closing the gap
-  // immediately. Short swipes spring back.
+  // Played and current rows stay swipe-proof: there is nothing honest to
+  // remove them into. Upcoming rows reveal the trash as you pull — a full
+  // swipe either way fires the removal the moment the release commits
+  // (WillOpen), not after the panel's open spring settles (Open), so the list
+  // starts closing the gap immediately. Short swipes spring back.
+  if (!removable) {
+    return content;
+  }
+
   return (
     <ReanimatedSwipeable
       renderLeftActions={renderTrash}
@@ -165,21 +206,9 @@ function QueueRowImpl({
   );
 }
 
-function renderTrash() {
-  return (
-    <View style={styles.trash} accessibilityElementsHidden>
-      <SymbolView
-        name={{ ios: 'trash', android: 'delete_outline', web: 'delete_outline' }}
-        size={20}
-        tintColor={colors.danger}
-      />
-    </View>
-  );
-}
-
 export const QueueRow = memo(QueueRowImpl);
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   rowWrap: {
     height: QUEUE_ROW_HEIGHT,
     // Fill the sortable slot — without this the card sizes to its content,
@@ -191,15 +220,20 @@ const styles = StyleSheet.create({
     borderRadius: radius.md2,
     // A quiet tile instead of a bordered card. The gap between rows is what
     // makes each one read as a separate, draggable piece.
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
+  },
+  rowWrapCurrent: {
+    // Same card dimensions and layout — only the fill changes, matching the
+    // accent treatment the playing song had before the flat-order redesign.
+    backgroundColor: c.accentFaint,
   },
   trash: {
-    width: 88,
+    // Width is set per-device from the row width (40%); height fills the row.
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.dangerSoft,
+    backgroundColor: c.dangerSoft,
     borderWidth: 1,
-    borderColor: colors.dangerBorder,
+    borderColor: c.dangerBorder,
     borderRadius: radius.md2,
   },
   grip: {
@@ -222,20 +256,20 @@ const styles = StyleSheet.create({
     ...type.timecode,
     width: 16,
     textAlign: 'center',
-    color: colors.textSecondary,
+    color: c.textSecondary,
     fontVariant: ['tabular-nums'],
   },
   art: {
     width: 44,
     height: 44,
     borderRadius: radius.sm,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
   },
   artFallback: {
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.hairline,
+    borderColor: c.hairline,
   },
   meta: {
     flex: 1,
@@ -244,15 +278,15 @@ const styles = StyleSheet.create({
   },
   title: {
     ...type.bodySemiBold,
-    color: colors.text,
+    color: c.text,
   },
   artist: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   duration: {
     ...type.timecode,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     fontVariant: ['tabular-nums'],
   },
 });

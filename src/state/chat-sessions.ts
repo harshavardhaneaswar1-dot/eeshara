@@ -1,10 +1,18 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import type { ChatSource, ChatToolTrace } from '@/api/chat-ai';
+
 export type ChatRole = 'user' | 'bot';
 
 export type ChatSessionMessage = {
   role: ChatRole;
   text: string;
+  /** 'notes' renders the reply in the dedicated notes card. */
+  kind?: 'notes';
+  /** Tool timeline persisted with the reply, for transparency after a reload. */
+  tools?: ChatToolTrace[];
+  /** Web pages the reply used, rendered as source cards. */
+  sources?: ChatSource[];
 };
 
 export type ChatSession = {
@@ -27,11 +35,33 @@ const STORAGE_KEY = '@music:chat-sessions-v1';
 /** Old conversations beyond this drop off — the drawer stays light. */
 const MAX_SESSIONS = 30;
 
+function isSource(value: unknown): value is ChatSource {
+  if (!value || typeof value !== 'object') return false;
+  const source = value as Partial<ChatSource>;
+  return typeof source.title === 'string' && typeof source.url === 'string';
+}
+
+function isTrace(value: unknown): value is ChatToolTrace {
+  if (!value || typeof value !== 'object') return false;
+  const trace = value as Partial<ChatToolTrace>;
+  return (
+    typeof trace.name === 'string' &&
+    typeof trace.label === 'string' &&
+    typeof trace.ok === 'boolean'
+  );
+}
+
 function isMessage(value: unknown): value is ChatSessionMessage {
   if (!value || typeof value !== 'object') return false;
   const message = value as Partial<ChatSessionMessage>;
   return (
-    (message.role === 'user' || message.role === 'bot') && typeof message.text === 'string'
+    (message.role === 'user' || message.role === 'bot') &&
+    typeof message.text === 'string' &&
+    (message.kind === undefined || message.kind === 'notes') &&
+    (message.tools === undefined ||
+      (Array.isArray(message.tools) && message.tools.every(isTrace))) &&
+    (message.sources === undefined ||
+      (Array.isArray(message.sources) && message.sources.every(isSource)))
   );
 }
 

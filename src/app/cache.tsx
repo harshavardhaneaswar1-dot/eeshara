@@ -8,8 +8,9 @@ import { PressableScale } from '@/components/pressable-scale';
 import { RamTag } from '@/components/ram-tag';
 import { ScreenHeader } from '@/components/screen-header';
 import { useToast } from '@/components/toast';
-import { colors, control, radius, spacing, type } from '@/constants/tokens';
+import { control, radius, spacing, type } from '@/constants/tokens';
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 import { confirm } from '@/utils/confirm';
 import { haptics } from '@/utils/haptics';
 
@@ -65,6 +66,7 @@ const CACHE_COPY: Record<string, { label: string; detail: string }> = {
  * are the other files the app can reclaim.
  */
 export default function CacheScreen() {
+  const styles = useThemedStyles(stylesFactory);
   const toast = useToast();
   const bottomInset = useMiniPlayerInset();
   const [, setTick] = useState(0);
@@ -222,10 +224,10 @@ export default function CacheScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   content: {
     padding: spacing.lg,
@@ -235,28 +237,28 @@ const styles = StyleSheet.create({
   summary: {
     padding: spacing.lg,
     borderRadius: radius.md,
-    backgroundColor: colors.accentSoft,
+    backgroundColor: c.accentSoft,
     borderWidth: 1,
-    borderColor: colors.accentBorder,
+    borderColor: c.accentBorder,
     gap: spacing.xs,
   },
   summaryLabel: {
     ...type.label,
-    color: colors.accent,
+    color: c.accent,
     textTransform: 'uppercase',
   },
   summaryValue: {
     ...type.displayLg,
-    color: colors.text,
+    color: c.text,
     fontVariant: ['tabular-nums'],
   },
   summaryHint: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   sectionTitle: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     marginTop: spacing.sm,
   },
   row: {
@@ -265,9 +267,9 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     padding: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   rowText: {
     flex: 1,
@@ -276,48 +278,48 @@ const styles = StyleSheet.create({
   },
   rowTitle: {
     ...type.bodySemiBold,
-    color: colors.text,
+    color: c.text,
   },
   rowSub: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   rowStats: {
     ...type.bodySm,
-    color: colors.accent,
+    color: c.accent,
     fontVariant: ['tabular-nums'],
   },
   clearButton: {
     minHeight: control.md,
     paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
   clearLabel: {
     ...type.bodySemiBold,
-    color: colors.text,
+    color: c.text,
   },
   clearAll: {
     minHeight: control.md,
     borderRadius: radius.pill,
-    backgroundColor: colors.dangerSoft,
+    backgroundColor: c.dangerSoft,
     borderWidth: 1,
-    borderColor: colors.dangerBorder,
+    borderColor: c.dangerBorder,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: spacing.sm,
   },
   clearAllLabel: {
     ...type.button,
-    color: colors.danger,
+    color: c.danger,
   },
   footer: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
     paddingHorizontal: spacing.md,
   },

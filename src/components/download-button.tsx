@@ -3,8 +3,9 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import type { Track } from '@/api/types';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, radius, spacing, type } from '@/constants/tokens';
+import { radius, spacing, type } from '@/constants/tokens';
 import { useDownloads } from '@/state/downloads';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 type Props = {
   track: Track;
@@ -28,6 +29,8 @@ type ButtonIcon = { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
  * interrupts an intentional tap.
  */
 export function DownloadButton({ track, size = 36, label }: Props) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const { status, progress, toggleDownload } = useDownloads();
   const state = status(track.id);
   const fraction = progress(track.id);
@@ -43,7 +46,7 @@ export function DownloadButton({ track, size = 36, label }: Props) {
         : { ios: 'arrow.down.circle', android: 'download', web: 'download' };
 
   const tint =
-    state === 'done' ? colors.accent : state === 'error' ? colors.danger : colors.textSecondary;
+    state === 'done' ? tc.accent : state === 'error' ? tc.danger : tc.textSecondary;
 
   const accessibilityLabel =
     state === 'done'
@@ -84,7 +87,7 @@ export function DownloadButton({ track, size = 36, label }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   button: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -106,11 +109,11 @@ const styles = StyleSheet.create({
   },
   label: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   percent: {
     ...type.micro,
-    color: colors.accent,
+    color: c.accent,
     fontVariant: ['tabular-nums'],
   },
 });

@@ -22,18 +22,10 @@ import { PressableScale } from '@/components/pressable-scale';
 import { TabScreen } from '@/components/tabs/tab-screen';
 import { TrackRow } from '@/components/track-row';
 import { useToast } from '@/components/toast';
-import {
-  colors,
-  control,
-  fonts,
-  layout,
-  motion,
-  radius,
-  spacing,
-  type,
-} from '@/constants/tokens';
+import { control, fonts, layout, motion, radius, spacing, type } from '@/constants/tokens';
 import { useTrackSearch, type SearchSource } from '@/hooks/use-track-search';
 import { usePlayerActions } from '@/state/player';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { useArtworkReporter } from '@/utils/visible-artwork';
 
 const SOURCE_OPTIONS: { key: SearchSource; label: string; hint: string }[] = [
@@ -57,6 +49,8 @@ function isOfflineError(message: string | null): boolean {
 }
 
 export function SearchTab() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const [searchFocused, setSearchFocused] = useState(false);
   const [pickerTrack, setPickerTrack] = useState<Track | null>(null);
   const [trendingTerms, setTrendingTerms] = useState<string[]>([]);
@@ -194,7 +188,7 @@ export function SearchTab() {
                   <SymbolView
                     name={{ ios: 'clock.arrow.circlepath', android: 'history', web: 'history' }}
                     size={18}
-                    tintColor={colors.textSecondary}
+                    tintColor={tc.textSecondary}
                   />
                   <Text numberOfLines={1} style={styles.historyText}>
                     {item}
@@ -208,7 +202,7 @@ export function SearchTab() {
                   <SymbolView
                     name={{ ios: 'xmark.circle.fill', android: 'close', web: 'close' }}
                     size={18}
-                    tintColor={colors.textSecondary}
+                    tintColor={tc.textSecondary}
                   />
                 </PressableScale>
               </View>
@@ -306,9 +300,9 @@ export function SearchTab() {
               track={item}
               onPress={() => {
                 search.recordQuery();
-                // Started on its own, so the player builds the reference list
-                // behind it instead of queuing every other search hit.
-                player.playTrack(item, { withRecommendations: false });
+                // Started on its own, so the queue behind it comes from the
+                // song's YouTube suggestions — not from the other search hits.
+                player.playTrack(item, { forceYouTubeRelated: true });
               }}
               onPlayNext={handlePlayNext}
               onAddToQueue={handleAddToQueue}
@@ -328,7 +322,7 @@ export function SearchTab() {
           ListFooterComponent={
             search.loadingMore ? (
               <View style={styles.moreFooter}>
-                <ActivityIndicator size="small" color={colors.accent} />
+                <ActivityIndicator size="small" color={tc.accent} />
               </View>
             ) : search.moreError ? (
               <PressableScale
@@ -360,7 +354,7 @@ export function SearchTab() {
               <SymbolView
                 name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
                 size={16}
-                tintColor={colors.textSecondary}
+                tintColor={tc.textSecondary}
               />
               <TextInput
                 ref={inputRef}
@@ -368,7 +362,7 @@ export function SearchTab() {
                 value={search.query}
                 onChangeText={search.setQuery}
                 placeholder="Search songs, albums..."
-                placeholderTextColor={colors.textSecondary}
+                placeholderTextColor={tc.textSecondary}
                 accessibilityLabel="Search songs and albums"
                 returnKeyType="search"
                 onSubmitEditing={() => search.submit()}
@@ -385,7 +379,7 @@ export function SearchTab() {
                   <SymbolView
                     name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
                     size={15}
-                    tintColor={colors.accentInk}
+                    tintColor={tc.accentInk}
                   />
                 </PressableScale>
               )}
@@ -398,7 +392,7 @@ export function SearchTab() {
                   <SymbolView
                     name={{ ios: 'xmark.circle.fill', android: 'close', web: 'close' }}
                     size={18}
-                    tintColor={colors.textSecondary}
+                    tintColor={tc.textSecondary}
                   />
                 </PressableScale>
               )}
@@ -447,7 +441,7 @@ export function SearchTab() {
                     <SymbolView
                       name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
                       size={15}
-                      tintColor={colors.textSecondary}
+                      tintColor={tc.textSecondary}
                     />
                     <Text numberOfLines={1} style={styles.suggestItemText}>
                       {item}
@@ -469,7 +463,7 @@ export function SearchTab() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   searchBlock: {
     gap: spacing.sm,
     width: '100%',
@@ -481,16 +475,16 @@ const styles = StyleSheet.create({
     height: control.md,
     borderRadius: radius.lg,
     paddingHorizontal: 14,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   searchFieldFocused: {
-    borderColor: colors.accent,
+    borderColor: c.accent,
   },
   searchInput: {
     flex: 1,
-    color: colors.text,
+    color: c.text,
     // 16 also keeps iOS from zooming the field on focus.
     fontSize: 16,
     fontFamily: fonts.body,
@@ -504,7 +498,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   sourceRow: {
     flexDirection: 'row',
@@ -515,25 +509,25 @@ const styles = StyleSheet.create({
     minHeight: 44,
     borderRadius: radius.pill,
     justifyContent: 'center',
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   sourcePillActive: {
-    backgroundColor: colors.accentSoft,
-    borderColor: colors.accent,
+    backgroundColor: c.accentSoft,
+    borderColor: c.accent,
   },
   sourcePillLabel: {
-    color: colors.textSecondary,
+    color: c.textSecondary,
     ...type.bodySm,
     fontFamily: fonts.bodySemiBold,
   },
   sourcePillLabelActive: {
-    color: colors.accent,
+    color: c.accent,
   },
   sourceHint: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   body: {
     flex: 1,
@@ -551,7 +545,7 @@ const styles = StyleSheet.create({
   },
   suggestItemText: {
     ...type.body,
-    color: colors.text,
+    color: c.text,
   },
   historyWrap: {
     flex: 1,
@@ -564,11 +558,11 @@ const styles = StyleSheet.create({
   },
   sectionHeading: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
   },
   clearLabel: {
     ...type.bodySm,
-    color: colors.accent,
+    color: c.accent,
   },
   historyRow: {
     flexDirection: 'row',
@@ -585,7 +579,7 @@ const styles = StyleSheet.create({
   },
   historyText: {
     ...type.body,
-    color: colors.text,
+    color: c.text,
     flex: 1,
   },
   emptyState: {
@@ -606,7 +600,7 @@ const styles = StyleSheet.create({
   },
   suggestLabel: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textTransform: 'uppercase',
     textAlign: 'center',
   },
@@ -621,14 +615,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     maxWidth: '100%',
   },
   suggestText: {
     ...type.bodySm,
-    color: colors.text,
+    color: c.text,
   },
   resultsWrap: {
     flex: 1,
@@ -648,11 +642,11 @@ const styles = StyleSheet.create({
   },
   moreFooterText: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
   moreFooterAction: {
     ...type.label,
-    color: colors.accent,
+    color: c.accent,
   },
 });

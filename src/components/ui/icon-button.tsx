@@ -2,7 +2,8 @@ import type { ReactNode } from 'react';
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, control, radius } from '@/constants/tokens';
+import { control, radius } from '@/constants/tokens';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 
 type IconButtonProps = {
   /** Required — icon-only controls are invisible to screen readers without it. */
@@ -33,6 +34,7 @@ export function IconButton({
   style,
   accessibilityHint,
 }: IconButtonProps) {
+  const styles = useThemedStyles(stylesFactory);
   const inset = Math.max(0, (control.md - size) / 2);
 
   return (
@@ -56,13 +58,13 @@ export function IconButton({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   base: {
     alignItems: 'center',
     justifyContent: 'center',
   },
   active: {
-    backgroundColor: colors.accentSoft,
+    backgroundColor: c.accentSoft,
   },
   disabled: {
     opacity: 0.4,

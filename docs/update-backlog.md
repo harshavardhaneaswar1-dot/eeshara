@@ -28,7 +28,7 @@ Tags: **NOW** = UI-only, no new persisted state · **STATE** = needs local state
 - Search: offline vs no-results states, Retry preserves the query, shared `EmptyBlock`.
 - Player: artist name opens `/artist`, one sleep-timer edit path, and a recoverable playback error card.
 - Player: “More” sheet with Share track, Copy link (real links only), expandable details, mute and ±10% volume steps.
-- Queue: redesign — pinned “Playing now” card with live progress, numbered running order beneath it, drag/swipe/clear re-anchored to the tail.
+- Queue: one flat play order — played songs included, numbered from 1, no pinned/highlighted row, swipe-remove only for upcoming songs.
 - Persona: Save gated until a successful read; rejected loads show a Retry empty state.
 - Updates: consumer-first auto-check/download/restart flow, “How updates work” card, diagnostics collapsed under Technical details.
 - Track menu: optional descriptions, section headers and danger tone; existing menus render unchanged.
@@ -93,7 +93,7 @@ Tags: **NOW** = UI-only, no new persisted state · **STATE** = needs local state
 | 41 | Sleep timer fade-out in the last 60 s + remember last duration | `sleep-timer-sheet.tsx`, player state | Meld's most-used playback nicety |
 | 42 | Playback speed sheet 0.5–2.0× + active-speed chip | player + new sheet | `expo-audio` rate API |
 | 43 | Queue multi-select with bulk remove / queue-near | `src/app/queue.tsx` | Long queues are hard to edit one row at a time |
-| 44 | Queue jump-to-current + accessibility move actions | `src/app/queue.tsx` | Long queues are hard to navigate (re-anchored under the new running-order redesign) |
+| 44 | Queue jump-to-current + accessibility move actions | `src/app/queue.tsx` | Long queues are hard to navigate (flat full-order list now) |
 | 45 | Undo infrastructure: `removeFromQueue` returns index + `insertAt` | player state + toast | Enables all destructive-undo patterns |
 | 46 | Speed Dial pinned shortcuts + edit mode | `home-tab.tsx` | AsyncStorage pins; makes Home feel alive |
 | 47 | Settings: persisted reduce-motion, text-size, accent / theme provider | tokens + settings | Real accessibility and personalisation |

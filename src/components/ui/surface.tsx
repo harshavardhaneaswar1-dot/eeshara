@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
-import { colors, radius, shadow, spacing } from '@/constants/tokens';
+import { radius, shadow, spacing } from '@/constants/tokens';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 
 type SurfaceProps = {
   children: ReactNode;
@@ -24,6 +25,7 @@ export function Surface({
   padded = true,
   style,
 }: SurfaceProps) {
+  const styles = useThemedStyles(stylesFactory);
   const card = (
     <View
       style={[
@@ -41,9 +43,9 @@ export function Surface({
   return <View style={styles.raised}>{card}</View>;
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   base: {
-    backgroundColor: colors.surface1,
+    backgroundColor: c.surface1,
     borderRadius: radius.md,
     overflow: 'hidden',
   },
@@ -56,6 +58,6 @@ const styles = StyleSheet.create({
   },
   outline: {
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
 });

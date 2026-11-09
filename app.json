@@ -51,7 +51,8 @@
         "expo-audio",
         {
           "enableBackgroundPlayback": true,
-          "recordAudioAndroid": false
+          "recordAudioAndroid": true,
+          "microphonePermission": "Allow Eeshara to record your voice for chat messages."
         }
       ],
       "expo-asset",

@@ -7,8 +7,9 @@ import { formatTime } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, radius, spacing, type } from '@/constants/tokens';
+import { radius, spacing, type } from '@/constants/tokens';
 import { usePlayerTransport } from '@/state/player';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
@@ -29,6 +30,8 @@ type QueueNowPlayingProps = {
  * on the queue page that needs the 1 Hz tick, so the rows below stay still.
  */
 export function QueueNowPlaying({ track, onOpen }: QueueNowPlayingProps) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const { phase, playing, currentTime, duration } = usePlayerTransport();
   const artworkUri = useMemo(
     () => (track.artwork ? rowArtwork(track.artwork) : null),
@@ -65,7 +68,7 @@ export function QueueNowPlaying({ track, onOpen }: QueueNowPlayingProps) {
             <SymbolView
               name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
               size={22}
-              tintColor={colors.textSecondary}
+              tintColor={tc.textSecondary}
             />
           </View>
         )}
@@ -75,7 +78,7 @@ export function QueueNowPlaying({ track, onOpen }: QueueNowPlayingProps) {
             <SymbolView
               name={{ ios: 'waveform', android: 'graphic_eq', web: 'graphic_eq' }}
               size={13}
-              tintColor={playing ? colors.accent : colors.textSecondary}
+              tintColor={playing ? tc.accent : tc.textSecondary}
             />
             <Text style={[styles.status, playing && styles.statusPlaying]}>{status}</Text>
           </View>
@@ -111,15 +114,15 @@ export function QueueNowPlaying({ track, onOpen }: QueueNowPlayingProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   card: {
     marginHorizontal: spacing.lg,
     padding: spacing.md,
     gap: spacing.md,
     borderRadius: radius.lg,
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
     borderWidth: 1,
-    borderColor: colors.accentLine,
+    borderColor: c.accentLine,
   },
   top: {
     flexDirection: 'row',
@@ -130,13 +133,13 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: radius.md2,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
   },
   artFallback: {
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.hairline,
+    borderColor: c.hairline,
   },
   meta: {
     flex: 1,
@@ -151,18 +154,18 @@ const styles = StyleSheet.create({
   },
   status: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   statusPlaying: {
-    color: colors.accent,
+    color: c.accent,
   },
   title: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
   },
   artist: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   progressBlock: {
     gap: 5,
@@ -170,13 +173,13 @@ const styles = StyleSheet.create({
   progressTrack: {
     height: 3,
     borderRadius: radius.progress,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     overflow: 'hidden',
   },
   progressFill: {
     height: '100%',
     borderRadius: radius.progress,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   timeRow: {
     flexDirection: 'row',
@@ -185,7 +188,7 @@ const styles = StyleSheet.create({
   },
   time: {
     ...type.timecode,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     fontVariant: ['tabular-nums'],
   },
 });

@@ -2,7 +2,8 @@ import type { ReactNode } from 'react';
 import { ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
 
-import { colors, layout, spacing } from '@/constants/tokens';
+import { layout, spacing } from '@/constants/tokens';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 
 type ScreenProps = {
   children: ReactNode;
@@ -31,6 +32,7 @@ export function Screen({
   contentContainerStyle,
   style,
 }: ScreenProps) {
+  const styles = useThemedStyles(stylesFactory);
   const body = scroll ? (
     <ScrollView
       style={styles.flex}
@@ -56,10 +58,10 @@ export function Screen({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   flex: {
     flex: 1,

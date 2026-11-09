@@ -3,13 +3,15 @@ import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, control, radius, spacing, type } from '@/constants/tokens';
+import { control, radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 
 /**
  * Catch-all for unknown or stale deep links. Without this, Expo Router falls
  * through to its own unstyled screen and the user has no route back.
  */
 export default function NotFoundScreen() {
+  const styles = useThemedStyles(stylesFactory);
   return (
     <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
       <View style={styles.content}>
@@ -34,10 +36,10 @@ export default function NotFoundScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   content: {
     flex: 1,
@@ -48,16 +50,16 @@ const styles = StyleSheet.create({
   },
   code: {
     ...type.hero,
-    color: colors.accentFaint,
+    color: c.accentFaint,
   },
   title: {
     ...type.title,
-    color: colors.text,
+    color: c.text,
     textAlign: 'center',
   },
   body: {
     ...type.body,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
     maxWidth: 300,
   },
@@ -67,10 +69,10 @@ const styles = StyleSheet.create({
     marginTop: spacing.lg,
     paddingHorizontal: spacing.xl,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   buttonText: {
     ...type.button,
-    color: colors.onAccent,
+    color: c.onAccent,
   },
 });

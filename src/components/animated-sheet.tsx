@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -23,7 +24,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { colors, motion, radius, spacing, springs } from '@/constants/tokens';
+import { motion, radius, spacing, springs } from '@/constants/tokens';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 
 type AnimatedSheetProps = {
   visible: boolean;
@@ -53,11 +55,29 @@ export function AnimatedSheet({
   maxHeight,
   dismissible = true,
 }: AnimatedSheetProps) {
+  const styles = useThemedStyles(stylesFactory);
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const reduceMotion = useReducedMotion();
   const [mounted, setMounted] = useState(visible);
   const translateY = useSharedValue(windowHeight);
+
+  // Edge-to-edge Android never resizes the window for the keyboard, so
+  // KeyboardAvoidingView (which has no behaviour there) stays a no-op and the
+  // sheet ends up underneath the keys. Track the keyboard directly and lift
+  // the sheet above it by the reported height.
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const show = Keyboard.addListener('keyboardDidShow', (event) =>
+      setKeyboardHeight(event.endCoordinates.height),
+    );
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardHeight(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
   useEffect(() => {
     if (visible) {
@@ -168,7 +188,11 @@ export function AnimatedSheet({
           <Animated.View
             style={[
               styles.sheet,
-              { maxHeight, marginBottom: Math.max(insets.bottom, spacing.lg) },
+              {
+                maxHeight,
+                marginBottom:
+                  keyboardHeight > 0 ? keyboardHeight : Math.max(insets.bottom, spacing.lg),
+              },
               sheetStyle,
             ]}
             // Traps VoiceOver focus inside the sheet. The role is deliberately
@@ -197,7 +221,7 @@ export function AnimatedSheet({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   root: {
     flex: 1,
     justifyContent: 'flex-end',
@@ -208,7 +232,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: colors.scrim,
+    backgroundColor: c.scrim,
   },
   keyboard: {
     flex: 1,
@@ -220,9 +244,9 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.lg,
     gap: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: colors.glassStrong,
+    backgroundColor: c.glassStrong,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   handleArea: {
     paddingTop: spacing.sm,
@@ -233,6 +257,6 @@ const styles = StyleSheet.create({
     width: 42,
     height: 4,
     borderRadius: radius.pill,
-    backgroundColor: colors.hairlineSoft,
+    backgroundColor: c.hairlineSoft,
   },
 });

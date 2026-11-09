@@ -6,8 +6,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { getLyrics, LYRICS_SOURCE_LABELS, type LyricsPayload } from '@/api/lyrics';
 import { ScreenHeader } from '@/components/screen-header';
 import { Button } from '@/components/ui';
-import { colors, spacing, type } from '@/constants/tokens';
+import { spacing, type } from '@/constants/tokens';
 import { usePlayerTrack } from '@/state/player';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 type LyricsState =
   | { key: string; status: 'ready'; payload: LyricsPayload }
@@ -31,6 +32,8 @@ type LyricsState =
  * simply not run.
  */
 export default function LyricsScreen() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const track = usePlayerTrack();
   const [result, setResult] = useState<LyricsState | null>(null);
   const [retryToken, setRetryToken] = useState(0);
@@ -98,7 +101,7 @@ export default function LyricsScreen() {
 
       {loading ? (
         <View style={styles.centered}>
-          <ActivityIndicator size="small" color={colors.accent} />
+          <ActivityIndicator size="small" color={tc.accent} />
           <Text style={styles.body}>Loading lyrics…</Text>
         </View>
       ) : current?.status === 'ready' ? (
@@ -142,10 +145,10 @@ export default function LyricsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   content: {
     paddingHorizontal: spacing.xl,
@@ -161,23 +164,23 @@ const styles = StyleSheet.create({
   },
   title: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
     textAlign: 'center',
   },
   body: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
     maxWidth: 320,
   },
   lyrics: {
     ...type.body,
-    color: colors.text,
+    color: c.text,
     lineHeight: 26,
   },
   source: {
     ...type.micro,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     alignSelf: 'center',
     marginTop: spacing.xl,
   },

@@ -1,6 +1,5 @@
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -24,15 +23,13 @@ import Animated, {
 import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fade, fonts, radius, spacing, type } from '@/constants/tokens';
+import { fonts, radius, spacing, type } from '@/constants/tokens';
 import { usePlayerActions, usePlayerTransport, type PlayerPhase } from '@/state/player';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 
 const HERO_HEIGHT = 164;
 const MAX_PICKS = 5;
-
-/** Bottom-weighted scrim: art stays visible up top, text gets a dark bed. */
-const HERO_SCRIM: [string, string] = [fade.card, colors.scrim];
 
 const NOW_ICON = { ios: 'waveform', android: 'graphic_eq', web: 'graphic_eq' } as const;
 const PICK_ICON = { ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' } as const;
@@ -58,6 +55,9 @@ export function HeroCard({ fallbackTracks = [] }: HeroCardProps) {
   const picks = useMemo(() => fallbackTracks.slice(0, MAX_PICKS), [fallbackTracks]);
 
   if (track) {
+    // No tap-to-open: the full-screen player is archived for now and comes
+    // back as the card's press action when the page is rebuilt
+    // (archive/player.tsx). Play/pause still drives transport.
     return (
       <LiveHero
         track={track}
@@ -65,7 +65,6 @@ export function HeroCard({ fallbackTracks = [] }: HeroCardProps) {
         phase={phase}
         currentTime={currentTime}
         duration={duration}
-        onOpen={() => router.push('/player')}
         onToggle={() => {
           haptics.medium();
           togglePlay();
@@ -93,7 +92,6 @@ function LiveHero({
   phase,
   currentTime,
   duration,
-  onOpen,
   onToggle,
 }: {
   track: Track;
@@ -101,7 +99,6 @@ function LiveHero({
   phase: PlayerPhase;
   currentTime: number;
   duration: number;
-  onOpen: () => void;
   onToggle: () => void;
 }) {
   const progress = useSharedValue(0);
@@ -119,7 +116,6 @@ function LiveHero({
       live
       playing={playing}
       loading={phase === 'loading'}
-      onPress={onOpen}
       onToggle={onToggle}
       progress={duration > 0 ? progress : undefined}
     />
@@ -133,6 +129,7 @@ function PickCarousel({
   tracks: Track[];
   onPlay: (track: Track) => void;
 }) {
+  const styles = useThemedStyles(stylesFactory);
   const { width: windowWidth } = useWindowDimensions();
   const [width, setWidth] = useState(0);
   const [index, setIndex] = useState(0);
@@ -215,19 +212,29 @@ function HeroCardView({
   live: boolean;
   playing: boolean;
   loading: boolean;
-  onPress: () => void;
+  onPress?: () => void;
   onToggle: () => void;
   progress?: SharedValue<number>;
 }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
+  // Bottom-weighted scrim: art stays visible up top, text gets a dark bed.
+  const heroScrim: [string, string] = [tc.fade.card, tc.scrim];
   const artwork = useVisibleArtwork(track.artwork);
   return (
     <PressableScale
       onPress={onPress}
+      // The full-screen player is archived for now (archive/player.tsx), so
+      // the live hero renders without an open action. `disabled` skips the
+      // whole press affordance instead of a dead tap that only squishes.
+      disabled={!onPress}
       style={styles.card}
-      accessibilityRole="button"
+      accessibilityRole={onPress ? 'button' : undefined}
       accessibilityLabel={
         live
-          ? `Open player — ${track.title} by ${track.artist}`
+          ? onPress
+            ? `Open player — ${track.title} by ${track.artist}`
+            : `${track.title} by ${track.artist}`
           : `Play today's pick — ${track.title} by ${track.artist}`
       }>
       {artwork ? (
@@ -241,17 +248,17 @@ function HeroCardView({
         />
       ) : (
         <View style={[StyleSheet.absoluteFill, styles.artFallback]}>
-          <SymbolView name={NOTE_ICON} size={34} tintColor={colors.textSecondary} />
+          <SymbolView name={NOTE_ICON} size={34} tintColor={tc.textSecondary} />
         </View>
       )}
 
-      <LinearGradient colors={HERO_SCRIM} locations={[0.3, 1]} style={StyleSheet.absoluteFill} />
+      <LinearGradient colors={heroScrim} locations={[0.3, 1]} style={StyleSheet.absoluteFill} />
 
       <View style={styles.badge}>
         <SymbolView
           name={live ? NOW_ICON : PICK_ICON}
           size={11}
-          tintColor={colors.accent}
+          tintColor={tc.accent}
         />
         <Text style={styles.badgeText}>
           {live ? (playing ? 'NOW PLAYING' : 'PAUSED') : "TODAY'S PICK"}
@@ -278,7 +285,7 @@ function HeroCardView({
           accessibilityRole="button"
           accessibilityLabel={live ? (playing ? 'Pause' : 'Play') : `Play ${track.title}`}>
           {loading ? (
-            <ActivityIndicator size="small" color={colors.accentInk} />
+            <ActivityIndicator size="small" color={tc.accentInk} />
           ) : (
             <SymbolView
               name={
@@ -287,7 +294,7 @@ function HeroCardView({
                   : { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }
               }
               size={22}
-              tintColor={colors.accentInk}
+              tintColor={tc.accentInk}
             />
           )}
         </PressableScale>
@@ -299,6 +306,7 @@ function HeroCardView({
 }
 
 function ProgressFill({ progress }: { progress: SharedValue<number> }) {
+  const styles = useThemedStyles(stylesFactory);
   const fillStyle = useAnimatedStyle(() => ({
     width: `${progress.value * 100}%`,
   }));
@@ -310,14 +318,14 @@ function ProgressFill({ progress }: { progress: SharedValue<number> }) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   card: {
     height: HERO_HEIGHT,
     borderRadius: radius.lg,
     overflow: 'hidden',
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     justifyContent: 'flex-end',
   },
   artFallback: {
@@ -334,14 +342,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: radius.pill,
-    backgroundColor: colors.glassStrong,
+    backgroundColor: c.glassStrong,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   badgeText: {
     ...type.label,
     letterSpacing: 0.8,
-    color: colors.accent,
+    color: c.accent,
   },
   body: {
     flexDirection: 'row',
@@ -356,16 +364,16 @@ const styles = StyleSheet.create({
   },
   title: {
     ...type.display,
-    color: colors.text,
-    textShadowColor: colors.scrim,
+    color: c.text,
+    textShadowColor: c.scrim,
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 8,
   },
   artist: {
     ...type.bodySm,
     fontFamily: fonts.bodyMedium,
-    color: colors.textSecondary,
-    textShadowColor: colors.scrim,
+    color: c.textSecondary,
+    textShadowColor: c.scrim,
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 4,
   },
@@ -375,7 +383,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   progressTrack: {
     position: 'absolute',
@@ -383,12 +391,12 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     height: 3,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
   },
   progressFill: {
     height: '100%',
     borderRadius: 2,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   dots: {
     flexDirection: 'row',
@@ -401,10 +409,10 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: radius.pill,
-    backgroundColor: colors.hairlineSoft,
+    backgroundColor: c.hairlineSoft,
   },
   dotActive: {
     width: 18,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
 });

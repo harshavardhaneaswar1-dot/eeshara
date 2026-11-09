@@ -15,8 +15,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AmbientBackdrop } from '@/components/backdrops/ambient-backdrop';
 import { Button } from '@/components/ui';
-import { colors, spacing, type } from '@/constants/tokens';
+import { spacing, type } from '@/constants/tokens';
 import { loadPreferences, type Preferences } from '@/state/preferences';
+import { type ThemeColors, usePalette, useThemedStyles } from '@/theme';
 
 const BARS = [
   { min: 12, max: 30, duration: 520, delay: 0 },
@@ -27,6 +28,7 @@ const BARS = [
 ];
 
 function EqBar({ min, max, duration, delay }: (typeof BARS)[number]) {
+  const styles = useThemedStyles(stylesFactory);
   const reduceMotion = useReducedMotion();
   const height = useSharedValue(min);
 
@@ -64,6 +66,10 @@ export default function WelcomeScreen() {
   // resolves (as a new user) so the CTA never sticks disabled.
   const [prefsReady, setPrefsReady] = useState(false);
   const reduceMotion = useReducedMotion();
+  // The welcome backdrop is the first impression — it follows the user's
+  // chosen theme, not a fixed hue.
+  const themeId = usePalette().id;
+  const styles = useThemedStyles(stylesFactory);
 
   useEffect(() => {
     let cancelled = false;
@@ -127,7 +133,7 @@ export default function WelcomeScreen() {
 
   return (
     <View style={styles.root}>
-      <AmbientBackdrop palette="neon" />
+      <AmbientBackdrop palette={themeId} />
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <Animated.View style={[styles.hero, heroStyle]}>
           <View style={styles.eqMark} accessibilityLabel="Equalizer">
@@ -158,59 +164,60 @@ export default function WelcomeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: colors.bg,
-    overflow: 'hidden',
-  },
-  safe: {
-    flex: 1,
-    justifyContent: 'space-between',
-  },
-  hero: {
-    alignItems: 'center',
-    // SafeAreaView already clears the notch — this is content spacing only.
-    paddingTop: spacing.xxl,
-    paddingHorizontal: spacing.xl,
-  },
-  eqMark: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: 5,
-    height: 46,
-    marginBottom: spacing.xl,
-  },
-  eqBar: {
-    width: 5,
-    borderRadius: 3,
-    backgroundColor: colors.accent,
-  },
-  title: {
-    ...type.hero,
-    color: colors.text,
-    textAlign: 'center',
-    textShadowColor: colors.accentSoft,
-    textShadowOffset: { width: 0, height: 0 },
-    textShadowRadius: 24,
-  },
-  tagline: {
-    ...type.bodyLg,
-    color: colors.textSecondary,
-    marginTop: spacing.sm,
-    textAlign: 'center',
-  },
-  actions: {
-    alignItems: 'center',
-    paddingHorizontal: spacing.xl,
-    paddingBottom: spacing.xl,
-  },
-  cta: {
-    maxWidth: 420,
-  },
-  caption: {
-    ...type.bodySm,
-    color: colors.textSecondary,
-    marginTop: spacing.md,
-  },
-});
+const stylesFactory = (c: ThemeColors) =>
+  StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: c.bg,
+      overflow: 'hidden',
+    },
+    safe: {
+      flex: 1,
+      justifyContent: 'space-between',
+    },
+    hero: {
+      alignItems: 'center',
+      // SafeAreaView already clears the notch — this is content spacing only.
+      paddingTop: spacing.xxl,
+      paddingHorizontal: spacing.xl,
+    },
+    eqMark: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: 5,
+      height: 46,
+      marginBottom: spacing.xl,
+    },
+    eqBar: {
+      width: 5,
+      borderRadius: 3,
+      backgroundColor: c.accent,
+    },
+    title: {
+      ...type.hero,
+      color: c.text,
+      textAlign: 'center',
+      textShadowColor: c.accentSoft,
+      textShadowOffset: { width: 0, height: 0 },
+      textShadowRadius: 24,
+    },
+    tagline: {
+      ...type.bodyLg,
+      color: c.textSecondary,
+      marginTop: spacing.sm,
+      textAlign: 'center',
+    },
+    actions: {
+      alignItems: 'center',
+      paddingHorizontal: spacing.xl,
+      paddingBottom: spacing.xl,
+    },
+    cta: {
+      maxWidth: 420,
+    },
+    caption: {
+      ...type.bodySm,
+      color: c.textSecondary,
+      marginTop: spacing.md,
+    },
+  });

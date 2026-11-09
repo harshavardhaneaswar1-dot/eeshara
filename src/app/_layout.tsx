@@ -11,14 +11,15 @@ import { Image } from 'expo-image';
 import {
     DarkTheme,
     Stack,
-    ThemeProvider,
+    ThemeProvider as NavThemeProvider,
     router,
     usePathname,
     type ErrorBoundaryProps,
 } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useReducedMotion } from 'react-native-reanimated';
+import { useEffect, useMemo, useState } from 'react';
 import { AppState, LogBox, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -35,40 +36,47 @@ import { PlayStatsProvider } from '@/state/play-stats';
 import { PlayerProvider } from '@/state/player';
 import { SavedPlaylistsProvider } from '@/state/playlists';
 import { loadPreferences } from '@/state/preferences';
+import { getThemeId, loadTheme } from '@/state/theme';
+import { ThemeProvider, THEME_ACCESS, usePalette } from '@/theme';
 import { maybeClearArtworkDiskCache } from '@/utils/artwork-cache';
 
 SplashScreen.preventAutoHideAsync();
 
 // React Navigation's DefaultTheme is the LIGHT theme. Using it under a
 // dark-only app made navigator-owned surfaces (cards, backdrops, modal
-// transitions) flash light. Build the theme from our own tokens instead.
-const navigationTheme = {
-  ...DarkTheme,
-  colors: {
-    ...DarkTheme.colors,
-    primary: colors.accent,
-    background: colors.bg,
-    card: colors.bg,
-    text: colors.text,
-    border: colors.hairline,
-    notification: colors.danger,
-  },
-};
+// transitions) flash light. The navigator theme is built from the resolved
+// palette inside RootNav (see navigationTheme there) so a theme switch also
+// recolours every navigator-owned surface — the modal reveal included.
 
 // Release builds never show LogBox; this keeps dev output clean where
 // lists nest inside ScrollViews elsewhere in the app.
 LogBox.ignoreLogs(['VirtualizedLists should never be nested inside plain ScrollViews']);
 
+// Tab screens mount their own bubble inside `TabScreen`, where it can be
+// anchored above the native tab bar. The player and its sheet routes don't
+// want it at all. Explicit lists so new pushed routes get the dock by
+// default.
+const TAB_ROUTES = ['/home', '/search', '/library', '/files', '/assistant'] as const;
+const HIDDEN_BUBBLE_ROUTES = [
+  '/',
+  '/setup',
+  '/player',
+  '/lyrics',
+  '/queue',
+  '/file-viewer',
+] as const;
+
 /**
- * Hydrates the synchronous language/country snapshots used by search ranking
- * and the API modules before any screen renders — a search that fires before
- * AsyncStorage resolves would otherwise rank against the 'en' default.
+ * Hydrates the boot-time state before any screen renders: the synchronous
+ * language/country snapshots used by search ranking and the API modules, and
+ * the persisted theme id so the root palette is correct on the very first
+ * painted frame (no default-colour flash before the user's theme applies).
  */
 function usePreferencesHydrated(): boolean {
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => {
     let cancelled = false;
-    loadPreferences().finally(() => {
+    Promise.all([loadPreferences(), loadTheme()]).finally(() => {
       if (!cancelled) setHydrated(true);
     });
     return () => {
@@ -107,35 +115,78 @@ export default function RootLayout() {
     Poppins_700Bold,
   });
   const hydrated = usePreferencesHydrated();
+
+  // RootNav is THE child of ThemeProvider: `usePalette` reads context, and a
+  // component above its own provider would only ever see the Aurora default.
+  return (
+    <ThemeProvider>
+      <RootNav fontsLoaded={fontsLoaded} hydrated={hydrated} />
+    </ThemeProvider>
+  );
+}
+
+type RootNavProps = {
+  fontsLoaded: boolean;
+  hydrated: boolean;
+};
+
+type RouteMotion = 'slide_from_bottom' | 'fade';
+
+function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
+  // Everything visible here reads through this palette: navigator-owned
+  // surfaces (below), stack contentStyle, NativeTabs tints, backdrop calls.
+  const palette = usePalette();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
-  // Tab screens mount their own bubble inside `TabScreen`, where it can be
-  // anchored above the native tab bar. The player and its sheet routes don't
-  // want it at all. Explicit lists so new pushed routes get the dock by
-  // default.
-  const TAB_ROUTES = ['/home', '/search', '/library', '/files', '/assistant'] as const;
-  const HIDDEN_BUBBLE_ROUTES = [
-    '/',
-    '/setup',
-    '/player',
-    '/lyrics',
-    '/queue',
-    '/file-viewer',
-  ] as const;
+  const navigationTheme = useMemo(
+    () => ({
+      ...DarkTheme,
+      colors: {
+        ...DarkTheme.colors,
+        primary: palette.colors.accent,
+        background: palette.colors.bg,
+        card: palette.colors.bg,
+        text: palette.colors.text,
+        border: palette.colors.hairline,
+        notification: palette.colors.danger,
+      },
+    }),
+    [palette],
+  );
+  // The rest of the app honours the OS reduced-motion setting (sheets, splash,
+  // pressables, skeletons). Route options below resolve every screen through
+  // `motion`, so reduced motion collapses even the modal slide to the plain
+  // cross-fade instead of leaving a stock platform animation active.
+  const reduceMotion = useReducedMotion();
+  const motion = (routeMotion: RouteMotion): RouteMotion =>
+    reduceMotion ? 'fade' : routeMotion;
+  // THE page-to-page system: pages never swap or side-push. Every pushed
+  // route arrives as a full card that lifts over the page the user is
+  // already on, while that page stays mounted and painted beneath
+  // (`presentation: 'modal'`) — one sheet laid on another. Its dismissal is
+  // the same motion reversed, so entering and leaving share one gesture.
+  // `+not-found` joins the system with a cross-fade arrival instead of a lift.
+  const stacked = (fadeOnly = false) =>
+    ({
+      presentation: 'modal',
+      animation: motion(fadeOnly ? 'fade' : 'slide_from_bottom'),
+      animationMatchesGesture: true,
+    }) as const;
+
   const onTabRoute = (TAB_ROUTES as readonly string[]).includes(pathname);
   const dockBubble =
     !onTabRoute && !(HIDDEN_BUBBLE_ROUTES as readonly string[]).includes(pathname);
 
   if (!fontsLoaded || !hydrated) {
     // The native splash stays up because hideAsync lives inside
-    // AnimatedSplashOverlay, which is not mounted yet. Paint the app
+    // AnimatedSplashOverlay, which is not mounted yet. Paint the palette's
     // background anyway so a slow hydrate never shows a transparent frame.
-    return <View style={styles.bootScreen} />;
+    return <View style={[styles.bootScreen, { backgroundColor: palette.colors.bg }]} />;
   }
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <ThemeProvider value={navigationTheme}>
+      <NavThemeProvider value={navigationTheme}>
         {/* One light status bar for the whole app — every route is dark. */}
         <StatusBar style="light" />
         {/*
@@ -153,24 +204,44 @@ export default function RootLayout() {
                 <ToastProvider>
                 <AnimatedSplashOverlay />
                 <IncomingFileHandler />
+                {/*
+                  One authored system for page-to-page motion: **stacked
+                  pages**. Every pushed route arrives as a card that lifts
+                  over the page the user is on — never a platform side-push
+                  that shoves the old page away. The page beneath stays
+                  mounted and painted, so a rise reads as one sheet laid on
+                  another, and its dismissal is that same move reversed.
+                */}
                 <Stack
                   screenOptions={{
                     headerShown: false,
-                    contentStyle: { backgroundColor: colors.bg },
+                    contentStyle: { backgroundColor: palette.colors.bg },
                   }}>
+                  {/* The stack floor: tab roots and boot flow own the frame. */}
                   <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
-                  <Stack.Screen
-                    name="player"
-                    options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
-                  />
-                  <Stack.Screen
-                    name="queue"
-                    options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
-                  />
-                  <Stack.Screen
-                    name="file-viewer"
-                    options={{ animation: 'slide_from_right' }}
-                  />
+                  <Stack.Screen name="index" options={{ animation: 'none' }} />
+                  <Stack.Screen name="setup" options={{ animation: 'none' }} />
+                  {/* The player itself joins the same system: the bubble is a
+                      launch surface, the navigator owns the transition — a
+                      plain card lift the user can drag back down. */}
+                  <Stack.Screen name="player" options={stacked()} />
+                  <Stack.Screen name="queue" options={stacked()} />
+                  <Stack.Screen name="lyrics" options={stacked()} />
+                  {/* The document reader lifts too — one system, one habit. */}
+                  <Stack.Screen name="file-viewer" options={stacked()} />
+                  {/* Every hierarchy page: a card over the current page. */}
+                  <Stack.Screen name="settings" options={stacked()} />
+                  <Stack.Screen name="stats" options={stacked()} />
+                  <Stack.Screen name="artist" options={stacked()} />
+                  <Stack.Screen name="playlist" options={stacked()} />
+                  <Stack.Screen name="charts" options={stacked()} />
+                  <Stack.Screen name="api-keys" options={stacked()} />
+                  <Stack.Screen name="persona" options={stacked()} />
+                  <Stack.Screen name="memory" options={stacked()} />
+                  <Stack.Screen name="cache" options={stacked()} />
+                  <Stack.Screen name="updates" options={stacked()} />
+                  {/* Only ever reached via a bad link: overlay crossfade. */}
+                  <Stack.Screen name="+not-found" options={stacked(true)} />
                 </Stack>
                 {/* Floating mini-player for every non-home screen, anchored
                     to the screen bottom; zero-height host so the bubble's own
@@ -189,7 +260,7 @@ export default function RootLayout() {
           </PlayerProvider>
           </FavoritesProvider>
         </PlayStatsProvider>
-      </ThemeProvider>
+      </NavThemeProvider>
     </GestureHandlerRootView>
   );
 }
@@ -199,8 +270,13 @@ export default function RootLayout() {
  * user on a blank dark screen with no way back except force-quitting.
  */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  // This screen renders outside the ThemeProvider tree (it may have failed
+  // mid-render) — the persisted store snapshot is the only palette still
+  // readable here. Neutral text roles stay token-frozen in the stylesheet:
+  // they are identical across every palette.
+  const c = THEME_ACCESS[getThemeId()];
   return (
-    <View style={styles.errorRoot}>
+    <View style={[styles.errorRoot, { backgroundColor: c.bg }]}>
       <Text style={styles.errorTitle} accessibilityRole="header">
         Something went wrong
       </Text>
@@ -212,10 +288,10 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
         onPress={() => {
           void retry();
         }}
-        style={styles.errorButton}
+        style={[styles.errorButton, { backgroundColor: c.accent }]}
         accessibilityRole="button"
         accessibilityLabel="Try again">
-        <Text style={styles.errorButtonText}>Try again</Text>
+        <Text style={[styles.errorButtonText, { color: c.onAccent }]}>Try again</Text>
       </Pressable>
       <Pressable
         onPress={() => {
@@ -233,7 +309,6 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
 const styles = StyleSheet.create({
   bootScreen: {
     flex: 1,
-    backgroundColor: colors.bg,
   },
   errorRoot: {
     flex: 1,
@@ -241,7 +316,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.md,
     padding: spacing.xl,
-    backgroundColor: colors.bg,
   },
   errorTitle: {
     ...type.title,
@@ -266,11 +340,9 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
     paddingHorizontal: spacing.xl,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
   },
   errorButtonText: {
     ...type.button,
-    color: colors.onAccent,
   },
   errorSecondary: {
     minHeight: control.md,

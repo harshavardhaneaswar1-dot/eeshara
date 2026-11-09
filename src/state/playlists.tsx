@@ -1,5 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 
 import { resolvePlaylistLink, type PlaylistSource } from '@/api/playlist-link';
 import type { Track } from '@/api/types';
@@ -29,12 +37,16 @@ type AddResult = { ok: true; playlist: SavedPlaylist } | { ok: false; error: str
 
 type SavedPlaylistsContextValue = {
   playlists: SavedPlaylist[];
+  /** Ref-backed current list, for tool turns that create then edit. */
+  getPlaylists: () => SavedPlaylist[];
   addPlaylist: (link: string) => Promise<AddResult>;
   removePlaylist: (id: string) => void;
   isSaved: (id: string) => boolean;
-  createPlaylist: (title: string) => SavedPlaylist;
+  createPlaylist: (title: string, tracks?: Track[]) => SavedPlaylist;
   renamePlaylist: (id: string, title: string) => void;
   addTrackToPlaylist: (id: string, track: Track) => boolean;
+  /** Add several tracks in order, skipping duplicates. Returns the count added. */
+  addTracksToPlaylist: (id: string, tracks: Track[]) => number;
   removeTrackFromPlaylist: (id: string, trackId: string) => void;
   isTrackInPlaylist: (id: string, trackId: string) => boolean;
   /** Refresh a link playlist's song count after the remote list changed. */
@@ -46,11 +58,15 @@ const SavedPlaylistsContext = createContext<SavedPlaylistsContextValue | null>(n
 export function SavedPlaylistsProvider({ children }: { children: ReactNode }) {
   const [playlists, setPlaylists] = useState<SavedPlaylist[]>([]);
   const [loaded, setLoaded] = useState(false);
+  // Mutators read and write this ref so same-turn create → add (chat tools)
+  // never sees the previous render's list.
+  const playlistsRef = useRef<SavedPlaylist[]>([]);
 
   useEffect(() => {
     let cancelled = false;
     loadPlaylists().then((items) => {
       if (cancelled) return;
+      playlistsRef.current = items;
       setPlaylists(items);
       setLoaded(true);
     });
@@ -73,6 +89,7 @@ export function SavedPlaylistsProvider({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       registerReset(() => {
+        playlistsRef.current = [];
         setPlaylists([]);
         clearPlaylistPreviewCache();
       }),
@@ -83,7 +100,7 @@ export function SavedPlaylistsProvider({ children }: { children: ReactNode }) {
     (id: string) => playlists.some((item) => item.id === id),
     [playlists],
   );
-
+  const getPlaylists = useCallback(() => playlistsRef.current, []);
   const addPlaylist = useCallback(async (link: string): Promise<AddResult> => {
     try {
       const resolved = await resolvePlaylistLink(link);
@@ -98,11 +115,12 @@ export function SavedPlaylistsProvider({ children }: { children: ReactNode }) {
         count: resolved.count,
         addedAt: Date.now(),
       };
-      setPlaylists((prev) =>
-        prev.some((item) => item.id === playlist.id)
-          ? [playlist, ...prev.filter((item) => item.id !== playlist.id)]
-          : [playlist, ...prev].slice(0, MAX_PLAYLISTS),
-      );
+      const existing = playlistsRef.current;
+      const next = existing.some((item) => item.id === playlist.id)
+        ? [playlist, ...existing.filter((item) => item.id !== playlist.id)]
+        : [playlist, ...existing].slice(0, MAX_PLAYLISTS);
+      playlistsRef.current = next;
+      setPlaylists(next);
       return { ok: true, playlist };
     } catch (error) {
       return {
@@ -113,7 +131,9 @@ export function SavedPlaylistsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const removePlaylist = useCallback((id: string) => {
-    setPlaylists((prev) => prev.filter((item) => item.id !== id));
+    const next = playlistsRef.current.filter((item) => item.id !== id);
+    playlistsRef.current = next;
+    setPlaylists(next);
   }, []);
 
   /**
@@ -123,16 +143,18 @@ export function SavedPlaylistsProvider({ children }: { children: ReactNode }) {
    */
   const updatePlaylistCount = useCallback((id: string, count: number) => {
     if (!Number.isFinite(count) || count < 0) return;
-    setPlaylists((prev) => {
-      const target = prev.find((item) => item.id === id);
-      if (!target || target.count === count) return prev;
-      return prev.map((item) => (item.id === id ? { ...item, count } : item));
-    });
+    const existing = playlistsRef.current;
+    const target = existing.find((item) => item.id === id);
+    if (!target || target.count === count) return;
+    const next = existing.map((item) => (item.id === id ? { ...item, count } : item));
+    playlistsRef.current = next;
+    setPlaylists(next);
   }, []);
 
-  const createPlaylist = useCallback((title: string): SavedPlaylist => {
+  const createPlaylist = useCallback((title: string, tracks: Track[] = []): SavedPlaylist => {
     const name = title.trim() || 'My Playlist';
     const id = `custom:${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const merged = mergeTracks([], tracks);
     const playlist: SavedPlaylist = {
       id,
       kind: 'custom',
@@ -140,56 +162,65 @@ export function SavedPlaylistsProvider({ children }: { children: ReactNode }) {
       url: '',
       refId: id,
       title: name.slice(0, 60),
-      artwork: '',
-      count: 0,
+      artwork: merged.tracks[0]?.artwork || '',
+      count: merged.tracks.length,
       addedAt: Date.now(),
-      tracks: [],
+      tracks: merged.tracks,
     };
-    setPlaylists((prev) => [playlist, ...prev].slice(0, MAX_PLAYLISTS));
+    const next = [playlist, ...playlistsRef.current].slice(0, MAX_PLAYLISTS);
+    playlistsRef.current = next;
+    setPlaylists(next);
     return playlist;
   }, []);
 
   const renamePlaylist = useCallback((id: string, title: string) => {
     const name = title.trim();
     if (!name) return;
-    setPlaylists((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, title: name.slice(0, 60) } : item)),
+    const next = playlistsRef.current.map((item) =>
+      item.id === id ? { ...item, title: name.slice(0, 60) } : item,
     );
+    playlistsRef.current = next;
+    setPlaylists(next);
+  }, []);
+
+  /**
+   * Batch add used by chat. Order is preserved and duplicates are skipped.
+   * The ref is the source of truth, so create → add in the same tool turn works.
+   */
+  const addTracksToPlaylist = useCallback((id: string, tracks: Track[]): number => {
+    const existing = playlistsRef.current;
+    const target = existing.find((item) => item.id === id);
+    if (!target || target.kind !== 'custom') return 0;
+    const merged = mergeTracks(target.tracks ?? [], tracks);
+    if (merged.added === 0) return 0;
+    const next = existing.map((item) =>
+      item.id === id
+        ? {
+            ...item,
+            tracks: merged.tracks,
+            count: merged.tracks.length,
+            artwork: item.artwork || merged.tracks[0]?.artwork || '',
+          }
+        : item,
+    );
+    playlistsRef.current = next;
+    setPlaylists(next);
+    return merged.added;
   }, []);
 
   const addTrackToPlaylist = useCallback(
-    (id: string, track: Track): boolean => {
-      const target = playlists.find((item) => item.id === id);
-      if (!target || target.kind !== 'custom') return false;
-      const tracks = target.tracks ?? [];
-      if (tracks.some((t) => t.id === track.id)) return false;
-      setPlaylists((prev) =>
-        prev.map((item) => {
-          if (item.id !== id || item.kind !== 'custom') return item;
-          const current = item.tracks ?? [];
-          if (current.some((t) => t.id === track.id)) return item;
-          const next = [track, ...current].slice(0, MAX_CUSTOM_TRACKS);
-          return {
-            ...item,
-            tracks: next,
-            count: next.length,
-            artwork: item.artwork || track.artwork || '',
-          };
-        }),
-      );
-      return true;
-    },
-    [playlists],
+    (id: string, track: Track): boolean => addTracksToPlaylist(id, [track]) > 0,
+    [addTracksToPlaylist],
   );
 
   const removeTrackFromPlaylist = useCallback((id: string, trackId: string) => {
-    setPlaylists((prev) =>
-      prev.map((item) => {
-        if (item.id !== id || item.kind !== 'custom') return item;
-        const next = (item.tracks ?? []).filter((t) => t.id !== trackId);
-        return { ...item, tracks: next, count: next.length };
-      }),
-    );
+    const next = playlistsRef.current.map((item) => {
+      if (item.id !== id || item.kind !== 'custom') return item;
+      const tracks = (item.tracks ?? []).filter((track) => track.id !== trackId);
+      return { ...item, tracks, count: tracks.length };
+    });
+    playlistsRef.current = next;
+    setPlaylists(next);
   }, []);
 
   const isTrackInPlaylist = useCallback(
@@ -202,12 +233,14 @@ export function SavedPlaylistsProvider({ children }: { children: ReactNode }) {
 
   const value: SavedPlaylistsContextValue = {
     playlists,
+    getPlaylists,
     addPlaylist,
     removePlaylist,
     isSaved,
     createPlaylist,
     renamePlaylist,
     addTrackToPlaylist,
+    addTracksToPlaylist,
     removeTrackFromPlaylist,
     isTrackInPlaylist,
     updatePlaylistCount,
@@ -221,6 +254,27 @@ export function useSavedPlaylists(): SavedPlaylistsContextValue {
     throw new Error('useSavedPlaylists must be used within SavedPlaylistsProvider');
   }
   return context;
+}
+
+/**
+ * Appends unique tracks in order and enforces the custom-playlist cap.
+ * Existing rows keep their position; duplicates in `incoming` are ignored.
+ */
+function mergeTracks(
+  existing: Track[],
+  incoming: Track[],
+): { tracks: Track[]; added: number } {
+  const tracks = [...existing];
+  const seen = new Set(tracks.map((track) => track.id));
+  let added = 0;
+  for (const track of incoming) {
+    if (seen.has(track.id)) continue;
+    if (tracks.length >= MAX_CUSTOM_TRACKS) break;
+    seen.add(track.id);
+    tracks.push(track);
+    added += 1;
+  }
+  return { tracks, added };
 }
 
 async function loadPlaylists(): Promise<SavedPlaylist[]> {

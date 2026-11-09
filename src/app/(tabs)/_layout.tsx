@@ -1,6 +1,6 @@
 import { NativeTabs } from 'expo-router/unstable-native-tabs';
 
-import { colors } from '@/constants/tokens';
+import { usePalette } from '@/theme';
 
 /**
  * Five permanent destinations, owned by the platform's own tab bar.
@@ -10,8 +10,12 @@ import { colors } from '@/constants/tokens';
  * leave the bubble hovering over content. Scroll surfaces add their own
  * clearance for the bubble (`layout.miniPlayer`); the native host supplies
  * the tab-bar inset itself.
+ *
+ * All colours come from the active theme palette (web ignores the root
+ * `backgroundColor`, a known NativeTabs-on-web limitation).
  */
 export default function TabsLayout() {
+  const { colors } = usePalette();
   return (
     <NativeTabs
       tintColor={colors.accent}

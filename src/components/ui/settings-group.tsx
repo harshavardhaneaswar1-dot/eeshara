@@ -3,13 +3,15 @@ import type { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, control, icon as iconSize, radius, spacing, type } from '@/constants/tokens';
+import { control, icon as iconSize, radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 /**
  * One settings section. Owns the card chrome so screens only describe content;
  * a second "settings card" style is how hubs drift apart.
  */
 export function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
+  const styles = useThemedStyles(stylesFactory);
   return (
     <View style={styles.group}>
       <Text style={styles.groupTitle} accessibilityRole="header">
@@ -41,6 +43,8 @@ export function SettingsRow({
   checked,
   trailing,
 }: SettingsRowProps) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   return (
     <PressableScale
       onPress={onPress}
@@ -51,32 +55,32 @@ export function SettingsRow({
       <SymbolView
         name={icon}
         size={iconSize.sm}
-        tintColor={tone === 'danger' ? colors.danger : colors.accent}
+        tintColor={tone === 'danger' ? tc.danger : tc.accent}
       />
       <Text style={[styles.rowLabel, tone === 'danger' && styles.rowLabelDanger]}>{label}</Text>
       {trailing ?? (
         <SymbolView
           name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
           size={iconSize.sm}
-          tintColor={colors.textSecondary}
+          tintColor={tc.textSecondary}
         />
       )}
     </PressableScale>
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   group: {
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     padding: spacing.lg,
     gap: spacing.sm,
   },
   groupTitle: {
     ...type.title,
-    color: colors.text,
+    color: c.text,
     marginBottom: spacing.xs,
   },
   row: {
@@ -87,20 +91,20 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
     borderRadius: radius.sm,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   rowDanger: {
-    backgroundColor: colors.dangerSoft,
-    borderColor: colors.dangerBorder,
+    backgroundColor: c.dangerSoft,
+    borderColor: c.dangerBorder,
   },
   rowLabel: {
     ...type.bodyMedium,
-    color: colors.text,
+    color: c.text,
     flex: 1,
   },
   rowLabelDanger: {
-    color: colors.danger,
+    color: c.danger,
   },
 });

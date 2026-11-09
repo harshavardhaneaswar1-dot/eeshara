@@ -10,8 +10,9 @@ import { SymbolView } from 'expo-symbols';
 
 import { AnimatedSheet } from '@/components/animated-sheet';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { fonts, radius, spacing, type } from '@/constants/tokens';
 import type { ProviderKeys } from '@/state/api-keys';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import {
   CHAT_MODELS,
   chatModel,
@@ -58,6 +59,8 @@ export function ModelPicker({
   hasAttachments = false,
   onChange,
 }: ModelPickerProps) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const [open, setOpen] = useState(false);
   const { height: windowHeight } = useWindowDimensions();
   const current = chatModel(value);
@@ -90,7 +93,7 @@ export function ModelPicker({
         <SymbolView
           name={{ ios: 'chevron.down', android: 'expand_more', web: 'expand_more' }}
           size={11}
-          tintColor={colors.textSecondary}
+          tintColor={tc.textSecondary}
         />
       </PressableScale>
 
@@ -146,7 +149,7 @@ export function ModelPicker({
                   <SymbolView
                     name={{ ios: 'checkmark', android: 'check', web: 'check' }}
                     size={16}
-                    tintColor={colors.accent}
+                    tintColor={tc.accent}
                   />
                 )}
               </PressableScale>
@@ -162,7 +165,7 @@ export function ModelPicker({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -170,29 +173,29 @@ const styles = StyleSheet.create({
     height: 34,
     paddingHorizontal: 12,
     borderRadius: radius.pill,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     flexShrink: 0,
   },
   chipText: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     maxWidth: 110,
   },
   chipTextActive: {
-    color: colors.accent,
+    color: c.accent,
   },
   sheetHead: {
     gap: 2,
   },
   sheetTitle: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
   },
   sheetBody: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   listScroll: {
     flexShrink: 1,
@@ -211,14 +214,14 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   rowSelected: {
-    backgroundColor: colors.accentSoft,
-    borderColor: colors.accentLine,
+    backgroundColor: c.accentSoft,
+    borderColor: c.accentLine,
   },
   rowDisabled: {
     // No group opacity: it dropped the "add a key" hint to 2.72:1. The row is
     // inert via `disabled`, and the hint text already explains why.
-    backgroundColor: colors.surface,
-    borderColor: colors.hairlineSoft,
+    backgroundColor: c.surface,
+    borderColor: c.hairlineSoft,
   },
   rowBody: {
     flex: 1,
@@ -227,17 +230,17 @@ const styles = StyleSheet.create({
   rowLabel: {
     ...type.body,
     fontFamily: fonts.bodySemiBold,
-    color: colors.text,
+    color: c.text,
   },
   rowLabelSelected: {
-    color: colors.accent,
+    color: c.accent,
   },
   rowHint: {
     ...type.caption,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   foot: {
     ...type.caption,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
 });

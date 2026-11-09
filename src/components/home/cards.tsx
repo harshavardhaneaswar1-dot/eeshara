@@ -7,7 +7,8 @@ import type { MediaCard } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, radius, shadow, spacing, type } from '@/constants/tokens';
+import { fonts, radius, shadow, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { thumbArtwork } from '@/utils/thumb-artwork';
 
 export const SQUARE_CARD_WIDTH = 132;
@@ -17,6 +18,7 @@ type CardProps = {
 };
 
 function TrackCardImpl({ track, onPress }: { track: Track } & CardProps) {
+  const styles = useThemedStyles(stylesFactory);
   return (
     <View style={styles.square}>
       <PressableScale
@@ -45,6 +47,7 @@ export function MediaSquareCard({
   onPress,
   width = SQUARE_CARD_WIDTH,
 }: { item: MediaCard; width?: number } & CardProps) {
+  const styles = useThemedStyles(stylesFactory);
   return (
     <PressableScale
       onPress={onPress}
@@ -66,6 +69,8 @@ export function MediaSquareCard({
 }
 
 function Art({ uri, style }: { uri?: string; style: StyleProp<ViewStyle> }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const visibleUri = useVisibleArtwork(uri);
   if (!visibleUri) {
     return (
@@ -73,7 +78,7 @@ function Art({ uri, style }: { uri?: string; style: StyleProp<ViewStyle> }) {
         <SymbolView
           name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
           size={24}
-          tintColor={colors.textSecondary}
+          tintColor={tc.textSecondary}
         />
       </View>
     );
@@ -90,7 +95,7 @@ function Art({ uri, style }: { uri?: string; style: StyleProp<ViewStyle> }) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   square: {
     width: SQUARE_CARD_WIDTH,
     gap: 2,
@@ -103,9 +108,9 @@ const styles = StyleSheet.create({
     width: SQUARE_CARD_WIDTH,
     height: SQUARE_CARD_WIDTH,
     borderRadius: radius.lg,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     marginBottom: spacing.sm,
     ...shadow.bubble,
   },
@@ -113,15 +118,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.hairline,
+    borderColor: c.hairline,
   },
   title: {
     ...type.body,
     fontFamily: fonts.bodyMedium,
-    color: colors.text,
+    color: c.text,
   },
   subtitle: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
 });

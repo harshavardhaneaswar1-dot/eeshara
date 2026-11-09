@@ -5,7 +5,8 @@ import { StyleSheet, View } from 'react-native';
 import Animated, { Easing, Keyframe } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { colors, radius } from '@/constants/tokens';
+import { radius } from '@/constants/tokens';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 
 /**
  * Branded launch overlay.
@@ -18,6 +19,7 @@ import { colors, radius } from '@/constants/tokens';
 const DURATION = 600;
 
 export function AnimatedSplashOverlay() {
+  const styles = useThemedStyles(stylesFactory);
   const [animate, setAnimate] = useState(false);
   const [visible, setVisible] = useState(true);
 
@@ -73,10 +75,10 @@ export function AnimatedSplashOverlay() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   overlay: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 1000,
@@ -86,7 +88,7 @@ const styles = StyleSheet.create({
     width: 220,
     height: 220,
     borderRadius: radius.pill,
-    backgroundColor: colors.accentSoft,
+    backgroundColor: c.accentSoft,
   },
   mark: {
     width: 96,

@@ -10,7 +10,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { colors, radius, spacing, type } from '@/constants/tokens';
+import { radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 
 type SkeletonKind = 'text' | 'sheet';
 
@@ -47,6 +48,7 @@ function usePulse() {
 }
 
 function TextSkeleton() {
+  const styles = useThemedStyles(stylesFactory);
   return (
     <View style={styles.textBody}>
       {TEXT_PARAGRAPHS.map((lineCount, paragraph) => (
@@ -67,6 +69,7 @@ function TextSkeleton() {
 }
 
 function SheetSkeleton() {
+  const styles = useThemedStyles(stylesFactory);
   return (
     <View style={styles.sheetBody}>
       <View style={styles.sheetRow}>
@@ -91,6 +94,7 @@ function SheetSkeleton() {
  * from a centred spinner to a full page.
  */
 export function FileLoadingSkeleton({ kind }: { kind: SkeletonKind }) {
+  const styles = useThemedStyles(stylesFactory);
   const pulse = usePulse();
   const label = kind === 'sheet' ? 'Loading spreadsheet' : 'Loading text file';
 
@@ -104,7 +108,7 @@ export function FileLoadingSkeleton({ kind }: { kind: SkeletonKind }) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   host: {
     flex: 1,
     paddingTop: spacing.md,
@@ -112,7 +116,7 @@ const styles = StyleSheet.create({
   },
   label: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
     marginBottom: spacing.lg,
   },
@@ -125,7 +129,7 @@ const styles = StyleSheet.create({
   line: {
     height: 12,
     borderRadius: radius.xs,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
   },
   sheetBody: {
     gap: spacing.xs,
@@ -138,9 +142,9 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 34,
     borderRadius: radius.xs,
-    backgroundColor: colors.glassWeak,
+    backgroundColor: c.glassWeak,
   },
   sheetHeaderCell: {
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
   },
 });

@@ -3,7 +3,8 @@ import { SymbolView } from 'expo-symbols';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, radius, spacing, type } from '@/constants/tokens';
+import { radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 type ScreenHeaderProps = {
   title: string;
@@ -20,6 +21,8 @@ function defaultBack() {
 
 /** Single header pattern for all pushed screens: back + title/subtitle + optional actions. */
 export function ScreenHeader({ title, subtitle, backLabel = 'Back', onBack, right }: ScreenHeaderProps) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   return (
     <View style={styles.header}>
       <PressableScale
@@ -31,7 +34,7 @@ export function ScreenHeader({ title, subtitle, backLabel = 'Back', onBack, righ
         <SymbolView
           name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
           size={24}
-          tintColor={colors.text}
+          tintColor={tc.text}
         />
       </PressableScale>
       <View style={styles.headerText}>
@@ -49,7 +52,7 @@ export function ScreenHeader({ title, subtitle, backLabel = 'Back', onBack, righ
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -79,12 +82,12 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
     textAlign: 'center',
   },
   headerSubtitle: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     marginTop: 1,
     textAlign: 'center',
   },

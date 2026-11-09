@@ -5,8 +5,9 @@ import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-nati
 
 import { AnimatedSheet } from '@/components/animated-sheet';
 import { PressableScale } from '@/components/pressable-scale';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { fonts, radius, spacing, type } from '@/constants/tokens';
 import { useSavedPlaylists } from '@/state/playlists';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 
 type Props = {
@@ -19,6 +20,8 @@ type Props = {
  * link + metadata (tracks are fetched when the block is opened).
  */
 export function AddPlaylistSheet({ visible, onClose }: Props) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const { addPlaylist } = useSavedPlaylists();
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState(false);
@@ -70,7 +73,7 @@ export function AddPlaylistSheet({ visible, onClose }: Props) {
         <SymbolView
           name={{ ios: 'plus.circle.fill', android: 'add_circle', web: 'add_circle' }}
           size={20}
-          tintColor={colors.accent}
+          tintColor={tc.accent}
         />
         <Text style={styles.title}>Add playlist</Text>
       </View>
@@ -87,7 +90,7 @@ export function AddPlaylistSheet({ visible, onClose }: Props) {
             setError(null);
           }}
           placeholder="https://…"
-          placeholderTextColor={colors.textSecondary}
+          placeholderTextColor={tc.textSecondary}
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType="url"
@@ -126,7 +129,7 @@ export function AddPlaylistSheet({ visible, onClose }: Props) {
         accessibilityRole="button"
         accessibilityLabel="Save playlist to library">
         {busy ? (
-          <ActivityIndicator size="small" color={colors.accentInk} />
+          <ActivityIndicator size="small" color={tc.accentInk} />
         ) : (
           <Text style={styles.submitLabel}>Add to library</Text>
         )}
@@ -135,7 +138,7 @@ export function AddPlaylistSheet({ visible, onClose }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   head: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -143,11 +146,11 @@ const styles = StyleSheet.create({
   },
   title: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
   },
   body: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     lineHeight: 18,
   },
   inputRow: {
@@ -160,10 +163,10 @@ const styles = StyleSheet.create({
     height: 46,
     borderRadius: radius.sm,
     paddingHorizontal: spacing.md,
-    backgroundColor: colors.glass,
+    backgroundColor: c.glass,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
-    color: colors.text,
+    borderColor: c.hairlineSoft,
+    color: c.text,
     ...type.body,
   },
   pasteButton: {
@@ -172,25 +175,25 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   pasteLabel: {
     ...type.bodySm,
     fontFamily: fonts.bodySemiBold,
-    color: colors.text,
+    color: c.text,
   },
   error: {
     ...type.bodySm,
-    color: colors.danger,
+    color: c.danger,
   },
   submit: {
     height: 46,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   submitDisabled: {
     opacity: 0.4,
@@ -198,6 +201,6 @@ const styles = StyleSheet.create({
   submitLabel: {
     ...type.body,
     fontFamily: fonts.bodySemiBold,
-    color: colors.accentInk,
+    color: c.accentInk,
   },
 });

@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import { SymbolView } from 'expo-symbols';
-import Animated, { FadeInDown, FadeOut } from 'react-native-reanimated';
+import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { colors, fonts, layout, motion, radius, shadow, spacing, type } from '@/constants/tokens';
+import { fonts, layout, motion, radius, shadow, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 export type ToastTone = 'success' | 'warning' | 'error';
 export type ToastFn = (message: string, tone?: ToastTone) => void;
@@ -24,6 +25,8 @@ const TOAST_MS = 4000;
 
 /** App-wide confirmation toast — one message at a time, auto-dismissing. */
 export function ToastProvider({ children }: { children: ReactNode }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const [message, setMessage] = useState<string | null>(null);
   const [tone, setTone] = useState<ToastTone>('success');
   const key = useRef(0);
@@ -50,8 +53,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         <Animated.View
           key={toastKey}
           pointerEvents="none"
+          // Leaves the way it arrived — down toward the content it interrupted —
+          // instead of dissolving in place. Exit stays ~20% faster than entry.
           entering={FadeInDown.duration(motion.entrance)}
-          exiting={FadeOut.duration(motion.standard)}
+          exiting={FadeOutDown.duration(motion.standard)}
           style={[styles.toast, { bottom: insets.bottom + layout.miniPlayer + spacing.sm }]}
           // Android announces polite live regions; iOS reads the alert role on
           // mount. Without one of these the message is silent.
@@ -67,7 +72,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             }
             size={16}
             tintColor={
-              tone === 'error' ? colors.danger : tone === 'warning' ? colors.amber : colors.success
+              tone === 'error' ? tc.danger : tone === 'warning' ? tc.amber : tc.success
             }
           />
           <Text style={styles.toastText}>{message}</Text>
@@ -77,7 +82,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   toast: {
     position: 'absolute',
     alignSelf: 'center',
@@ -87,14 +92,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
     borderRadius: radius.pill,
-    backgroundColor: colors.glassStrong,
+    backgroundColor: c.glassStrong,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     ...shadow.bubble,
   },
   toastText: {
     ...type.body,
     fontFamily: fonts.bodyMedium,
-    color: colors.text,
+    color: c.text,
   },
 });

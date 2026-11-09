@@ -27,8 +27,9 @@ import { sampleFileContent } from '@/components/files/sample-files';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
-import { colors, overlay, radius, spacing, type } from '@/constants/tokens';
+import { overlay, radius, spacing, type } from '@/constants/tokens';
 import { fileExtension, fileKind, isPreviewableKind } from '@/state/recent-files';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;
 const MAX_SHEET_BYTES = 20 * 1024 * 1024;
@@ -142,6 +143,8 @@ function parseWorkbook(data: Uint8Array | string): SheetPreview[] {
 }
 
 function SheetTable({ sheet }: { sheet: SheetPreview }) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const { fontScale, width } = useWindowDimensions();
   const scale = Math.min(Math.max(fontScale, 1), 1.8);
   const cellWidth = Math.round(CELL_WIDTH * scale);
@@ -251,7 +254,7 @@ function SheetTable({ sheet }: { sheet: SheetPreview }) {
           <SymbolView
             name={{ ios: 'arrow.right', android: 'arrow_forward', web: 'arrow_forward' }}
             size={12}
-            tintColor={colors.accent}
+            tintColor={tc.accent}
           />
           <Text style={styles.tableCueText}>More columns</Text>
         </View>
@@ -261,6 +264,8 @@ function SheetTable({ sheet }: { sheet: SheetPreview }) {
 }
 
 export default function FileViewerScreen() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const params = useLocalSearchParams<{
     uri?: string;
     name?: string;
@@ -504,7 +509,7 @@ export default function FileViewerScreen() {
 
   const active = sheets[activeSheet];
   const PdfRenderer = PdfView;
-  const visual = visualFor(kind);
+  const visual = visualFor(kind, tc);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
@@ -525,7 +530,7 @@ export default function FileViewerScreen() {
                   <SymbolView
                     name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
                     size={20}
-                    tintColor={searchOpen ? colors.accent : colors.text}
+                    tintColor={searchOpen ? tc.accent : tc.text}
                   />
                 </PressableScale>
               ) : null}
@@ -538,7 +543,7 @@ export default function FileViewerScreen() {
                 <SymbolView
                   name={{ ios: 'square.and.arrow.up', android: 'share', web: 'share' }}
                   size={20}
-                  tintColor={colors.accent}
+                  tintColor={tc.accent}
                 />
               </PressableScale>
             </>
@@ -569,7 +574,7 @@ export default function FileViewerScreen() {
               <SymbolView
                 name={{ ios: 'arrow.up.right.square', android: 'open_in_new', web: 'open_in_new' }}
                 size={16}
-                tintColor={colors.accent}
+                tintColor={tc.accent}
               />
               <Text style={styles.externalButtonText}>Open in another app</Text>
             </PressableScale>
@@ -628,7 +633,7 @@ export default function FileViewerScreen() {
 
           {status === 'loading' && (
             <View style={styles.pdfOverlay} pointerEvents="none">
-              <ActivityIndicator color={colors.accent} />
+              <ActivityIndicator color={tc.accent} />
               <Text style={styles.loadingLabel}>Rendering PDF…</Text>
             </View>
           )}
@@ -664,7 +669,7 @@ export default function FileViewerScreen() {
                         web: isHorizontal ? 'view_carousel' : 'swap_vert',
                       }}
                       size={18}
-                      tintColor={isHorizontal ? colors.accent : colors.text}
+                      tintColor={isHorizontal ? tc.accent : tc.text}
                     />
                   </PressableScale>
 
@@ -681,7 +686,7 @@ export default function FileViewerScreen() {
                         web: 'contrast',
                       }}
                       size={18}
-                      tintColor={isInverted ? colors.accent : colors.text}
+                      tintColor={isInverted ? tc.accent : tc.text}
                     />
                   </PressableScale>
                 </View>
@@ -716,14 +721,14 @@ export default function FileViewerScreen() {
                 <SymbolView
                   name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
                   size={16}
-                  tintColor={colors.textSecondary}
+                  tintColor={tc.textSecondary}
                 />
                 <TextInput
                   autoFocus
                   value={query}
                   onChangeText={setQuery}
                   placeholder="Find in document"
-                  placeholderTextColor={colors.textSecondary}
+                  placeholderTextColor={tc.textSecondary}
                   style={styles.findInput}
                   accessibilityLabel="Find in document"
                   autoCorrect={false}
@@ -748,7 +753,7 @@ export default function FileViewerScreen() {
                   <SymbolView
                     name={{ ios: 'xmark.circle.fill', android: 'close', web: 'close' }}
                     size={18}
-                    tintColor={colors.textSecondary}
+                    tintColor={tc.textSecondary}
                   />
                 </PressableScale>
               </View>
@@ -789,7 +794,7 @@ export default function FileViewerScreen() {
                     web: copied ? 'check' : 'content_copy',
                   }}
                   size={16}
-                  tintColor={copied ? colors.success : colors.text}
+                  tintColor={copied ? tc.success : tc.text}
                 />
                 <Text
                   style={[styles.copyButtonText, copied && styles.copyButtonTextSuccess]}
@@ -875,7 +880,7 @@ export default function FileViewerScreen() {
               <SymbolView
                 name={{ ios: 'arrow.up.right.square', android: 'open_in_new', web: 'open_in_new' }}
                 size={16}
-                tintColor={colors.accentInk}
+                tintColor={tc.accentInk}
               />
               <Text style={styles.primaryButtonText}>Open in another app</Text>
             </PressableScale>
@@ -887,7 +892,7 @@ export default function FileViewerScreen() {
               <SymbolView
                 name={{ ios: 'square.and.arrow.up', android: 'share', web: 'share' }}
                 size={16}
-                tintColor={colors.text}
+                tintColor={tc.text}
               />
               <Text style={styles.externalButtonText}>Share file</Text>
             </PressableScale>
@@ -911,7 +916,7 @@ export default function FileViewerScreen() {
               <SymbolView
                 name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
                 size={24}
-                tintColor={colors.accent}
+                tintColor={tc.accent}
               />
             </View>
             <Text style={styles.modalTitle} accessibilityRole="header">
@@ -925,7 +930,7 @@ export default function FileViewerScreen() {
               secureTextEntry
               autoFocus
               placeholder="Enter password"
-              placeholderTextColor={colors.textSecondary}
+              placeholderTextColor={tc.textSecondary}
               value={passwordInput}
               onChangeText={setPasswordInput}
               onSubmitEditing={handleUnlockPassword}
@@ -966,10 +971,10 @@ export default function FileViewerScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   headerActionButton: {
     width: 44,
@@ -987,7 +992,7 @@ const styles = StyleSheet.create({
   },
   loadingLabel: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
   externalButton: {
@@ -997,14 +1002,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
     borderRadius: radius.pill,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     marginTop: spacing.sm,
   },
   externalButtonText: {
     ...type.bodySm,
-    color: colors.text,
+    color: c.text,
   },
   previewIcon: {
     width: 72,
@@ -1015,12 +1020,12 @@ const styles = StyleSheet.create({
   },
   previewTitle: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
     textAlign: 'center',
   },
   previewBody: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
     maxWidth: 320,
   },
@@ -1037,15 +1042,15 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   primaryButtonText: {
     ...type.button,
-    color: colors.accentInk,
+    color: c.accentInk,
   },
   pdfBody: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: c.bg,
   },
   pdf: {
     flex: 1,
@@ -1070,9 +1075,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 6,
     borderRadius: radius.lg,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
     borderWidth: 1,
-    borderColor: colors.hairline,
+    borderColor: c.hairline,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.35,
@@ -1088,23 +1093,23 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     height: 3,
     borderRadius: radius.pill,
-    backgroundColor: colors.glassWeak,
+    backgroundColor: c.glassWeak,
     overflow: 'hidden',
   },
   pdfProgressFill: {
     height: '100%',
     borderRadius: radius.pill,
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   pageBadge: {
     paddingHorizontal: spacing.sm,
     paddingVertical: 4,
     borderRadius: radius.pill,
-    backgroundColor: colors.glassWeak,
+    backgroundColor: c.glassWeak,
   },
   pageBadgeText: {
     ...type.label,
-    color: colors.text,
+    color: c.text,
   },
   hudActions: {
     flexDirection: 'row',
@@ -1117,12 +1122,12 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
   },
   hudButtonActive: {
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
     borderWidth: 1,
-    borderColor: colors.accentBorder,
+    borderColor: c.accentBorder,
   },
   textContainer: {
     flex: 1,
@@ -1134,19 +1139,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.hairlineSoft,
-    backgroundColor: colors.surface,
+    borderColor: c.hairlineSoft,
+    backgroundColor: c.surface,
   },
   findInput: {
     flex: 1,
     minHeight: 32,
     padding: 0,
-    color: colors.text,
+    color: c.text,
     ...type.body,
   },
   findCount: {
     ...type.micro,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   findClose: {
     width: 32,
@@ -1156,12 +1161,12 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
   },
   searchHit: {
-    backgroundColor: colors.accentFaint,
-    color: colors.accent,
+    backgroundColor: c.accentFaint,
+    color: c.accent,
   },
   textStats: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     flex: 1,
   },
   textScroll: {
@@ -1174,17 +1179,17 @@ const styles = StyleSheet.create({
   },
   text: {
     ...type.body,
-    color: colors.text,
+    color: c.text,
     lineHeight: 22,
   },
   textFooter: {
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     flexDirection: 'row',
     justifyContent: 'flex-end',
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
   },
   copyButton: {
     flexDirection: 'row',
@@ -1193,16 +1198,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 8,
     borderRadius: radius.pill,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   copyButtonText: {
     ...type.label,
-    color: colors.text,
+    color: c.text,
   },
   copyButtonTextSuccess: {
-    color: colors.success,
+    color: c.success,
   },
   sheetBody: {
     flex: 1,
@@ -1217,20 +1222,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 8,
     borderRadius: radius.pill,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   sheetTabActive: {
-    backgroundColor: colors.accentFaint,
-    borderColor: colors.accentBorder,
+    backgroundColor: c.accentFaint,
+    borderColor: c.accentBorder,
   },
   sheetTabLabel: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   sheetTabLabelActive: {
-    color: colors.accent,
+    color: c.accent,
   },
   sheetScroll: {
     flex: 1,
@@ -1253,7 +1258,7 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xxl,
   },
   tableHead: {
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
   },
   cellNumeric: {
     textAlign: 'right',
@@ -1268,44 +1273,44 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
     paddingVertical: 4,
     borderRadius: radius.pill,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
     borderWidth: 1,
-    borderColor: colors.accentLine,
+    borderColor: c.accentLine,
   },
   tableCueText: {
     ...type.micro,
-    color: colors.accent,
+    color: c.accent,
   },
   tableHeaderRow: {
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
   },
   tableRowAlt: {
-    backgroundColor: colors.glassWeak,
+    backgroundColor: c.glassWeak,
   },
   cell: {
     width: CELL_WIDTH,
     paddingHorizontal: spacing.sm,
     paddingVertical: 7,
     ...type.bodySm,
-    color: colors.text,
+    color: c.text,
     borderRightWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
   },
   rowNumberCell: {
     width: ROW_NUMBER_WIDTH,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
     paddingHorizontal: 0,
   },
   headerCell: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
   truncated: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
     paddingTop: spacing.md,
   },
@@ -1321,9 +1326,9 @@ const styles = StyleSheet.create({
     maxWidth: 360,
     padding: spacing.xl,
     borderRadius: radius.xl,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: c.surfaceRaised,
     borderWidth: 1,
-    borderColor: colors.hairline,
+    borderColor: c.hairline,
     alignItems: 'center',
     gap: spacing.sm,
   },
@@ -1331,18 +1336,18 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: radius.pill,
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: spacing.xs,
   },
   modalTitle: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
   },
   modalSubtitle: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
     marginBottom: spacing.sm,
   },
@@ -1350,16 +1355,16 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 46,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     paddingHorizontal: spacing.md,
-    color: colors.text,
+    color: c.text,
     ...type.body,
   },
   modalError: {
     ...type.bodySm,
-    color: colors.danger,
+    color: c.danger,
     textAlign: 'center',
   },
   modalActions: {
@@ -1374,11 +1379,11 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
   },
   modalCancelText: {
     ...type.label,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   modalSubmitButton: {
     flex: 1,
@@ -1386,10 +1391,10 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accent,
+    backgroundColor: c.accent,
   },
   modalSubmitText: {
     ...type.label,
-    color: colors.onAccent,
+    color: c.onAccent,
   },
 });

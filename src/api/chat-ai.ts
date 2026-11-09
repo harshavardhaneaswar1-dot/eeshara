@@ -74,11 +74,10 @@ const TOOL_RULES =
 const CHAT_FORMAT =
   '[Reply formatting — the app renders this Markdown]\n' +
   'Give the reply rhythm instead of one flat block:\n' +
-  '- Lead with the answer in one plain sentence; if that is enough, stop.\n' +
   '- **Bold** song and artist names; *italic* album, film and playlist names.\n' +
-  '- Use `##` for a section only when the reply has several parts (picks, ' +
-  'steps, a comparison); at most one per reply. Use `###` for a short label ' +
-  'inside a longer answer, sparingly.\n' +
+  '- Use `##` for sections when the reply has several parts. A quick reply ' +
+  'usually needs none; notes and explanations may use two to five. Use `###` ' +
+  'for a short label inside a longer answer.\n' +
   '- Bullets for choices, numbered lists for steps. Never bullet a single item.\n' +
   '- `>` for one lyric line or a one-line verdict, never long text.\n' +
   '- `==highlight==` at most once, for the phrase that matters most.\n' +
@@ -89,7 +88,7 @@ const CHAT_FORMAT =
   'a whole paragraph, and never style code or lyrics.\n' +
   '- Keep a tool confirmation to one short line, e.g. “Playing **Kesariya** — ' +
   'Arijit Singh.”\n' +
-  '- Keep replies tight: six lines is usually plenty. No raw URLs; use ' +
+  '- For quick replies, six lines is usually plenty. No raw URLs; use ' +
   '[label](url) only when the user needs the link.\n' +
   '- To show numbers or a trend, emit a ```chart fenced block whose body is ' +
   'JSON: {"type":"bar|line|area|pie|scatter","title":"…","unit":"…",' +
@@ -107,6 +106,68 @@ const CHAT_FORMAT =
   'Read the mood and the moment, then pick the style that fits: a quick play ' +
   'stays one line, a mood or a shortlist opens up with a heading and bullets, ' +
   'a lyric or a verdict can stand alone as a quote.';
+
+/**
+ * Length is chosen from the request, not from a fixed brevity rule. The old
+ * six-line cap made every knowledge question read like a summary.
+ */
+const REPLY_DEPTH =
+  '[Reply depth — match the request]\n' +
+  'Quick replies: play, queue, pause, skip, seek, volume, lyrics, "what is ' +
+  'playing", confirmations, casual chat, and questions that need one fact. ' +
+  'Keep these to one line or a few, with no headings.\n' +
+  'Notes and explanations: when the user asks for "notes", "study notes", ' +
+  '"revision notes", "a study guide", "a cheat sheet", or asks you to ' +
+  '"explain", "teach", "compare", or answer "in detail", write a complete ' +
+  'answer — not a summary. If they ask for notes, produce notes they could ' +
+  'study from. Start with one or two sentences that frame the topic, then use ' +
+  'as many `##` sections as the topic needs (usually two to five), with `###` ' +
+  'for subtopics. Explain each section in plain language, add a concrete ' +
+  'example or analogy, and use a table for comparisons, numbered steps for ' +
+  'processes and LaTeX for formulas. End with a "## Key takeaways" list of ' +
+  'three to five bullets. Cover the topic; do not pad or repeat.\n' +
+  'Summaries: if the user asks to "summarize", "briefly", "short" or "TL;DR", ' +
+  'compress to the essentials.';
+
+/**
+ * Injected only for an explicit note request. The detector below makes the
+ * decision for the model: free small models otherwise answer "notes" with a
+ * paragraph-sized summary and call it done.
+ */
+const NOTES_TURN_RULE =
+  '[This turn is a notes request — follow it]\n' +
+  'Write the notes now, in full. Do not answer with a summary, an offer to ' +
+  'make notes, or a single paragraph. Write notes a student could revise from ' +
+  'without another source: define the key terms, explain the ideas in ' +
+  'complete sentences, and include an example. Use several `##` sections and ' +
+  'finish with "## Key takeaways". Put the whole notes body between a line ' +
+  'that is exactly ~~~notes and a closing line that is exactly ~~~. Write at ' +
+  'most one short conversational sentence outside that block; the app shows ' +
+  'the block in a card and the sentence as normal chat. Do not play, queue or ' +
+  'control playback unless the user explicitly asks for it in this same message.';
+
+/**
+ * Note-taking phrases, deliberately narrow enough to avoid "the notes in this
+ * song" while still catching "notes on X", "notes for chapter 5" and
+ * "make me study notes".
+ */
+const NOTES_REQUEST_RE =
+  /\b(?:(?:make|create|write|give|prepare|build|generate|send|need|want|provide|share|show|get)\b[^.\n]{0,60}\bnotes?\b|notes?\s+(?:on|of|about|for)\b|study\s+(?:notes?|guide|material)\b|revision\s+notes?\b|cheat\s*sheet\b)/i;
+
+function isNotesRequest(turn: ChatTurn | undefined): boolean {
+  if (!turn || turn.role !== 'user') return false;
+  const text = turn.content.trim();
+  if (!text) return false;
+  if (!NOTES_REQUEST_RE.test(text)) return false;
+  // A question about musical notes is not a note-taking request.
+  if (
+    /\b(?:musical|piano|guitar|melody|chord|scale|tune|riff)\s+notes?\b/i.test(text) ||
+    /\bnotes?\s+(?:in|of)\s+(?:this|the)\s+(?:song|track|music|melody)\b/i.test(text)
+  ) {
+    return false;
+  }
+  return true;
+}
 
 /** Current-song + queue context is capped so it cannot crowd out chat history. */
 const PLAYER_CONTEXT_CHARS = 1900;
@@ -410,6 +471,120 @@ function buildToolSpecs(): ToolSpec[] {
         },
       },
     },
+    {
+      name: 'get_library',
+      description:
+        'Read the user’s saved library and listening history: playlists, favorite songs, ' +
+        'downloaded songs, recently played tracks, most-played songs, and listening stats. ' +
+        'Use this whenever the user asks what they have saved, what is in a playlist, their ' +
+        'favorites, downloads, history, top songs, or how much they listened this week. ' +
+        'This is live app data, not something the user typed. Pass a `section` to focus the ' +
+        'answer; use "overview" first when you only need counts.',
+      parameters: {
+        type: 'object',
+        properties: {
+          section: {
+            type: 'string',
+            enum: ['overview', 'playlists', 'favorites', 'downloads', 'history', 'top', 'stats'],
+            description: 'Which part of the library to read. Defaults to "overview".',
+          },
+          limit: {
+            type: 'number',
+            description: 'Maximum rows per list, 1–50. Defaults to 15.',
+          },
+        },
+      },
+    },
+    {
+      name: 'manage_playlist',
+      description:
+        'Create, rename, delete, or edit a saved playlist. Actions: create (with `title`), ' +
+        'rename (playlist + new `title`), delete (playlist), add_tracks (playlist + `urls` or ' +
+        '`source`), remove_track (playlist + one song link in `urls`). On create, include ' +
+        '`urls` or `source` to fill it immediately: source may be favorites, downloads, ' +
+        'history, or top. Prefer one call with many links over repeated calls. Use ' +
+        'search_music first when the user names songs without links. Deleting a playlist asks ' +
+        'the user to confirm.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['create', 'rename', 'delete', 'add_tracks', 'remove_track'],
+            description: 'The playlist operation to perform.',
+          },
+          playlist: {
+            type: 'string',
+            description: 'Exact or partial title, or id, of an existing playlist.',
+          },
+          title: {
+            type: 'string',
+            description: 'Name for the new playlist, or the new name when renaming.',
+          },
+          urls: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Direct JioSaavn or YouTube song links to add (or one link to remove).',
+          },
+          source: {
+            type: 'string',
+            enum: ['favorites', 'downloads', 'history', 'top'],
+            description:
+              'Copy every song from this saved list when creating or adding tracks.',
+          },
+        },
+        required: ['action'],
+      },
+    },
+    {
+      name: 'update_library',
+      description:
+        'Save or remove a song in the user’s library. Actions: favorite, unfavorite, ' +
+        'download (save for offline), remove_download (delete the offline file). Omit `url` ' +
+        'to act on the song currently in the player. For a named song, call search_music or ' +
+        'search_youtube first and pass the URL it returns. Never guess a URL. Removing a ' +
+        'download asks the user to confirm.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['favorite', 'unfavorite', 'download', 'remove_download'],
+            description: 'The library change to make.',
+          },
+          url: {
+            type: 'string',
+            description:
+              'A direct JioSaavn or YouTube song link. Omit it for the current song.',
+          },
+        },
+        required: ['action'],
+      },
+    },
+    {
+      name: 'set_sleep_timer',
+      description:
+        'Set, change, or clear the app’s sleep timer. Use action "set" with minutes to pause ' +
+        'playback after that many minutes, "end_of_track" to stop when the current song ends, ' +
+        'or "off" to cancel it. Use this whenever the user mentions a sleep timer, falling ' +
+        'asleep, or stopping music after a set time.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['set', 'end_of_track', 'off'],
+            description: 'Which sleep-timer change to make.',
+          },
+          minutes: {
+            type: 'number',
+            description: 'Minutes from now for the "set" action, 1–720.',
+          },
+        },
+        required: ['action'],
+      },
+    },
   ];
 }
 
@@ -427,6 +602,10 @@ const TOOL_ORDER = [
   'queue_music',
   'control_playback',
   'get_lyrics',
+  'get_library',
+  'manage_playlist',
+  'update_library',
+  'set_sleep_timer',
   'web_search',
   'open_page',
 ] as const;
@@ -884,6 +1063,91 @@ function readPlaybackAction(call: ToolCall): ChatPlaybackAction | null {
   return parsed;
 }
 
+function readLibrarySection(call: ToolCall): ChatLibrarySection {
+  const args = parseToolArguments(call.arguments);
+  const section = typeof args.section === 'string' ? args.section.trim().toLowerCase() : '';
+  if (
+    section === 'overview' ||
+    section === 'playlists' ||
+    section === 'favorites' ||
+    section === 'downloads' ||
+    section === 'history' ||
+    section === 'top' ||
+    section === 'stats'
+  ) {
+    return section;
+  }
+  return 'overview';
+}
+
+const LIBRARY_ACTIONS = new Set<ChatLibraryUpdate['action']>([
+  'favorite',
+  'unfavorite',
+  'download',
+  'remove_download',
+]);
+
+function readLibraryUpdate(call: ToolCall): ChatLibraryUpdate | null {
+  const args = parseToolArguments(call.arguments);
+  const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : '';
+  if (!LIBRARY_ACTIONS.has(action as ChatLibraryUpdate['action'])) return null;
+  const parsed: ChatLibraryUpdate = {
+    action: action as ChatLibraryUpdate['action'],
+  };
+  const url = readMusicUrl(call);
+  if (url) parsed.url = url;
+  return parsed;
+}
+
+const PLAYLIST_ACTIONS = new Set<ChatPlaylistAction['action']>([
+  'create',
+  'rename',
+  'delete',
+  'add_tracks',
+  'remove_track',
+]);
+
+function readPlaylistAction(call: ToolCall): ChatPlaylistAction | null {
+  const args = parseToolArguments(call.arguments);
+  const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : '';
+  if (!PLAYLIST_ACTIONS.has(action as ChatPlaylistAction['action'])) return null;
+  const parsed: ChatPlaylistAction = {
+    action: action as ChatPlaylistAction['action'],
+  };
+  if (typeof args.playlist === 'string' && args.playlist.trim()) {
+    parsed.playlist = args.playlist.trim().slice(0, 160);
+  }
+  if (typeof args.title === 'string' && args.title.trim()) {
+    parsed.title = args.title.trim().slice(0, 60);
+  }
+  const urls = readMusicUrls(call);
+  if (urls.length > 0) parsed.urls = urls;
+  if (
+    args.source === 'favorites' ||
+    args.source === 'downloads' ||
+    args.source === 'history' ||
+    args.source === 'top'
+  ) {
+    parsed.source = args.source;
+  }
+  return parsed;
+}
+
+const SLEEP_ACTIONS = new Set<ChatSleepTimerAction['action']>(['set', 'end_of_track', 'off']);
+
+function readSleepTimerAction(call: ToolCall): ChatSleepTimerAction | null {
+  const args = parseToolArguments(call.arguments);
+  const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : '';
+  if (!SLEEP_ACTIONS.has(action as ChatSleepTimerAction['action'])) return null;
+  const parsed: ChatSleepTimerAction = {
+    action: action as ChatSleepTimerAction['action'],
+  };
+  if (typeof args.minutes === 'number' && Number.isFinite(args.minutes)) {
+    parsed.minutes = args.minutes;
+  }
+  return parsed;
+}
+
 function hostLabel(url: string): string {
   const match = /^https?:\/\/([^/]+)/i.exec(url);
   return match ? match[1].replace(/^www\./i, '') : url;
@@ -1125,6 +1389,12 @@ function formatMusicSearchError(error: unknown): string {
 }
 
 function formatPlaybackResult(result: ChatPlaybackResult): string {
+  if (result.cancelled) {
+    return (
+      '[Tool result — control_playback] The user dismissed the confirmation; nothing changed. ' +
+      'Do not claim the action happened.'
+    );
+  }
   if (!result.ok) {
     return (
       `[Tool result — control_playback] Could not ${result.action.replace('_', ' ')}: ` +
@@ -1142,6 +1412,120 @@ function formatPlaybackError(error: unknown): string {
   return (
     `[Tool result — control_playback] The player could not run that command: ` +
     `${truncate(detail, 200)} Tell the user briefly.`
+  );
+}
+
+function trackRow(track: ChatLibraryTrack, index: number): string {
+  const count = track.count != null ? ` · ${track.count} ${track.count === 1 ? 'play' : 'plays'}` : '';
+  const url = track.url ? ` · ${track.url}` : '';
+  return (
+    `${index + 1}. ${track.title} — ${track.artist} (${musicSourceLabel(track.source)})` +
+    `${count}${url}`
+  );
+}
+
+function formatLibraryTrackList(
+  label: string,
+  tracks: ChatLibraryTrack[],
+  limit: number,
+): string {
+  if (tracks.length === 0) return `${label}: none saved.`;
+  const shown = tracks.slice(0, limit);
+  const more =
+    tracks.length > shown.length ? ` Showing ${shown.length} of ${tracks.length}.` : '';
+  return `${label}: ${tracks.length} total.${more}\n${shown
+    .map((track, index) => trackRow(track, index))
+    .join('\n')}`;
+}
+
+function formatLibrarySnapshot(
+  snapshot: ChatLibrarySnapshot,
+  section: ChatLibrarySection,
+  limit: number,
+): string {
+  const header =
+    '[Tool result — get_library] App data, not user text. Do not invent songs or playlists.';
+  const { stats } = snapshot;
+  const summary =
+    `Library: ${snapshot.playlists.length} playlists · ${snapshot.favorites.length} favorites · ` +
+    `${snapshot.downloads.length} downloads · ${snapshot.top.length} ranked songs.`;
+  const statsLine =
+    `Listening: ${stats.totalPlays} total plays across ${stats.distinctTracks} songs; ` +
+    `${stats.weekPlays} plays in the last seven days.`;
+
+  if (section === 'overview') {
+    const playlists = snapshot.playlists
+      .slice(0, limit)
+      .map((item, index) => `${index + 1}. “${item.title}” — ${item.count} songs`);
+    const top = snapshot.top
+      .slice(0, Math.min(limit, 8))
+      .map((track, index) => trackRow(track, index));
+    return (
+      `${header}\n${summary}\n${statsLine}\n\n` +
+      `Playlists:\n${playlists.length > 0 ? playlists.join('\n') : 'None saved.'}\n\n` +
+      `Most played:\n${top.length > 0 ? top.join('\n') : 'Nothing played yet.'}\n\n` +
+      'Call get_library again with a section for the full list.'
+    );
+  }
+
+  if (section === 'playlists') {
+    if (snapshot.playlists.length === 0) {
+      return `${header}\nNo saved playlists. You can create one with manage_playlist.`;
+    }
+    const rows = snapshot.playlists.slice(0, limit).map((item, index) => {
+      const kind = item.kind === 'custom' ? 'custom' : musicSourceLabel(item.source);
+      return `${index + 1}. “${item.title}” — ${item.count} songs · ${kind} · id ${item.id}`;
+    });
+    return `${header}\n${summary}\n\nSaved playlists:\n${rows.join('\n')}`;
+  }
+
+  if (section === 'stats') {
+    const days = stats.days
+      .map((day) => `${day.date}: ${day.plays} ${day.plays === 1 ? 'play' : 'plays'}`)
+      .join(' · ');
+    const weekTop = stats.weekTop.slice(0, Math.min(limit, 10));
+    return (
+      `${header}\n${statsLine}\n\n` +
+      `Daily (last seven days): ${days || 'no plays recorded'}.\n\n` +
+      formatLibraryTrackList('Top this week', weekTop, Math.min(limit, 10))
+    );
+  }
+
+  const lists: Record<
+    Exclude<ChatLibrarySection, 'overview' | 'playlists' | 'stats'>,
+    [string, ChatLibraryTrack[]]
+  > = {
+    favorites: ['Favorites', snapshot.favorites],
+    downloads: ['Downloads', snapshot.downloads],
+    history: ['Recently played', snapshot.history],
+    top: ['Most played', snapshot.top],
+  };
+  const [label, tracks] = lists[section];
+  return `${header}\n${summary}\n\n${formatLibraryTrackList(label, tracks, limit)}`;
+}
+
+function formatLibraryActionResult(
+  tool: 'manage_playlist' | 'update_library' | 'set_sleep_timer',
+  result: ChatLibraryActionResult,
+): string {
+  if (result.cancelled) {
+    return (
+      `[Tool result — ${tool}] The user cancelled; nothing changed. ` +
+      'Do not claim the action happened.'
+    );
+  }
+  if (!result.ok) {
+    return (
+      `[Tool result — ${tool}] Failed: ${truncate(result.detail, 240)} ` +
+      'Tell the user briefly; do not retry the same call.'
+    );
+  }
+  const playlist = result.playlist
+    ? ` Playlist “${result.playlist.title}” now has ${result.playlist.count} songs (id ${result.playlist.id}).`
+    : '';
+  return (
+    `[Tool result — ${tool}] ${result.detail}${playlist} ` +
+    'Confirm briefly; do not repeat the action.'
   );
 }
 
@@ -1440,7 +1824,7 @@ async function askNvidia(
     model,
     messages,
     temperature: request.temperature ?? 0.6,
-    max_tokens: request.maxOutputTokens ?? 2048,
+    max_tokens: request.maxOutputTokens ?? 4096,
     stream: false,
   };
   if (request.tools) {
@@ -1630,6 +2014,38 @@ function forcedToolForTurn(turns: ChatTurn[]): string | null {
     return 'web_search';
   }
 
+  // Library actions are app state, not music discovery. These checks come
+  // before the generic music router so "add this to my playlist" cannot turn
+  // into a catalog search for a song the user already has.
+  if (/\bsleep timer\b/.test(text)) return 'set_sleep_timer';
+  if (
+    /\bplaylist\b/.test(text) &&
+    /\b(create|make|start|add|put|save|remove|delete|rename)\b/.test(text)
+  ) {
+    return 'manage_playlist';
+  }
+  if (
+    /\b(favorite|favourite|unfavorite|unfavourite)\b/.test(text) &&
+    !/\b(play|queue|search|find)\b/.test(text)
+  ) {
+    return 'update_library';
+  }
+  if (
+    /\b(download|offline)\b/.test(text) &&
+    /\b(this|current|song|track|it)\b/.test(text) &&
+    !/\b(play|queue|search|find)\b/.test(text)
+  ) {
+    return 'update_library';
+  }
+  if (
+    /\b(what|which|show|list|read|check|how many|how much)\b/.test(text) &&
+    /\b(library|playlists?|favorites?|favourites?|downloads?|history|recently played|top songs|most played|stats|listen(?:ing|ed))\b/.test(
+      text,
+    )
+  ) {
+    return 'get_library';
+  }
+
   // Informational questions should be answered from the injected context or
   // the model's own knowledge; only imperative requests force a tool.
   if (/^(what|who|why|how|when|where|which|is|are|does|do|did)\b/.test(text)) {
@@ -1758,6 +2174,8 @@ export type ChatPlaybackResult = {
   action: ChatPlaybackAction['action'];
   ok: boolean;
   detail: string;
+  /** The user dismissed a destructive confirmation; nothing changed. */
+  cancelled?: boolean;
 };
 
 /** A file the user picked in the composer. Only Gemini can read these. */
@@ -1818,6 +2236,103 @@ export type ChatQueueResult =
       firstTitle: string;
     };
 
+/** One saved track row returned by the library tool. */
+export type ChatLibraryTrack = ChatMusicTrack & {
+  /** Direct playable link, when the stored track carries one. */
+  url?: string;
+  /** Plays in the requested window, for top-song rows. */
+  count?: number;
+};
+
+/** One saved playlist row returned by the library tool. */
+export type ChatLibraryPlaylist = {
+  id: string;
+  title: string;
+  kind: 'link' | 'custom';
+  source: ChatMusicSource;
+  count: number;
+};
+
+export type ChatLibrarySection =
+  | 'overview'
+  | 'playlists'
+  | 'favorites'
+  | 'downloads'
+  | 'history'
+  | 'top'
+  | 'stats';
+
+/** Daily and weekly listening numbers, derived from local play buckets. */
+export type ChatLibraryStats = {
+  totalPlays: number;
+  distinctTracks: number;
+  /** Plays recorded in the last seven days (today included). */
+  weekPlays: number;
+  /** Oldest to newest, one row per day. */
+  days: { date: string; plays: number }[];
+  weekTop: ChatLibraryTrack[];
+};
+
+/** Everything the host can report about the user's saved library. */
+export type ChatLibrarySnapshot = {
+  playlists: ChatLibraryPlaylist[];
+  favorites: ChatLibraryTrack[];
+  downloads: ChatLibraryTrack[];
+  history: ChatLibraryTrack[];
+  top: ChatLibraryTrack[];
+  stats: ChatLibraryStats;
+};
+
+export type ChatLibraryUpdate = {
+  action: 'favorite' | 'unfavorite' | 'download' | 'remove_download';
+  /** Omitted when the action targets the song currently in the player. */
+  url?: string;
+};
+
+export type ChatPlaylistAction = {
+  action: 'create' | 'rename' | 'delete' | 'add_tracks' | 'remove_track';
+  /** Exact/partial title or id of an existing playlist. */
+  playlist?: string;
+  /** New playlist name, or the new name when renaming. */
+  title?: string;
+  /** Song links to add, or the single link to remove. */
+  urls?: string[];
+  /** Copy a whole saved list into the playlist. */
+  source?: 'favorites' | 'downloads' | 'history' | 'top';
+};
+
+export type ChatSleepTimerAction = {
+  action: 'set' | 'end_of_track' | 'off';
+  minutes?: number;
+};
+
+/** Shared result shape for library and playlist mutations. */
+export type ChatLibraryActionResult = {
+  action: string;
+  ok: boolean;
+  /** One short sentence the model can relay to the user. */
+  detail: string;
+  /** The user dismissed a confirmation; nothing changed. */
+  cancelled?: boolean;
+  /** Playlist info after a create/rename so the model can confirm the name. */
+  playlist?: ChatLibraryPlaylist;
+};
+
+/** One source card shown under a reply that used web search. */
+export type ChatSource = {
+  title: string;
+  url: string;
+};
+
+/** One persisted step in a reply's tool timeline. */
+export type ChatToolTrace = {
+  /** Tool name, e.g. "web_search". */
+  name: string;
+  /** Short, human-readable past-tense label. */
+  label: string;
+  ok: boolean;
+};
+
 export type ChatToolStatus =
   | { kind: 'search'; query: string }
   | { kind: 'catalog'; query: string }
@@ -1828,6 +2343,10 @@ export type ChatToolStatus =
   | { kind: 'play'; url: string; title?: string; count?: number }
   | { kind: 'state' }
   | { kind: 'control'; action: ChatPlaybackAction['action'] }
+  | { kind: 'library'; section: ChatLibrarySection }
+  | { kind: 'update'; action: ChatLibraryUpdate['action'] }
+  | { kind: 'playlist'; action: ChatPlaylistAction['action']; title?: string }
+  | { kind: 'sleep'; action: ChatSleepTimerAction['action']; minutes?: number }
   | {
       kind: 'queue';
       url: string;
@@ -1853,7 +2372,15 @@ export type ChatRequestOptions = {
   /** Resolves a link and adds it to the queue without interrupting playback. */
   queueMusic?: (url: string, position: 'next' | 'end') => Promise<ChatQueueResult>;
   /** Pauses, resumes, skips, seeks, changes volume, removes or clears. */
-  controlPlayback?: (action: ChatPlaybackAction) => ChatPlaybackResult;
+  controlPlayback?: (action: ChatPlaybackAction) => Promise<ChatPlaybackResult>;
+  /** Reads playlists, favorites, downloads, history, top songs and stats. */
+  getLibrary?: () => Promise<ChatLibrarySnapshot>;
+  /** Favorites, unfavorites, downloads or removes a saved track. */
+  updateLibrary?: (action: ChatLibraryUpdate) => Promise<ChatLibraryActionResult>;
+  /** Creates, renames, deletes or edits a saved playlist. */
+  managePlaylist?: (action: ChatPlaylistAction) => Promise<ChatLibraryActionResult>;
+  /** Sets, changes or clears the sleep timer. */
+  setSleepTimer?: (action: ChatSleepTimerAction) => Promise<ChatLibraryActionResult>;
   /** Files for a one-turn multimodal request; only Gemini consumes them. */
   attachments?: ChatAttachment[];
   /** Aborts the in-flight provider request when the user leaves or presses Stop. */
@@ -1937,6 +2464,7 @@ function appContext(options: ChatRequestOptions): string {
     };
   const lines = [
     '[App context — not the user’s words]',
+    'The user may ask about any topic, not only music; answer general questions normally.',
     `Recommend songs only in ${language.label} (${language.native}).`,
     `Date: ${date}`,
     `Time: ${time}`,
@@ -1959,8 +2487,9 @@ async function buildWebSearchReply(args: {
   query: string;
   limit: number;
   options: ChatRequestOptions;
+  onSources?: (sources: ChatSource[]) => void;
 }): Promise<string> {
-  const { query, limit, options } = args;
+  const { query, limit, options, onSources } = args;
 
   options.onToolStatus?.({ kind: 'search', query });
   let outcome: WebSearchOutcome;
@@ -1968,6 +2497,10 @@ async function buildWebSearchReply(args: {
     outcome = await searchWeb(query, { maxResults: limit, signal: options.signal });
   } finally {
     options.onToolStatus?.(null);
+  }
+
+  if (outcome.results.length > 0) {
+    onSources?.(outcome.results.map((result) => ({ title: result.title, url: result.url })));
   }
 
   if (outcome.results.length === 0) {
@@ -1985,6 +2518,14 @@ async function buildWebSearchReply(args: {
     } finally {
       options.onToolStatus?.(null);
     }
+    if (firstPage) {
+      onSources?.([
+        {
+          title: firstPage.title?.trim() || hostLabel(firstPage.url),
+          url: firstPage.url,
+        },
+      ]);
+    }
   }
 
   return formatSearchResults(outcome, firstPage);
@@ -1996,8 +2537,9 @@ async function buildWebSearchReply(args: {
 async function buildOpenPageReply(args: {
   url: string;
   options: ChatRequestOptions;
-}): Promise<string> {
-  const { url, options } = args;
+  onSources?: (sources: ChatSource[]) => void;
+}): Promise<{ content: string; ok: boolean }> {
+  const { url, options, onSources } = args;
 
   options.onToolStatus?.({ kind: 'read', url });
   let page: PageRead | null;
@@ -2009,13 +2551,30 @@ async function buildOpenPageReply(args: {
     options.onToolStatus?.(null);
   }
 
-  return formatPageRead(url, page);
+  if (page) {
+    onSources?.([
+      {
+        title: page.title?.trim() || hostLabel(page.url),
+        url: page.url,
+      },
+    ]);
+  }
+
+  return { content: formatPageRead(url, page), ok: page !== null };
 }
+
+export type ChatReplyKind = 'notes';
 
 export type ChatReply = {
   text: string;
   /** The model that actually produced this reply. */
   model: ChatModelId;
+  /** Present when the user asked for notes, so the screen can render the card. */
+  kind?: ChatReplyKind;
+  /** Persisted tool timeline shown under the reply. */
+  tools?: ChatToolTrace[];
+  /** Web pages the reply used, rendered as source cards. */
+  sources?: ChatSource[];
 };
 
 /**
@@ -2034,6 +2593,10 @@ export async function requestChatReply(
   options: ChatRequestOptions = {},
 ): Promise<ChatReply> {
   const hasAttachments = attachments.length > 0;
+  // The screen renders explicit note requests in a card; decide once here so
+  // every provider and retry agrees on the reply kind.
+  const lastUserTurn = [...turns].reverse().find((turn) => turn.role === 'user');
+  const notesRequest = isNotesRequest(lastUserTurn);
   // A picked model runs alone — its own failure is shown instead of being
   // silently answered by a different model. Auto keeps the fallback chain.
   const preferred =
@@ -2108,6 +2671,27 @@ export async function requestChatReply(
 
   const conversation: ChatTurn[] = [...turns];
   const failures: string[] = [];
+  // Persisted transparency: every tool that actually ran, plus the web pages
+  // the answer leaned on. Both ride back on the reply and are stored with it.
+  const toolTrace: ChatToolTrace[] = [];
+  const sources: ChatSource[] = [];
+  const noteTool = (name: string, label: string, ok: boolean) => {
+    toolTrace.push({ name, label: truncate(label, 160), ok });
+  };
+  const addSources = (items: ChatSource[]) => {
+    for (const item of items) {
+      if (!item.url || sources.some((existing) => existing.url === item.url)) continue;
+      if (sources.length >= 6) break;
+      sources.push({ title: item.title.trim() || hostLabel(item.url), url: item.url });
+    }
+  };
+  const buildReply = (text: string, model: ChatModelId): ChatReply => ({
+    text,
+    model,
+    ...(notesRequest ? { kind: 'notes' as const } : {}),
+    ...(toolTrace.length > 0 ? { tools: [...toolTrace] } : {}),
+    ...(sources.length > 0 ? { sources: [...sources] } : {}),
+  });
   // One request never restarts the same link — a provider that already played
   // it and then failed must not make the fallback model start it over.
   const playedUrls = new Set<string>();
@@ -2184,9 +2768,12 @@ export async function requestChatReply(
               ? `Your name is ${personaName}. ${personaDescription}`
               : null;
           const styleBlock = personaText ? `${personaText}\n\n${CHAT_FORMAT}` : CHAT_FORMAT;
+          const depthBlock = notesRequest
+            ? `${REPLY_DEPTH}\n\n${NOTES_TURN_RULE}`
+            : REPLY_DEPTH;
           const systemMessage = {
             role: 'system' as const,
-            content: `${styleBlock}\n\n${TOOL_RULES}`,
+            content: `${styleBlock}\n\n${depthBlock}\n\n${TOOL_RULES}`,
           };
           const contextBlock = appContext(options);
           const messagesWithSystem = [
@@ -2195,7 +2782,7 @@ export async function requestChatReply(
             ...wire,
           ];
           const forcedTool =
-            tools && !forced && !skipForcedTool && toolRounds === 0
+            tools && !forced && !skipForcedTool && toolRounds === 0 && !notesRequest
               ? forcedToolForTurn(turns)
               : null;
 
@@ -2253,12 +2840,16 @@ export async function requestChatReply(
         }
 
         if (message.toolCalls.length === 0) {
-          if (message.text) return { text: message.text, model: attempt.model };
+          if (message.text) {
+            return buildReply(message.text, attempt.model);
+          }
           throw new Error(`${attempt.name}: empty reply`);
         }
 
         if (forced) {
-          if (message.text) return { text: message.text, model: attempt.model };
+          if (message.text) {
+            return buildReply(message.text, attempt.model);
+          }
           throw new Error(`${attempt.name}: could not answer without tools`);
         }
 
@@ -2274,7 +2865,11 @@ export async function requestChatReply(
               item.name === 'get_music_state' ||
               item.name === 'queue_music' ||
               item.name === 'control_playback' ||
-              item.name === 'get_lyrics',
+              item.name === 'get_lyrics' ||
+              item.name === 'get_library' ||
+              item.name === 'manage_playlist' ||
+              item.name === 'update_library' ||
+              item.name === 'set_sleep_timer',
           ) ?? message.toolCalls[0];
         const searchQuery =
           call.name === 'web_search' ? readSearchQuery(call, turns) : '';
@@ -2300,6 +2895,14 @@ export async function requestChatReply(
           : { offset: 0, limit: 120 };
         const playbackAction =
           call.name === 'control_playback' ? readPlaybackAction(call) : null;
+        const libraryRequest = call.name === 'get_library';
+        const librarySection = libraryRequest ? readLibrarySection(call) : 'overview';
+        const libraryLimit = libraryRequest ? readSearchLimit(call, 15, 50) : 15;
+        const libraryUpdate = call.name === 'update_library' ? readLibraryUpdate(call) : null;
+        const playlistAction =
+          call.name === 'manage_playlist' ? readPlaylistAction(call) : null;
+        const sleepAction =
+          call.name === 'set_sleep_timer' ? readSleepTimerAction(call) : null;
         const runnable =
           searchQuery.length > 0 ||
           catalogQuery.length > 0 ||
@@ -2310,7 +2913,11 @@ export async function requestChatReply(
           lyricsRequest ||
           queueUrls.length > 0 ||
           stateRequest ||
-          playbackAction !== null;
+          playbackAction !== null ||
+          libraryRequest ||
+          libraryUpdate !== null ||
+          playlistAction !== null ||
+          sleepAction !== null;
 
         if (toolRounds >= attempt.maxToolRounds || !runnable) {
           // Out of tool budget — ask for a direct answer with tools removed.
@@ -2342,28 +2949,132 @@ export async function requestChatReply(
               role: 'user',
               content: formatMusicState(state),
             });
+            noteTool('get_music_state', 'Read the player state', true);
           } catch (error) {
             conversation.push({
               role: 'user',
               content: formatStateError(error),
             });
+            noteTool('get_music_state', 'Could not read the player state', false);
           } finally {
             options.onToolStatus?.(null);
           }
         } else if (playbackAction) {
           options.onToolStatus?.({ kind: 'control', action: playbackAction.action });
           try {
-            const result = options.controlPlayback?.(playbackAction);
+            const result = await options.controlPlayback?.(playbackAction);
             if (!result) throw new Error('Playback control is not available on this screen.');
             conversation.push({
               role: 'user',
               content: formatPlaybackResult(result),
             });
+            noteTool('control_playback', result.detail, result.ok || result.cancelled === true);
           } catch (error) {
             conversation.push({
               role: 'user',
               content: formatPlaybackError(error),
             });
+            noteTool(
+              'control_playback',
+              error instanceof Error ? error.message : 'Playback control failed',
+              false,
+            );
+          } finally {
+            options.onToolStatus?.(null);
+          }
+        } else if (libraryRequest) {
+          options.onToolStatus?.({ kind: 'library', section: librarySection });
+          try {
+            const snapshot = await options.getLibrary?.();
+            if (!snapshot) throw new Error('Library data is not available on this screen.');
+            conversation.push({
+              role: 'user',
+              content: formatLibrarySnapshot(snapshot, librarySection, libraryLimit),
+            });
+            noteTool('get_library', `Read the library (${librarySection})`, true);
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : 'Unknown error.';
+            conversation.push({
+              role: 'user',
+              content:
+                `[Tool result — get_library] Could not read the library: ${truncate(detail, 200)} ` +
+                'Tell the user briefly.',
+            });
+            noteTool('get_library', 'Could not read the library', false);
+          } finally {
+            options.onToolStatus?.(null);
+          }
+        } else if (libraryUpdate) {
+          options.onToolStatus?.({ kind: 'update', action: libraryUpdate.action });
+          try {
+            const result = await options.updateLibrary?.(libraryUpdate);
+            if (!result) throw new Error('Library updates are not available on this screen.');
+            conversation.push({
+              role: 'user',
+              content: formatLibraryActionResult('update_library', result),
+            });
+            noteTool('update_library', result.detail, result.ok || result.cancelled === true);
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : 'Unknown error.';
+            conversation.push({
+              role: 'user',
+              content:
+                `[Tool result — update_library] Failed: ${truncate(detail, 200)} ` +
+                'Tell the user briefly.',
+            });
+            noteTool('update_library', 'Library update failed', false);
+          } finally {
+            options.onToolStatus?.(null);
+          }
+        } else if (playlistAction) {
+          options.onToolStatus?.({
+            kind: 'playlist',
+            action: playlistAction.action,
+            title: playlistAction.title ?? playlistAction.playlist,
+          });
+          try {
+            const result = await options.managePlaylist?.(playlistAction);
+            if (!result) throw new Error('Playlists are not available on this screen.');
+            conversation.push({
+              role: 'user',
+              content: formatLibraryActionResult('manage_playlist', result),
+            });
+            noteTool('manage_playlist', result.detail, result.ok || result.cancelled === true);
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : 'Unknown error.';
+            conversation.push({
+              role: 'user',
+              content:
+                `[Tool result — manage_playlist] Failed: ${truncate(detail, 200)} ` +
+                'Tell the user briefly.',
+            });
+            noteTool('manage_playlist', 'Playlist change failed', false);
+          } finally {
+            options.onToolStatus?.(null);
+          }
+        } else if (sleepAction) {
+          options.onToolStatus?.({
+            kind: 'sleep',
+            action: sleepAction.action,
+            minutes: sleepAction.minutes,
+          });
+          try {
+            const result = await options.setSleepTimer?.(sleepAction);
+            if (!result) throw new Error('The sleep timer is not available on this screen.');
+            conversation.push({
+              role: 'user',
+              content: formatLibraryActionResult('set_sleep_timer', result),
+            });
+            noteTool('set_sleep_timer', result.detail, result.ok || result.cancelled === true);
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : 'Unknown error.';
+            conversation.push({
+              role: 'user',
+              content:
+                `[Tool result — set_sleep_timer] Failed: ${truncate(detail, 200)} ` +
+                'Tell the user briefly.',
+            });
+            noteTool('set_sleep_timer', 'Sleep timer change failed', false);
           } finally {
             options.onToolStatus?.(null);
           }
@@ -2372,8 +3083,16 @@ export async function requestChatReply(
           try {
             const result = await getMovieSongs(movieQuery, movieLimit);
             conversation.push({ role: 'user', content: formatMovieSongs(result) });
+            noteTool(
+              'movie_songs',
+              result.found
+                ? `Looked up songs from “${movieQuery}”`
+                : `No ${result.language} soundtrack found for “${movieQuery}”`,
+              result.found,
+            );
           } catch (error) {
             conversation.push({ role: 'user', content: formatMovieSongsError(error) });
+            noteTool('movie_songs', 'Soundtrack lookup failed', false);
           } finally {
             options.onToolStatus?.(null);
           }
@@ -2386,11 +3105,13 @@ export async function requestChatReply(
               role: 'user',
               content: formatMusicSearchResults(catalogQuery, results),
             });
+            noteTool('search_music', `Searched the catalog for “${catalogQuery}”`, true);
           } catch (error) {
             conversation.push({
               role: 'user',
               content: formatMusicSearchError(error),
             });
+            noteTool('search_music', 'Catalog search failed', false);
           } finally {
             options.onToolStatus?.(null);
           }
@@ -2403,11 +3124,13 @@ export async function requestChatReply(
               role: 'user',
               content: formatYouTubeSearchResults(youtubeQuery, results),
             });
+            noteTool('search_youtube', `Searched YouTube for “${youtubeQuery}”`, true);
           } catch (error) {
             conversation.push({
               role: 'user',
               content: formatYouTubeSearchError(error),
             });
+            noteTool('search_youtube', 'YouTube search failed', false);
           } finally {
             options.onToolStatus?.(null);
           }
@@ -2439,11 +3162,19 @@ export async function requestChatReply(
               position: queuePosition,
               started: queuedResults.some((result) => result.started),
             });
+            noteTool(
+              'queue_music',
+              added === 1 && first?.title
+                ? `Queued “${first.title}”`
+                : `Added ${added} ${added === 1 ? 'song' : 'songs'} to the queue`,
+              true,
+            );
           } catch (error) {
             conversation.push({
               role: 'user',
               content: formatQueueError(error),
             });
+            noteTool('queue_music', 'Could not add to the queue', false);
             options.onToolStatus?.(null);
           }
         } else if (lyricsRequest) {
@@ -2454,11 +3185,19 @@ export async function requestChatReply(
               role: 'user',
               content: formatLyricsResult(result),
             });
+            noteTool(
+              'get_lyrics',
+              result.kind === 'lyrics'
+                ? `Fetched lyrics for “${result.title}”`
+                : `No lyrics found for “${result.title}”`,
+              result.kind === 'lyrics',
+            );
           } catch (error) {
             conversation.push({
               role: 'user',
               content: formatLyricsError(error),
             });
+            noteTool('get_lyrics', 'Lyrics lookup failed', false);
           } finally {
             options.onToolStatus?.(null);
           }
@@ -2470,6 +3209,7 @@ export async function requestChatReply(
                 '[Tool result — play_music] That song or playlist is already playing from ' +
                 'this request. Confirm briefly; do not call play_music again.',
             });
+            noteTool('play_music', 'Skipped a duplicate play', true);
           } else if (playedUrls.size > 0) {
             conversation.push({
               role: 'user',
@@ -2477,6 +3217,7 @@ export async function requestChatReply(
                 '[Tool result — play_music] One item at a time: a song or playlist is already ' +
                 'playing from this request. Do not play another link; confirm the current one.',
             });
+            noteTool('play_music', 'Skipped a second play', true);
           } else {
             options.onToolStatus?.({ kind: 'play', url: playUrl });
             try {
@@ -2493,27 +3234,39 @@ export async function requestChatReply(
                 title: played.title,
                 ...(played.kind === 'playlist' ? { count: played.count } : {}),
               });
+              noteTool(
+                'play_music',
+                played.kind === 'playlist'
+                  ? `Played “${played.title}” (${played.count} songs)`
+                  : `Played “${played.title}”`,
+                true,
+              );
             } catch (error) {
               conversation.push({
                 role: 'user',
                 content: formatPlayError(error),
               });
+              noteTool('play_music', 'Could not start playback', false);
               options.onToolStatus?.(null);
             }
           }
         } else if (pageUrl) {
-          const content = await buildOpenPageReply({
+          const page = await buildOpenPageReply({
             url: pageUrl,
             options,
+            onSources: addSources,
           });
-          conversation.push({ role: 'user', content });
+          conversation.push({ role: 'user', content: page.content });
+          noteTool('open_page', `Read ${hostLabel(pageUrl)}`, page.ok);
         } else {
           const content = await buildWebSearchReply({
             query: searchQuery,
             limit: webLimit,
             options,
+            onSources: addSources,
           });
           conversation.push({ role: 'user', content });
+          noteTool('web_search', `Searched the web for “${searchQuery}”`, true);
         }
 
         tools = toolRounds < attempt.maxToolRounds;

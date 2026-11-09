@@ -324,8 +324,17 @@ type PlayerActions = {
   /** Fresh selection: starts the track and builds its queue. Every source
    *  also loads the related mix unless `seedYouTube` is false. Pass
    *  `withRecommendations: false` to queue only the tapped track (no local
-   *  recommendations, no related mix) — used by Home manual taps. */
-  playTrack: (track: Track, opts?: { seedYouTube?: boolean; withRecommendations?: boolean }) => void;
+   *  recommendations, no related mix) — used by Home manual taps. Pass
+   *  `forceYouTubeRelated: true` to seed the YouTube suggestions even when
+   *  the autoplay preference is off — used when the Assistant starts a song. */
+  playTrack: (
+    track: Track,
+    opts?: {
+      seedYouTube?: boolean;
+      withRecommendations?: boolean;
+      forceYouTubeRelated?: boolean;
+    },
+  ) => void;
   playFromList: (list: Track[], index: number) => void;
   /** Reorder two slots by ABSOLUTE order positions. The current song follows
    *  by object identity, so the highlight can't detach. */
@@ -1014,7 +1023,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // once the user has edited the queue, skipped, or picked another song.
   // `seedYouTube: false` opts a caller out of the network mix.
   const playTrack = useCallback(
-    (next: Track, opts?: { seedYouTube?: boolean; withRecommendations?: boolean }) => {
+    (
+      next: Track,
+      opts?: {
+        seedYouTube?: boolean;
+        withRecommendations?: boolean;
+        forceYouTubeRelated?: boolean;
+      },
+    ) => {
       const withRecs = opts?.withRecommendations !== false;
       const base = withRecs ? buildRecommendations(next, favorites, history) : [];
       const request = ++relatedTokenRef.current;
@@ -1028,7 +1044,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setUpNextIndex(0);
       startTrack(next);
 
-      if (!withRecs || opts?.seedYouTube === false || !getAutoplay()) return;
+      if (!withRecs || opts?.seedYouTube === false) return;
+      // The Assistant's plays always fill the queue from YouTube suggestions,
+      // even when the autoplay preference is off — the user asked the AI for
+      // a song, not for a one-song queue.
+      if (!opts?.forceYouTubeRelated && !getAutoplay()) return;
       getYouTubeRelatedForTrack(next, RELATED_FETCH_LIMIT)
         .then((related) => {
           if (request !== relatedTokenRef.current) return;

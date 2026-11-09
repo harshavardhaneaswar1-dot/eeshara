@@ -44,6 +44,17 @@ type DownloadsContextValue = {
 
 const DownloadsContext = createContext<DownloadsContextValue | null>(null);
 
+type DownloadsActionsValue = {
+  /** Start, cancel or remove the download for one track. */
+  toggleDownload: (track: Track) => void;
+};
+
+/**
+ * Stable action-only subscription. Surfaces that add music to the library
+ * (chat tools) need the callbacks but must not re-render on progress ticks.
+ */
+const DownloadsActionsContext = createContext<DownloadsActionsValue | null>(null);
+
 type DownloadsShelfValue = {
   downloadedTracks: Track[];
   activeTracks: Track[];
@@ -363,9 +374,15 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     () => ({ downloadedTracks, activeTracks }),
     [downloadedTracks, activeTracks],
   );
+  const actionsValue = useMemo<DownloadsActionsValue>(
+    () => ({ toggleDownload }),
+    [toggleDownload],
+  );
   return (
     <DownloadsShelfContext.Provider value={shelfValue}>
-      <DownloadsContext.Provider value={value}>{children}</DownloadsContext.Provider>
+      <DownloadsActionsContext.Provider value={actionsValue}>
+        <DownloadsContext.Provider value={value}>{children}</DownloadsContext.Provider>
+      </DownloadsActionsContext.Provider>
     </DownloadsShelfContext.Provider>
   );
 }
@@ -382,6 +399,14 @@ export function useDownloadsShelf(): DownloadsShelfValue {
   const context = useContext(DownloadsShelfContext);
   if (!context) {
     throw new Error('useDownloadsShelf must be used within DownloadsProvider');
+  }
+  return context;
+}
+
+export function useDownloadsActions(): DownloadsActionsValue {
+  const context = useContext(DownloadsActionsContext);
+  if (!context) {
+    throw new Error('useDownloadsActions must be used within DownloadsProvider');
   }
   return context;
 }

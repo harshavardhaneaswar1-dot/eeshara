@@ -1,7 +1,8 @@
 import { SymbolView } from 'expo-symbols';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { colors, radius, spacing, type } from '@/constants/tokens';
+import { radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 const EMPTY_BODY =
   'Open any track’s menu and choose “Add to queue”. Songs line up here in the order they will play.';
@@ -11,13 +12,15 @@ const EMPTY_BODY =
  * A played-through queue keeps its rows (dimmed) rather than landing here.
  */
 export function QueueEmpty() {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   return (
     <View style={styles.wrap}>
       <View style={styles.iconPill}>
         <SymbolView
           name={{ ios: 'text.line.last.and.arrowtriangle.forward', android: 'queue_music', web: 'queue_music' }}
           size={30}
-          tintColor={colors.accent}
+          tintColor={tc.accent}
         />
       </View>
       <Text style={styles.title} accessibilityRole="header">
@@ -28,7 +31,7 @@ export function QueueEmpty() {
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   wrap: {
     flex: 1,
     alignItems: 'center',
@@ -42,19 +45,19 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.accentFaint,
+    backgroundColor: c.accentFaint,
     borderWidth: 1,
-    borderColor: colors.accentBorder,
+    borderColor: c.accentBorder,
     marginBottom: spacing.lg,
   },
   title: {
     ...type.heading,
-    color: colors.text,
+    color: c.text,
     marginBottom: spacing.sm,
   },
   body: {
     ...type.body,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     textAlign: 'center',
   },
 });

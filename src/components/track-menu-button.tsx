@@ -3,8 +3,9 @@ import { Fragment, useRef, useState } from 'react';
 import { Dimensions, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
 
-import { colors, fonts, motion, radius, shadow, spacing, type } from '@/constants/tokens';
+import { fonts, motion, radius, shadow, spacing, type } from '@/constants/tokens';
 import { PressableScale } from '@/components/pressable-scale';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 
 export type MenuOption = {
@@ -108,6 +109,8 @@ export function TrackMenuButton({
   accessibilityLabel,
   trigger = 'tap',
 }: TrackMenuButtonProps) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const anchorRef = useRef<View>(null);
   const [position, setPosition] = useState<{ left: number; top: number; openedBelow: boolean } | null>(
     null,
@@ -155,7 +158,7 @@ export function TrackMenuButton({
           <SymbolView
             name={{ ios: 'ellipsis', android: 'more_vert', web: 'more_vert' }}
             size={18}
-            tintColor={colors.textSecondary}
+            tintColor={tc.textSecondary}
           />
         </PressableScale>
       </View>
@@ -194,7 +197,7 @@ export function TrackMenuButton({
                         <SymbolView
                           name={option.icon}
                           size={17}
-                          tintColor={option.tone === 'danger' ? colors.danger : colors.accent}
+                          tintColor={option.tone === 'danger' ? tc.danger : tc.accent}
                           style={styles.itemIcon}
                         />
                         <View style={styles.itemText}>
@@ -225,7 +228,7 @@ export function TrackMenuButton({
   );
 }
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   anchor: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -239,15 +242,15 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     flex: 1,
-    backgroundColor: colors.scrim,
+    backgroundColor: c.scrim,
   },
   menu: {
     position: 'absolute',
     paddingVertical: spacing.xs / 2,
     borderRadius: radius.sm,
-    backgroundColor: colors.glassStrong,
+    backgroundColor: c.glassStrong,
     borderWidth: 1,
-    borderColor: colors.hairlineSoft,
+    borderColor: c.hairlineSoft,
     ...shadow.floating,
   },
   sectionHeader: {
@@ -255,7 +258,7 @@ const styles = StyleSheet.create({
     height: SECTION_HEADER_HEIGHT,
     paddingHorizontal: spacing.md,
     paddingTop: spacing.sm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   item: {
     flexDirection: 'row',
@@ -270,7 +273,7 @@ const styles = StyleSheet.create({
   },
   itemDivider: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.hairlineSoft,
+    borderBottomColor: c.hairlineSoft,
   },
   itemIcon: {
     width: 20,
@@ -283,13 +286,13 @@ const styles = StyleSheet.create({
   itemLabel: {
     ...type.body,
     fontFamily: fonts.bodyMedium,
-    color: colors.text,
+    color: c.text,
   },
   itemLabelDanger: {
-    color: colors.danger,
+    color: c.danger,
   },
   itemDescription: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
 });

@@ -8,7 +8,8 @@ import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
 import { TrackMenuButton, type MenuOption } from '@/components/track-menu-button';
-import { colors, fonts, radius, spacing, type } from '@/constants/tokens';
+import { fonts, radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
 const TRACK_ROW_HEIGHT = 64;
@@ -37,6 +38,8 @@ function TrackRowImpl({
   onAddToPlaylist,
   onRemoveDownload,
 }: TrackRowProps) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
   const isYoutube = track.source === 'youtube';
   const showMenu = Boolean(onPlayNext || onAddToQueue || onAddToPlaylist || onRemoveDownload);
   const artwork = useVisibleArtwork(track.artwork ? rowArtwork(track.artwork) : undefined);
@@ -101,7 +104,7 @@ function TrackRowImpl({
             <SymbolView
               name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
               size={20}
-              tintColor={colors.textSecondary}
+              tintColor={tc.textSecondary}
             />
           </View>
         )}
@@ -145,7 +148,7 @@ function TrackRowImpl({
 
 export const TrackRow = memo(TrackRowImpl);
 
-const styles = StyleSheet.create({
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   rowWrap: {
     height: TRACK_ROW_HEIGHT,
     flexDirection: 'row',
@@ -164,13 +167,13 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: radius.sm,
-    backgroundColor: colors.surface,
+    backgroundColor: c.surface,
   },
   artFallback: {
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.hairline,
+    borderColor: c.hairline,
   },
   meta: {
     flex: 1,
@@ -180,15 +183,15 @@ const styles = StyleSheet.create({
   title: {
     ...type.body,
     fontFamily: fonts.bodySemiBold,
-    color: colors.text,
+    color: c.text,
   },
   artist: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
   },
   duration: {
     ...type.bodySm,
-    color: colors.textSecondary,
+    color: c.textSecondary,
     fontVariant: ['tabular-nums'],
   },
   sourceBadge: {
@@ -198,25 +201,25 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   badgeJio: {
-    backgroundColor: colors.amberSoft,
-    borderColor: colors.amberBorder,
+    backgroundColor: c.amberSoft,
+    borderColor: c.amberBorder,
   },
   badgeYt: {
-    backgroundColor: colors.ytSoft,
-    borderColor: colors.ytBorder,
+    backgroundColor: c.ytSoft,
+    borderColor: c.ytBorder,
   },
   badgeLyrics: {
-    backgroundColor: colors.accentFaint,
-    borderColor: colors.accentBorder,
+    backgroundColor: c.accentFaint,
+    borderColor: c.accentBorder,
   },
   sourceLabel: {
     ...type.micro,
-    color: colors.amber,
+    color: c.amber,
   },
   labelYt: {
-    color: colors.ytRed,
+    color: c.ytRed,
   },
   labelLyrics: {
-    color: colors.accent,
+    color: c.accent,
   },
 });
