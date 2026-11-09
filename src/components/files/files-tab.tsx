@@ -30,13 +30,12 @@ import {
   openRecentFile,
   visualFor,
 } from './file-meta';
-import { createSampleFiles, isSampleFile } from './sample-files';
 
 type LoadMode = 'initial' | 'refresh' | 'silent';
 
 type FilterKind = 'all' | 'pdf' | 'sheet' | 'text' | 'word' | 'slides' | 'other';
 
-/** Order applied to both sample and real files. */
+/** Order applied to the recent-files list. */
 export type FileSort = 'newest' | 'oldest' | 'az' | 'za';
 
 function sortFiles(files: RecentFile[], sort: FileSort): RecentFile[] {
@@ -297,8 +296,6 @@ export function FilesTab({
 }) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
-  // TEMP fixtures (see sample-files.ts): dev-only in-memory text files.
-  const [samples] = useState(createSampleFiles);
   const [granted, setGranted] = useState(() => isFileAccessGranted());
   const [files, setFiles] = useState<RecentFile[]>([]);
   const [loading, setLoading] = useState(() => isFileAccessGranted());
@@ -354,22 +351,14 @@ export function FilesTab({
     return () => subscription.remove();
   }, [load]);
 
-  // TEMP fixtures win over real entries at the top of the list, deduped by URI
-  // so a sample appearing in MediaStore twice can never render twice.
-  const displayFiles = useMemo(() => {
-    if (samples.length === 0) return files;
-    const seen = new Set(samples.map((sample) => sample.uri));
-    return [...samples, ...files.filter((file) => !seen.has(file.uri))];
-  }, [files, samples]);
-
   useEffect(() => {
-    onFilesChange?.(displayFiles);
-  }, [displayFiles, onFilesChange]);
+    onFilesChange?.(files);
+  }, [files, onFilesChange]);
 
   // Per-kind counts for the filter badges.
   const filterCounts = useMemo<Record<FilterKind, number>>(() => {
     const counts: Record<FilterKind, number> = {
-      all: displayFiles.length,
+      all: files.length,
       pdf: 0,
       sheet: 0,
       text: 0,
@@ -377,7 +366,7 @@ export function FilesTab({
       slides: 0,
       other: 0,
     };
-    for (const file of displayFiles) {
+    for (const file of files) {
       const kind = fileKind(file.name, file.mimeType);
       if (kind === 'image' || kind === 'audio' || kind === 'video' || kind === 'archive') {
         continue;
@@ -385,53 +374,43 @@ export function FilesTab({
       counts[kind] += 1;
     }
     return counts;
-  }, [displayFiles]);
+  }, [files]);
 
   // The subset that passes the active filter.
   const filteredFiles = useMemo(() => {
-    if (activeFilter === 'all') return displayFiles;
-    return displayFiles.filter(
+    if (activeFilter === 'all') return files;
+    return files.filter(
       (file) => fileKind(file.name, file.mimeType) === activeFilter,
     );
-  }, [displayFiles, activeFilter]);
+  }, [files, activeFilter]);
 
   const sections = useMemo(() => {
-    const sampleFiles: RecentFile[] = [];
-    const realFiles: RecentFile[] = [];
-    for (const file of filteredFiles) {
-      if (isSampleFile(file.uri)) sampleFiles.push(file);
-      else realFiles.push(file);
-    }
+    const sorted = sortFiles(filteredFiles, sort);
 
-    const sortedSamples = sortFiles(sampleFiles, sort);
-    const sortedReal = sortFiles(realFiles, sort);
-
-    let realSections: { title: string; data: RecentFile[] }[];
+    let sections: { title: string; data: RecentFile[] }[];
     if (sort === 'az' || sort === 'za') {
       // Name order reads as one flat list; a date heading would contradict it.
-      realSections = sortedReal.length > 0 ? [{ title: 'All files', data: sortedReal }] : [];
+      sections = sorted.length > 0 ? [{ title: 'All files', data: sorted }] : [];
     } else {
       const buckets = new Map<string, RecentFile[]>();
-      for (const file of sortedReal) {
+      for (const file of sorted) {
         const label = dayLabel(file.modifiedAt);
         const bucket = buckets.get(label);
         if (bucket) bucket.push(file);
         else buckets.set(label, [file]);
       }
       const order = sort === 'oldest' ? [...SECTION_ORDER].reverse() : SECTION_ORDER;
-      realSections = order.filter((label) => buckets.has(label)).map((label) => ({
+      sections = order.filter((label) => buckets.has(label)).map((label) => ({
         title: label,
         data: buckets.get(label) ?? [],
       }));
     }
 
-    return sortedSamples.length > 0
-      ? [{ title: 'Sample files', data: sortedSamples }, ...realSections]
-      : realSections;
+    return sections;
   }, [filteredFiles, sort]);
 
   const support = recentFilesSupport();
-  if (support !== 'ready' && samples.length === 0) {
+  if (support !== 'ready') {
     const copy =
       support === 'android-only'
         ? {
@@ -457,7 +436,7 @@ export function FilesTab({
     );
   }
 
-  if (!granted && samples.length === 0) {
+  if (!granted) {
     return (
       <View style={styles.center}>
         <View style={styles.permissionCard}>
@@ -497,7 +476,7 @@ export function FilesTab({
     );
   }
 
-  if (loading && samples.length === 0) {
+  if (loading) {
     return (
       <View style={styles.skeletonHost}>
         <SkeletonRows count={6} />
@@ -505,7 +484,7 @@ export function FilesTab({
     );
   }
 
-  if (error && samples.length === 0) {
+  if (error) {
     return (
       <View style={styles.center}>
         <EmptyBlock
@@ -520,7 +499,7 @@ export function FilesTab({
     );
   }
 
-  if (displayFiles.length === 0) {
+  if (files.length === 0) {
     return (
       <SectionList
         sections={[]}
@@ -576,23 +555,6 @@ export function FilesTab({
             counts={filterCounts}
             onChange={setActiveFilter}
           />
-          {support === 'ready' && !granted ? (
-            <View style={styles.accessBanner}>
-              <View style={styles.bannerCopy}>
-                <Text style={styles.bannerTitle}>Samples are ready to open</Text>
-                <Text style={styles.bannerBody}>
-                  Allow file access to list your own files too, not just the samples.
-                </Text>
-              </View>
-              <PressableScale
-                onPress={openFileAccessSettings}
-                style={styles.bannerButton}
-                accessibilityRole="button"
-                accessibilityLabel="Allow Android file access">
-                <Text style={styles.bannerButtonLabel}>Allow</Text>
-              </PressableScale>
-            </View>
-          ) : null}
           {error ? (
             <View style={[styles.accessBanner, styles.errorBanner]}>
               <Text numberOfLines={2} style={styles.bannerBody}>
@@ -733,29 +695,9 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
-  bannerCopy: {
-    flex: 1,
-    gap: 2,
-  },
-  bannerTitle: {
-    ...type.bodyMedium,
-    color: c.text,
-  },
   bannerBody: {
     ...type.bodySm,
     color: c.textSecondary,
-  },
-  bannerButton: {
-    minHeight: control.md,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radius.pill,
-    backgroundColor: c.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  bannerButtonLabel: {
-    ...type.button,
-    color: c.accentInk,
   },
   errorBanner: {
     borderColor: c.danger,

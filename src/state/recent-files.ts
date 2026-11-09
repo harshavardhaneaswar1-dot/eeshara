@@ -141,6 +141,8 @@ type NativeRecentFilesModule = {
   isGranted(): boolean;
   openSettings(): void;
   listRecentFiles(extensions: string[], limit: number): Promise<RecentFile[]>;
+  /** WhatsApp Documents folders the MediaStore feed never reaches. */
+  listWhatsAppDocuments?(limit: number): Promise<RecentFile[]>;
   /** Consumes the pending Android intent and copies the file into app cache. */
   getIncomingFile(): Promise<(RecentFile & { source?: string }) | null>;
   addListener(
@@ -185,12 +187,37 @@ export function openFileAccessSettings(): void {
   }
 }
 
+async function scanWhatsAppDocuments(limit: number): Promise<RecentFile[]> {
+  try {
+    const scan = nativeModule?.listWhatsAppDocuments;
+    if (!scan) return [];
+    return await scan(limit);
+  } catch {
+    // An older binary without the scan keeps the plain MediaStore feed.
+    return [];
+  }
+}
+
 export async function listRecentFiles(limit = 150): Promise<RecentFile[]> {
   if (!nativeModule) return [];
+  const [files, whatsapp] = await Promise.all([
+    nativeModule.listRecentFiles([], limit),
+    scanWhatsAppDocuments(limit),
+  ]);
+  // Same document can arrive through both feeds — the MediaStore entry wins
+  // because its content:// URI grants read access to other apps, the scanned
+  // one (for WhatsApp's unindexed Private folder) is file:// only.
+  const seen = new Set<string>();
+  const merged: RecentFile[] = [];
+  for (const file of [...files, ...whatsapp]) {
+    const key = `${file.name.toLowerCase()}|${file.size}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(file);
+  }
   // The native query already drops media and archives; filtering here as well
   // keeps the contract true for any caller and for files without a MIME type.
-  const files = await nativeModule.listRecentFiles([], limit);
-  return files.filter((file) => isDocumentFile(file.name, file.mimeType));
+  return merged.filter((file) => isDocumentFile(file.name, file.mimeType));
 }
 
 export function fileExtension(name: string): string {
@@ -268,7 +295,7 @@ export function isDocumentFile(name: string, mimeType?: string | null): boolean 
 
 /** Kinds Eeshara can render in the built-in viewer. */
 export function isPreviewableKind(kind: FileKind): boolean {
-  return kind === 'pdf' || kind === 'sheet' || kind === 'text';
+  return kind === 'pdf' || kind === 'sheet' || kind === 'text' || kind === 'image';
 }
 
 /**

@@ -84,6 +84,13 @@ class RecentFilesModule : Module() {
       }
     }
 
+    AsyncFunction("listWhatsAppDocuments") { limit: Int ->
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !Environment.isExternalStorageManager()) {
+        return@AsyncFunction emptyList<Map<String, Any?>>()
+      }
+      queryWhatsAppDocuments(limit)
+    }
+
     AsyncFunction("listRecentFiles") { extensions: List<String>, limit: Int ->
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !Environment.isExternalStorageManager()) {
         return@AsyncFunction emptyList<Map<String, Any?>>()
@@ -451,6 +458,164 @@ class RecentFilesModule : Module() {
     return when (name) {
       null, "0", "emulated" -> "Internal storage"
       else -> name
+    }
+  }
+
+  /**
+   * Extensions that are never documents. Kept in step with the MediaStore query's
+   * MIME exclusion: WhatsApp keeps photos, audio, videos and archives inside
+   * `Media/WhatsApp Documents` too, and those must not land in the document list.
+   */
+  private val MEDIA_EXTENSIONS = setOf(
+    // images
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "heif", "avif", "tif", "tiff", "svg",
+    // audio
+    "mp3", "m4a", "aac", "wav", "ogg", "oga", "opus", "flac", "amr", "mid", "midi", "wma",
+    // video
+    "mp4", "m4v", "mkv", "mov", "webm", "avi", "3gp", "flv", "wmv", "mpg", "mpeg",
+    // archives
+    "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "iso",
+    // temp
+    "tmp", "part", "crdownload", "download", "nomedia", "bin", "db",
+  )
+
+  private fun isDocumentExtension(name: String): Boolean {
+    val dot = name.lastIndexOf('.')
+    if (dot <= 0 || dot == name.length - 1) {
+      // No extension — WhatsApp dumps hashed temp files here; they are never
+      // documents worth listing.
+      return false
+    }
+    return name.substring(dot + 1).lowercase() !in MEDIA_EXTENSIONS
+  }
+
+  private fun documentMimeType(name: String): String? {
+    val extension = name.substringAfterLast('.', "").lowercase()
+    if (extension.isEmpty()) return null
+    return when (extension) {
+      "pdf" -> "application/pdf"
+      "doc", "dot" -> "application/msword"
+      "docx", "dotx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      "docm" -> "application/vnd.ms-word.document.macroEnabled.12"
+      "xls" -> "application/vnd.ms-excel"
+      "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      "xlsm" -> "application/vnd.ms-excel.sheet.macroEnabled.12"
+      "ppt" -> "application/vnd.ms-powerpoint"
+      "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+      "pptm" -> "application/vnd.ms-powerpoint.presentation.macroEnabled.12"
+      "csv" -> "text/csv"
+      "tsv" -> "text/tab-separated-values"
+      "txt" -> "text/plain"
+      "md", "markdown" -> "text/markdown"
+      "rtf" -> "application/rtf"
+      "odt" -> "application/vnd.oasis.opendocument.text"
+      "ods" -> "application/vnd.oasis.opendocument.spreadsheet"
+      "odp" -> "application/vnd.oasis.opendocument.presentation"
+      "json" -> "application/json"
+      "xml" -> "application/xml"
+      "html", "htm" -> "text/html"
+      "srt", "vtt" -> "text/plain"
+      "tex" -> "application/x-tex"
+      else -> null
+    }
+  }
+
+  /**
+   * WhatsApp Documents folders, old and new layouts and both app variants.
+   *
+   * These are on shared storage, so with "All files access" they can be read
+   * directly. The Private folder is not in MediaStore at all, and the global
+   * MediaStore feed (newest-first, ~150 rows) drops all but the very latest
+   * WhatsApp documents — so the Files tab never showed them.
+   */
+  private val WHATSAPP_DOCUMENT_ROOTS = listOf(
+    "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents",
+    "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Documents",
+    "WhatsApp/Media/WhatsApp Documents",
+    "WhatsApp Business/Media/WhatsApp Business Documents",
+  )
+
+  private fun relativeFolder(external: File, parent: File?): String {
+    if (parent == null) return "WhatsApp Documents"
+    return try {
+      val relative = parent.relativeTo(external).path.replace('\\', '/')
+      if (relative.isNotEmpty()) relative else "WhatsApp Documents"
+    } catch (_: Exception) {
+      parent.name.ifBlank { "WhatsApp Documents" }
+    }
+  }
+
+  private fun queryWhatsAppDocuments(limit: Int): List<Map<String, Any?>> {
+    val context = appContext.reactContext ?: return emptyList()
+    if (limit <= 0) return emptyList()
+
+    val external = Environment.getExternalStorageDirectory()
+    val candidates = try {
+      val files = mutableListOf<File>()
+      for (relativeRoot in WHATSAPP_DOCUMENT_ROOTS) {
+        val root = File(external, relativeRoot)
+        if (!root.isDirectory) continue
+        // depth 2 covers {root}/each file, {root}/Sent/x, {root}/Private/x
+        root.walkTopDown().maxDepth(2).forEach { entry ->
+          if (entry.isFile && !entry.isHidden && isDocumentExtension(entry.name)) {
+            files.add(entry)
+          }
+        }
+      }
+      files.sortedByDescending { it.lastModified() }.take(limit)
+    } catch (_: Exception) {
+      return emptyList()
+    }
+
+    if (candidates.isEmpty()) return emptyList()
+
+    // Prefer the MediaStore row (a content:// URI) so external apps can read the
+    // file with a read grant. Files that MediaStore does not index — everything
+    // inside WhatsApp's Private folder — fall back to a file:// URI; the internal
+    // viewer can read those with the same permission.
+    val collection = MediaStore.Files.getContentUri("external")
+    val idByDataPath = HashMap<String, Long>(candidates.size)
+    candidates.map { it.absolutePath }.chunked(900).forEach { chunk ->
+      val placeholders = chunk.joinToString(",") { "?" }
+      try {
+        context.contentResolver
+          .query(
+            collection,
+            arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DATA),
+            "${MediaStore.Files.FileColumns.DATA} IN ($placeholders)",
+            chunk.toTypedArray(),
+            null
+          )
+          ?.use { cursor ->
+            val idColumn = cursor.getColumnIndex(MediaStore.Files.FileColumns._ID)
+            val dataColumn = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
+            if (idColumn >= 0 && dataColumn >= 0) {
+              while (cursor.moveToNext()) {
+                idByDataPath[cursor.getString(dataColumn)] = cursor.getLong(idColumn)
+              }
+            }
+          }
+      } catch (_: Exception) {
+        // Chunk failed — keep going; the fallback URI still works.
+      }
+    }
+
+    return candidates.map { file ->
+      val path = file.absolutePath
+      val id = idByDataPath[path]
+      val uri = if (id != null) {
+        ContentUris.withAppendedId(collection, id).toString()
+      } else {
+        Uri.fromFile(file).toString()
+      }
+      mapOf(
+        "uri" to uri,
+        "name" to file.name,
+        "mimeType" to documentMimeType(file.name),
+        "size" to file.length(),
+        "modifiedAt" to file.lastModified(),
+        "folder" to relativeFolder(external, file.parentFile)
+      )
     }
   }
 }

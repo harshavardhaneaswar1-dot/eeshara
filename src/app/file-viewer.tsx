@@ -1,6 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { File as ExpoFile } from 'expo-file-system';
 import * as IntentLauncher from 'expo-intent-launcher';
+import { Image } from 'expo-image';
 import { useLocalSearchParams } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { SymbolView } from 'expo-symbols';
@@ -23,7 +24,6 @@ import * as XLSX from 'xlsx';
 
 import { fileKindLabel, visualFor } from '@/components/files/file-meta';
 import { FileLoadingSkeleton } from '@/components/files/file-loading-skeleton';
-import { sampleFileContent } from '@/components/files/sample-files';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
@@ -104,12 +104,8 @@ function cellText(value: unknown): string {
   return String(value);
 }
 
-function parseWorkbook(data: Uint8Array | string): SheetPreview[] {
-  // Bundled sample sheets arrive as text; real files arrive as bytes.
-  const workbook = XLSX.read(
-    data,
-    typeof data === 'string' ? { type: 'string' } : { type: 'array' },
-  );
+function parseWorkbook(data: Uint8Array): SheetPreview[] {
+  const workbook = XLSX.read(data, { type: 'array' });
   return workbook.SheetNames.map((name) => {
     const sheet = workbook.Sheets[name];
     if (!sheet || !sheet['!ref']) {
@@ -283,7 +279,7 @@ export default function FileViewerScreen() {
   const extension = fileExtension(name).toUpperCase();
 
   const [status, setStatus] = useState<Status>(
-    uri ? (canPreview ? 'loading' : 'ready') : 'error',
+    uri ? (canPreview && kind !== 'image' ? 'loading' : 'ready') : 'error',
   );
   const [errorMessage, setErrorMessage] = useState(uri ? '' : 'The file link is missing.');
   const [text, setText] = useState('');
@@ -317,20 +313,6 @@ export default function FileViewerScreen() {
 
     const read = async () => {
       try {
-        const sample = sampleFileContent(uri);
-        if (sample !== null) {
-          if (!cancelled) {
-            if (kind === 'text') {
-              setText(sample);
-            } else {
-              setSheets(parseWorkbook(sample));
-              setActiveSheet(0);
-            }
-            setStatus('ready');
-          }
-          return;
-        }
-
         const file = new ExpoFile(uri);
         if (kind === 'text') {
           if (size > MAX_TEXT_BYTES) {
@@ -491,6 +473,17 @@ export default function FileViewerScreen() {
     }
     await handleShare();
   };
+
+  // Tap-to-open: a file type Eeshara cannot render is handed straight to the
+  // installed app that owns it — the reader fallback screen only surfaces if
+  // both the intent and the share sheet fail.
+  const autoOpenRef = useRef(false);
+  useEffect(() => {
+    if (autoOpenRef.current || !uri || canPreview) return;
+    autoOpenRef.current = true;
+    void handleOpenExternal();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uri, canPreview]);
 
   const handleCopyText = async () => {
     if (!text) return;
@@ -821,6 +814,7 @@ export default function FileViewerScreen() {
         <View style={styles.sheetBody}>
           {sheets.length > 1 && (
             <ScrollView
+              style={styles.sheetTabsScroll}
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.sheetTabs}>
@@ -845,17 +839,25 @@ export default function FileViewerScreen() {
             </ScrollView>
           )}
 
-          <ScrollView
-            style={styles.sheetScroll}
-            contentContainerStyle={styles.sheetContent}
-            showsVerticalScrollIndicator={false}>
+          <View style={styles.sheetTableHost}>
             <SheetTable sheet={active} />
             {active.truncated && (
               <Text style={styles.truncated}>
                 Previewing the first {MAX_ROWS} rows and {MAX_COLS} columns.
               </Text>
             )}
-          </ScrollView>
+          </View>
+        </View>
+      )}
+
+      {status === 'ready' && kind === 'image' && uri && (
+        <View style={styles.imageHost}>
+          <Image
+            source={{ uri }}
+            style={styles.image}
+            contentFit="contain"
+            accessibilityLabel={name}
+          />
         </View>
       )}
 
@@ -868,7 +870,7 @@ export default function FileViewerScreen() {
             {fileKindLabel(name, mimeType)}
           </Text>
           <Text style={styles.previewBody}>
-            Eeshara reads PDFs, spreadsheets and text in the app.{' '}
+            Eeshara reads PDFs, spreadsheets, text and images in the app.{' '}
             {extension ? `${extension} files` : 'This file type'} open in another app.
           </Text>
           <View style={styles.previewActions}>
@@ -1212,7 +1214,12 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   sheetBody: {
     flex: 1,
   },
+  sheetTabsScroll: {
+    height: 52,
+    flexShrink: 0,
+  },
   sheetTabs: {
+    alignItems: 'center',
     gap: spacing.sm,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
@@ -1237,12 +1244,18 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   sheetTabLabelActive: {
     color: c.accent,
   },
-  sheetScroll: {
+  sheetTableHost: {
     flex: 1,
   },
-  sheetContent: {
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.xxl,
+  imageHost: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: c.bg,
+  },
+  image: {
+    width: '100%',
+    height: '100%',
   },
   tableRow: {
     flexDirection: 'row',

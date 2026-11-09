@@ -12,7 +12,6 @@ import {
   visualFor,
 } from '@/components/files/file-meta';
 import { FilesTab, type FileSort } from '@/components/files/files-tab';
-import { isSampleFile } from '@/components/files/sample-files';
 import { PressableScale } from '@/components/pressable-scale';
 import { TabScreen } from '@/components/tabs/tab-screen';
 import { useToast } from '@/components/toast';
@@ -575,10 +574,7 @@ export default function FilesRoute() {
             <InfoRow label="Size" value={formatSize(file.size) || 'Unknown'} />
             <InfoRow label="Modified" value={formatFullDate(file.modifiedAt)} />
             <InfoRow label="Folder" value={file.folder || 'Unknown'} />
-            <InfoRow
-              label="Location"
-              value={isSampleFile(file.uri) ? 'Bundled sample' : 'On this device'}
-            />
+            <InfoRow label="Location" value="On this device" />
             <InfoRow label="MIME type" value={file.mimeType || 'Unknown'} />
             <InfoRow
               label="Groups"
