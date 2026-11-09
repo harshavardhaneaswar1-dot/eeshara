@@ -13,11 +13,10 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AmbientBackdrop } from '@/components/backdrops/ambient-backdrop';
 import { Button } from '@/components/ui';
 import { spacing, type } from '@/constants/tokens';
 import { loadPreferences, type Preferences } from '@/state/preferences';
-import { type ThemeColors, usePalette, useThemedStyles } from '@/theme';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 
 const BARS = [
   { min: 12, max: 30, duration: 520, delay: 0 },
@@ -66,9 +65,6 @@ export default function WelcomeScreen() {
   // resolves (as a new user) so the CTA never sticks disabled.
   const [prefsReady, setPrefsReady] = useState(false);
   const reduceMotion = useReducedMotion();
-  // The welcome backdrop is the first impression — it follows the user's
-  // chosen theme, not a fixed hue.
-  const themeId = usePalette().id;
   const styles = useThemedStyles(stylesFactory);
 
   useEffect(() => {
@@ -133,7 +129,6 @@ export default function WelcomeScreen() {
 
   return (
     <View style={styles.root}>
-      <AmbientBackdrop palette={themeId} />
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <Animated.View style={[styles.hero, heroStyle]}>
           <View style={styles.eqMark} accessibilityLabel="Equalizer">
