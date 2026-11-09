@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type LanguageCode = 'te' | 'hi' | 'ta' | 'en';
-export type CountryCode = 'IN' | 'US' | 'GB' | 'AE' | 'SA' | 'QA' | 'MY' | 'SG' | 'CA' | 'AU';
+export type CountryCode = 'IN' | 'US' | 'GB' | 'AE';
 
 export type Preferences = {
   name: string;
@@ -21,12 +21,6 @@ export const COUNTRIES: { code: CountryCode; label: string; native: string }[] =
   { code: 'US', label: 'USA', native: 'US' },
   { code: 'GB', label: 'UK', native: 'GB' },
   { code: 'AE', label: 'UAE', native: 'AE' },
-  { code: 'SA', label: 'Saudi Arabia', native: 'SA' },
-  { code: 'QA', label: 'Qatar', native: 'QA' },
-  { code: 'MY', label: 'Malaysia', native: 'MY' },
-  { code: 'SG', label: 'Singapore', native: 'SG' },
-  { code: 'CA', label: 'Canada', native: 'CA' },
-  { code: 'AU', label: 'Australia', native: 'AU' },
 ];
 
 export const DEFAULT_COUNTRY: CountryCode = 'IN';

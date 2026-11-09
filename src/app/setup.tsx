@@ -21,7 +21,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AmbientBackdrop } from '@/components/backdrops/ambient-backdrop';
+import { SoftGlow } from '@/components/backdrops/soft-glow';
 import { PressableScale } from '@/components/pressable-scale';
 import { Button } from '@/components/ui';
 import { control, radius, spacing, type } from '@/constants/tokens';
@@ -34,7 +34,7 @@ import {
   type CountryCode,
   type LanguageCode,
 } from '@/state/preferences';
-import { type ThemeColors, usePalette, useThemedColors, useThemedStyles } from '@/theme';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 
 function deviceCountry(): CountryCode {
@@ -62,9 +62,6 @@ export default function SetupScreen() {
   const [focused, setFocused] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(false);
-  // Setup renders for both brand-new installs (default look) and returning
-  // users who re-opened it — both read the persisted palette.
-  const themeId = usePalette().id;
 
   const heroOpacity = useSharedValue(0);
   const heroY = useSharedValue(20);
@@ -143,7 +140,8 @@ export default function SetupScreen() {
 
   return (
     <View style={styles.root}>
-      <AmbientBackdrop palette={themeId} dim />
+      <SoftGlow style={styles.glowA} duration={15_000} intensity={0.2} />
+      <SoftGlow style={styles.glowB} duration={19_000} intensity={0.16} />
 
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <KeyboardAvoidingView
@@ -272,6 +270,18 @@ const stylesFactory = (c: ThemeColors) =>
     backgroundColor: c.bg,
     overflow: 'hidden',
   },
+  glowA: {
+    width: 360,
+    height: 360,
+    top: -70,
+    right: -170,
+  },
+  glowB: {
+    width: 320,
+    height: 320,
+    bottom: -40,
+    left: -170,
+  },
   safe: {
     flex: 1,
   },
@@ -381,6 +391,13 @@ const stylesFactory = (c: ThemeColors) =>
   },
   cta: {
     maxWidth: 420,
+    height: 58,
+    borderRadius: radius.md,
+    shadowColor: c.accent,
+    shadowOpacity: 0.3,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 10,
   },
   saveError: {
     ...type.bodySm,
