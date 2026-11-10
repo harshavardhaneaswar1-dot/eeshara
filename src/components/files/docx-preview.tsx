@@ -1,0 +1,376 @@
+import { Image } from 'expo-image';
+import {
+  FlatList,
+  ScrollView,
+  StyleSheet,
+  Text,
+  type TextStyle,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+
+import { fonts, radius, spacing, type } from '@/constants/tokens';
+import {
+  type DocxBlock,
+  type DocxDocument,
+  type DocxImageBlock,
+  type DocxParagraphBlock,
+  type DocxParagraphRole,
+  type DocxRun,
+  type DocxTableBlock,
+} from '@/state/docx';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
+
+const HEADING_SIZES = [0, 24, 21, 18, 16, 15, 14];
+const HEADING_LINE_HEIGHTS = [0, 30, 27, 24, 22, 21, 20];
+const HEADING_TOP_MARGINS = [0, 20, 16, 14, 12, 10, 8];
+const MAX_IMAGE_HEIGHT = 420;
+const TABLE_CELL_WIDTH = 150;
+
+function headingLevel(role: DocxParagraphRole): number {
+  if (!role.startsWith('heading')) return 0;
+  const level = Number(role.slice('heading'.length));
+  return Number.isFinite(level) ? Math.min(Math.max(level, 1), 6) : 0;
+}
+
+function channel(value: number): number {
+  return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+}
+
+function luminance(hex: string): number {
+  const value = hex.replace('#', '');
+  if (value.length !== 6) return 0.5;
+  const red = parseInt(value.slice(0, 2), 16) / 255;
+  const green = parseInt(value.slice(2, 4), 16) / 255;
+  const blue = parseInt(value.slice(4, 6), 16) / 255;
+  if (![red, green, blue].every(Number.isFinite)) return 0.5;
+  return 0.2126 * channel(red) + 0.7152 * channel(green) + 0.0722 * channel(blue);
+}
+
+/**
+ * Word documents commonly hard-code black or white text. On the app's dark
+ * palette that would disappear, so near-black-on-dark and near-white-on-light
+ * fall back to the themed text color while keeping intentional accent colors.
+ */
+function readableColor(color: string, colors: ThemeColors): string {
+  const normalized = color.replace('#', '').toUpperCase();
+  if (!/^[0-9A-F]{6}$/.test(normalized)) return colors.text;
+
+  const textLuminance = luminance(normalized);
+  const backgroundLuminance = luminance(colors.bg);
+  if (backgroundLuminance < 0.4 && textLuminance < 0.35) return colors.text;
+  if (backgroundLuminance >= 0.4 && textLuminance > 0.7) return colors.text;
+  return `#${normalized}`;
+}
+
+/**
+ * Native renderer for a parsed `.docx`. Blocks are virtualised because real
+ * documents (class notes, syllabi) commonly run to hundreds of paragraphs.
+ */
+export function DocxPreview({ doc }: { doc: DocxDocument }) {
+  const colors = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
+  const { fontScale, width } = useWindowDimensions();
+
+  const scale = Math.min(Math.max(fontScale, 1), 1.6);
+  const bodySize = 15 * scale;
+  const bodyLineHeight = 24 * scale;
+  const contentWidth = Math.max(200, width - spacing.lg * 2);
+
+  const runStyle = (run: DocxRun, allowSize: boolean): TextStyle => {
+    const style: TextStyle = {};
+
+    if (run.bold) style.fontFamily = fonts.bodyBold;
+    else if (run.italic) style.fontFamily = fonts.bodyItalic;
+    if (run.code && !run.bold && !run.italic) style.fontFamily = fonts.mono;
+
+    const decorations: string[] = [];
+    if (run.underline) decorations.push('underline');
+    if (run.strike) decorations.push('line-through');
+    if (run.link) decorations.push('underline');
+    if (decorations.length > 0) {
+      style.textDecorationLine = decorations.join(' ') as TextStyle['textDecorationLine'];
+    }
+
+    if (run.link) style.color = colors.accent;
+    else if (run.color) style.color = readableColor(run.color, colors);
+
+    if (run.highlight) style.backgroundColor = run.highlight;
+
+    if (allowSize && run.size) {
+      const factor = Math.min(Math.max(run.size / 11, 0.8), 1.6);
+      if (Math.abs(factor - 1) > 0.04) {
+        style.fontSize = bodySize * factor;
+        style.lineHeight = bodyLineHeight * factor;
+      }
+    }
+
+    return style;
+  };
+
+  const renderRuns = (block: DocxParagraphBlock, allowSize: boolean) =>
+    block.runs.map((run, index) => (
+      <Text key={index} allowFontScaling={false} style={runStyle(run, allowSize)}>
+        {run.text}
+      </Text>
+    ));
+
+  const renderParagraph = (block: DocxParagraphBlock) => {
+    const level = headingLevel(block.role);
+    const hasText = block.runs.some((run) => run.text.length > 0);
+
+    if (!hasText && !block.marker) {
+      return <View style={{ height: 10 * scale }} />;
+    }
+
+    const marginTop = block.spaceBefore ?? (level ? HEADING_TOP_MARGINS[level] * scale : 0);
+    const marginBottom =
+      block.spaceAfter ?? (level ? 8 * scale : block.marker ? 6 * scale : 10 * scale);
+
+    const textStyle: TextStyle = level
+      ? {
+          fontFamily: fonts.bodyBold,
+          color: colors.text,
+          fontSize: HEADING_SIZES[level] * scale,
+          lineHeight: HEADING_LINE_HEIGHTS[level] * scale,
+          textAlign: block.align ?? 'left',
+        }
+      : {
+          ...type.body,
+          color: colors.text,
+          fontSize: bodySize,
+          lineHeight: bodyLineHeight,
+          textAlign: block.align ?? 'left',
+        };
+
+    if (block.role === 'quote') {
+      textStyle.fontFamily = fonts.bodyItalic;
+      textStyle.color = colors.textSecondary;
+    }
+
+    if (!level && !block.marker && block.indent) {
+      textStyle.marginLeft = block.indent * scale;
+    }
+
+    if (block.marker) {
+      return (
+        <View
+          style={[
+            styles.listRow,
+            {
+              marginTop,
+              marginBottom,
+              paddingLeft: Math.min((block.level ?? 0) * 18, 72) * scale,
+            },
+          ]}>
+          <Text
+            allowFontScaling={false}
+            style={[
+              styles.listMarker,
+              {
+                width: 22 * scale,
+                fontSize: bodySize,
+                lineHeight: bodyLineHeight,
+              },
+            ]}>
+            {block.marker}
+          </Text>
+          <Text selectable allowFontScaling={false} style={[textStyle, styles.listText]}>
+            {renderRuns(block, true)}
+          </Text>
+        </View>
+      );
+    }
+
+    const body = hasText ? (
+      <Text selectable allowFontScaling={false} style={textStyle}>
+        {renderRuns(block, level === 0)}
+      </Text>
+    ) : null;
+
+    return (
+      <View style={{ marginTop, marginBottom }}>
+        {block.role === 'quote' ? <View style={styles.quote}>{body}</View> : body}
+      </View>
+    );
+  };
+
+  const renderTable = (block: DocxTableBlock) => {
+    const columns = Math.max(1, ...block.rows.map((row) => row.length));
+    const cellWidth = TABLE_CELL_WIDTH * scale;
+
+    return (
+      <View style={styles.tableSection}>
+        <ScrollView horizontal showsHorizontalScrollIndicator>
+          <View style={[styles.table, { width: columns * cellWidth }]}>
+            {block.rows.map((row, rowIndex) => {
+              const isHeader = block.header && rowIndex === 0;
+              return (
+                <View
+                  key={rowIndex}
+                  style={[styles.tableRow, rowIndex % 2 === 1 && styles.tableRowAlt]}>
+                  {Array.from({ length: columns }, (_, columnIndex) => (
+                    <View
+                      key={columnIndex}
+                      style={[
+                        styles.tableCell,
+                        { width: cellWidth },
+                        isHeader && styles.tableHeaderCell,
+                      ]}>
+                      <Text
+                        selectable
+                        allowFontScaling={false}
+                        style={[
+                          styles.tableCellText,
+                          { fontSize: 12 * scale, lineHeight: 17 * scale },
+                          isHeader && styles.tableHeaderText,
+                        ]}>
+                        {row[columnIndex] ?? ''}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              );
+            })}
+          </View>
+        </ScrollView>
+      </View>
+    );
+  };
+
+  const renderImage = (block: DocxImageBlock) => {
+    const naturalWidth = block.width > 0 ? block.width : contentWidth;
+    const naturalHeight = block.height > 0 ? block.height : naturalWidth * 0.66;
+    const ratio = naturalHeight > 0 ? naturalWidth / naturalHeight : 1.5;
+
+    let imageWidth = Math.min(contentWidth, naturalWidth);
+    let imageHeight = imageWidth / ratio;
+    if (imageHeight > MAX_IMAGE_HEIGHT) {
+      imageHeight = MAX_IMAGE_HEIGHT;
+      imageWidth = imageHeight * ratio;
+    }
+
+    return (
+      <View style={styles.imageSection}>
+        <Image
+          source={{ uri: block.uri }}
+          style={{ width: imageWidth, height: imageHeight, borderRadius: radius.sm }}
+          contentFit="contain"
+          accessibilityLabel={block.alt ?? 'Document image'}
+        />
+      </View>
+    );
+  };
+
+  const renderBlock = ({ item }: { item: DocxBlock }) => {
+    if (item.type === 'paragraph') return renderParagraph(item);
+    if (item.type === 'table') return renderTable(item);
+    return renderImage(item);
+  };
+
+  const footer =
+    doc.truncated || doc.skippedImages > 0 ? (
+      <View style={styles.footer}>
+        {doc.truncated ? (
+          <Text allowFontScaling={false} style={styles.note}>
+            Only the first part of this document is shown.
+          </Text>
+        ) : null}
+        {doc.skippedImages > 0 ? (
+          <Text allowFontScaling={false} style={styles.note}>
+            {doc.skippedImages === 1
+              ? '1 image could not be shown.'
+              : `${doc.skippedImages} images could not be shown.`}
+          </Text>
+        ) : null}
+      </View>
+    ) : null;
+
+  return (
+    <FlatList
+      data={doc.blocks}
+      keyExtractor={(_, index) => String(index)}
+      renderItem={renderBlock}
+      style={styles.scroll}
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
+      initialNumToRender={20}
+      maxToRenderPerBatch={16}
+      windowSize={9}
+      ListFooterComponent={footer}
+    />
+  );
+}
+
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
+  scroll: {
+    flex: 1,
+  },
+  content: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xxl,
+  },
+  listRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  listMarker: {
+    color: c.textSecondary,
+    textAlign: 'right',
+    paddingRight: spacing.xs,
+  },
+  listText: {
+    flex: 1,
+  },
+  quote: {
+    borderLeftWidth: 3,
+    borderLeftColor: c.accentBorder,
+    paddingLeft: spacing.md,
+  },
+  tableSection: {
+    marginVertical: spacing.md,
+  },
+  table: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.hairlineSoft,
+    borderRadius: radius.sm,
+    overflow: 'hidden',
+  },
+  tableRow: {
+    flexDirection: 'row',
+  },
+  tableRowAlt: {
+    backgroundColor: c.glassWeak,
+  },
+  tableCell: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: c.hairlineSoft,
+  },
+  tableHeaderCell: {
+    backgroundColor: c.surfaceRaised,
+  },
+  tableCellText: {
+    color: c.text,
+  },
+  tableHeaderText: {
+    fontFamily: fonts.bodySemiBold,
+    color: c.text,
+  },
+  imageSection: {
+    alignItems: 'center',
+    marginVertical: spacing.md,
+  },
+  footer: {
+    gap: spacing.xs,
+    paddingTop: spacing.lg,
+  },
+  note: {
+    ...type.bodySm,
+    color: c.textSecondary,
+    textAlign: 'center',
+  },
+});

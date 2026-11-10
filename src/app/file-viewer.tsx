@@ -22,17 +22,20 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as XLSX from 'xlsx';
 
+import { DocxPreview } from '@/components/files/docx-preview';
 import { fileKindLabel, visualFor } from '@/components/files/file-meta';
 import { FileLoadingSkeleton } from '@/components/files/file-loading-skeleton';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { overlay, radius, spacing, type } from '@/constants/tokens';
+import { parseDocx, type DocxDocument } from '@/state/docx';
 import { fileExtension, fileKind, isPreviewableKind } from '@/state/recent-files';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;
 const MAX_SHEET_BYTES = 20 * 1024 * 1024;
+const MAX_DOCX_BYTES = 15 * 1024 * 1024;
 const MAX_ROWS = 200;
 const MAX_COLS = 24;
 const CELL_WIDTH = 112;
@@ -275,8 +278,9 @@ export default function FileViewerScreen() {
   const size = Number(firstParam(params.size)) || 0;
   const modifiedAt = Number(firstParam(params.modifiedAt)) || 0;
   const kind = fileKind(name, mimeType);
-  const canPreview = isPreviewableKind(kind);
   const extension = fileExtension(name).toUpperCase();
+  const isDocx = kind === 'word' && extension === 'DOCX';
+  const canPreview = isPreviewableKind(kind) || isDocx;
 
   const [status, setStatus] = useState<Status>(
     uri ? (canPreview && kind !== 'image' ? 'loading' : 'ready') : 'error',
@@ -285,6 +289,7 @@ export default function FileViewerScreen() {
   const [text, setText] = useState('');
   const [sheets, setSheets] = useState<SheetPreview[]>([]);
   const [activeSheet, setActiveSheet] = useState(0);
+  const [doc, setDoc] = useState<DocxDocument | null>(null);
   const [retryToken, setRetryToken] = useState(0);
 
   // PDF controls
@@ -305,7 +310,7 @@ export default function FileViewerScreen() {
   const announcedStatus = useRef<Status | null>(null);
 
   useEffect(() => {
-    // Only PDF, sheets and text have an in-app reader. Everything else is
+    // PDF, Word, sheets and text have an in-app reader. Everything else is
     // handed to the system viewer instead of being decoded as text.
     if (!uri || !canPreview || kind === 'pdf') return;
 
@@ -321,6 +326,16 @@ export default function FileViewerScreen() {
           const content = await file.text();
           if (!cancelled) {
             setText(content);
+            setStatus('ready');
+          }
+        } else if (isDocx) {
+          if (size > MAX_DOCX_BYTES) {
+            throw new Error('This document is too large to preview (limit 15 MB).');
+          }
+          const bytes = await file.bytes();
+          const parsed = parseDocx(bytes);
+          if (!cancelled) {
+            setDoc(parsed);
             setStatus('ready');
           }
         } else {
@@ -349,7 +364,7 @@ export default function FileViewerScreen() {
     return () => {
       cancelled = true;
     };
-  }, [canPreview, uri, kind, size, retryToken]);
+  }, [canPreview, uri, kind, isDocx, size, retryToken]);
 
   // The skeleton and error card are silent to a screen reader on their own.
   // Announce each state transition once so opening a file is never a black box.
@@ -374,6 +389,14 @@ export default function FileViewerScreen() {
       hasContent: trimmed.length > 0,
     };
   }, [text]);
+
+  const docHasContent = useMemo(
+    () =>
+      !!doc &&
+      (doc.plainText.trim().length > 0 ||
+        doc.blocks.some((block) => block.type === 'image')),
+    [doc],
+  );
 
   const textSearch = useMemo<TextSearch>(() => {
     const needle = searchOpen ? deferredQuery.trim().toLowerCase() : '';
@@ -417,10 +440,13 @@ export default function FileViewerScreen() {
     if (kind === 'text' && textStats.words > 0) {
       parts.push(`${textStats.words.toLocaleString()} words`);
     }
+    if (isDocx && doc && doc.wordCount > 0) {
+      parts.push(`${doc.wordCount.toLocaleString()} words`);
+    }
     parts.push(formatSize(size));
 
     return parts.filter(Boolean).join(' · ');
-  }, [kind, mimeType, name, sheets.length, size, textStats.words, totalPages]);
+  }, [doc, isDocx, kind, mimeType, name, sheets.length, size, textStats.words, totalPages]);
 
   const reload = () => {
     setErrorMessage('');
@@ -485,13 +511,15 @@ export default function FileViewerScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uri, canPreview]);
 
-  const handleCopyText = async () => {
-    if (!text) return;
-    await Clipboard.setStringAsync(text);
+  const copyToClipboard = async (content: string) => {
+    if (!content) return;
+    await Clipboard.setStringAsync(content);
     setCopied(true);
     AccessibilityInfo.announceForAccessibility('Text copied to clipboard');
     setTimeout(() => setCopied(false), 2000);
   };
+
+  const handleCopyText = () => copyToClipboard(text);
 
   const handleUnlockPassword = () => {
     setPassword(passwordInput);
@@ -544,8 +572,8 @@ export default function FileViewerScreen() {
         }
       />
 
-      {status === 'loading' && (kind === 'text' || kind === 'sheet') && (
-        <FileLoadingSkeleton kind={kind} />
+      {status === 'loading' && (kind === 'text' || kind === 'sheet' || isDocx) && (
+        <FileLoadingSkeleton kind={kind === 'sheet' ? 'sheet' : 'text'} />
       )}
 
       {status === 'error' && (
@@ -810,6 +838,52 @@ export default function FileViewerScreen() {
         )
       )}
 
+      {status === 'ready' && isDocx && doc && (
+        docHasContent ? (
+          <View style={styles.textContainer}>
+            <DocxPreview doc={doc} />
+            <View style={styles.textFooter}>
+              <Text numberOfLines={1} style={styles.textStats}>
+                {doc.wordCount.toLocaleString()} words
+                {doc.blocks.length > 0
+                  ? ` · ${doc.blocks.length.toLocaleString()} elements`
+                  : ''}
+              </Text>
+              <PressableScale
+                onPress={() => void copyToClipboard(doc.plainText)}
+                style={styles.copyButton}
+                accessibilityRole="button"
+                accessibilityLabel={`Copy all text, ${doc.wordCount.toLocaleString()} words`}>
+                <SymbolView
+                  name={{
+                    ios: copied ? 'checkmark' : 'doc.on.doc',
+                    android: copied ? 'check' : 'content_copy',
+                    web: copied ? 'check' : 'content_copy',
+                  }}
+                  size={16}
+                  tintColor={copied ? tc.success : tc.text}
+                />
+                <Text
+                  style={[styles.copyButtonText, copied && styles.copyButtonTextSuccess]}
+                  accessibilityLiveRegion="polite">
+                  {copied ? 'Copied' : 'Copy all'}
+                </Text>
+              </PressableScale>
+            </View>
+          </View>
+        ) : (
+          <View style={styles.center}>
+            <EmptyBlock
+              icon={{ ios: 'doc.text', android: 'description', web: 'description' }}
+              title="This document is empty"
+              body="There is nothing to read here. Reload it after saving content, or share the file as-is."
+              actionLabel="Reload"
+              onAction={reload}
+            />
+          </View>
+        )
+      )}
+
       {status === 'ready' && kind === 'sheet' && active && (
         <View style={styles.sheetBody}>
           {sheets.length > 1 && (
@@ -870,7 +944,7 @@ export default function FileViewerScreen() {
             {fileKindLabel(name, mimeType)}
           </Text>
           <Text style={styles.previewBody}>
-            Eeshara reads PDFs, spreadsheets, text and images in the app.{' '}
+            Eeshara opens PDFs, .docx documents, spreadsheets, text and images in the app.{' '}
             {extension ? `${extension} files` : 'This file type'} open in another app.
           </Text>
           <View style={styles.previewActions}>
