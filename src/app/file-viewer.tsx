@@ -1290,6 +1290,9 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   sheetTabsScroll: {
     height: 52,
+    // ScrollView defaults to flexGrow: 1. Without this the tab strip claims
+    // half the screen and pushes the grid to the bottom.
+    flexGrow: 0,
     flexShrink: 0,
   },
   sheetTabs: {
