@@ -39,7 +39,27 @@ export type ThemeId =
   | 'mint'
   | 'platinum'
   | 'forest'
-  | 'espresso';
+  | 'espresso'
+  | 'oldbrass'
+  | 'ambernoir'
+  | 'oxblood'
+  | 'burgundy'
+  | 'tourmaline'
+  | 'terracotta'
+  | 'olive'
+  | 'jade'
+  | 'celadon'
+  | 'peacock'
+  | 'malachite'
+  | 'porcelain'
+  | 'onyx'
+  | 'gunmetal'
+  | 'prussian'
+  | 'ember'
+  | 'cashmere'
+  | 'pewter'
+  | 'obsidian'
+  | 'mauve';
 
 /**
  * Widens the `as const` literal types from tokens.ts so palettes built from
@@ -270,6 +290,129 @@ export const THEMES: Record<ThemeId, Palette> = {
     { bg: '#171009', accent: '#D6B08C', ink: '#221408', ambient: '#8A5A2B', secondary: '#E8C9A8' },
     ['#2A1A0C', '#3A240F'],
   ),
+  // -- The 2026 premium expansion. Same five-seed recipe; every accent was
+  // luminance-checked against its derived background (≥4.5:1) and every ink
+  // against its accent, so the frozen text/hairline roles stay safe.
+  oldbrass: palette(
+    'oldbrass',
+    'Old Brass',
+    { bg: '#161108', accent: '#D4AF37', ink: '#2E2504', ambient: '#6B4F12', secondary: '#A67C00' },
+    ['#241D0B', '#332812'],
+  ),
+  ambernoir: palette(
+    'ambernoir',
+    'Amber Noir',
+    { bg: '#12100A', accent: '#E8C766', ink: '#2B230A', ambient: '#584A1F', secondary: '#B48A3A' },
+    ['#1E1A0E', '#2A2512'],
+  ),
+  oxblood: palette(
+    'oxblood',
+    'Oxblood',
+    { bg: '#160807', accent: '#C96A64', ink: '#1F0805', ambient: '#5E201C', secondary: '#8B3A36' },
+    ['#250F0B', '#341811'],
+  ),
+  burgundy: palette(
+    'burgundy',
+    'Burgundy Silk',
+    { bg: '#160A10', accent: '#BE5F78', ink: '#1A050D', ambient: '#4A1A28', secondary: '#C0708E' },
+    ['#210F18', '#2E1622'],
+  ),
+  tourmaline: palette(
+    'tourmaline',
+    'Tourmaline',
+    { bg: '#160F14', accent: '#E572B4', ink: '#2A0F1F', ambient: '#571F3D', secondary: '#C0449B' },
+    ['#221620', '#2F1E2B'],
+  ),
+  terracotta: palette(
+    'terracotta',
+    'Terracotta',
+    { bg: '#171009', accent: '#D97D5B', ink: '#2B1409', ambient: '#5C3320', secondary: '#B4552E' },
+    ['#241609', '#322010'],
+  ),
+  olive: palette(
+    'olive',
+    'Olive Grove',
+    { bg: '#14170C', accent: '#9AAE5A', ink: '#232B0C', ambient: '#3E4A22', secondary: '#6F8F3A' },
+    ['#1F240F', '#2B3116'],
+  ),
+  jade: palette(
+    'jade',
+    'Imperial Jade',
+    { bg: '#0A1611', accent: '#1FA97C', ink: '#03251A', ambient: '#0F4A33', secondary: '#34D399' },
+    ['#12241C', '#1A3128'],
+  ),
+  celadon: palette(
+    'celadon',
+    'Celadon',
+    { bg: '#111512', accent: '#A9D6BC', ink: '#1E2E23', ambient: '#39523F', secondary: '#7AB89A' },
+    ['#1B241E', '#262F29'],
+  ),
+  peacock: palette(
+    'peacock',
+    'Peacock',
+    { bg: '#0B1516', accent: '#1098AD', ink: '#062A30', ambient: '#0F4954', secondary: '#22D3EE' },
+    ['#122325', '#1A2F31'],
+  ),
+  malachite: palette(
+    'malachite',
+    'Malachite',
+    { bg: '#0D1510', accent: '#2FD574', ink: '#052E14', ambient: '#145A2E', secondary: '#4ADE80' },
+    ['#14241B', '#1D3025'],
+  ),
+  porcelain: palette(
+    'porcelain',
+    'Porcelain',
+    { bg: '#121110', accent: '#F4EFEA', ink: '#262320', ambient: '#45423C', secondary: '#C9C4BA' },
+    ['#1E1C1A', '#292624'],
+  ),
+  onyx: palette(
+    'onyx',
+    'Warm Onyx',
+    { bg: '#111110', accent: '#D8D5CD', ink: '#26241F', ambient: '#3B3934', secondary: '#A8A49A' },
+    ['#1B1B19', '#252422'],
+  ),
+  gunmetal: palette(
+    'gunmetal',
+    'Gunmetal',
+    { bg: '#101418', accent: '#8F9BA6', ink: '#131820', ambient: '#2A323D', secondary: '#5B6773' },
+    ['#171E24', '#202A32'],
+  ),
+  prussian: palette(
+    'prussian',
+    'Prussian Blue',
+    { bg: '#0F1218', accent: '#5B7FB4', ink: '#0C1220', ambient: '#1E2E45', secondary: '#8FA8CC' },
+    ['#171E2C', '#20293A'],
+  ),
+  ember: palette(
+    'ember',
+    'Ember Noir',
+    { bg: '#160C08', accent: '#F4653A', ink: '#2B0F04', ambient: '#5C2412', secondary: '#FFA35C' },
+    ['#22120B', '#2F1B0F'],
+  ),
+  cashmere: palette(
+    'cashmere',
+    'Cashmere',
+    { bg: '#141110', accent: '#C9BEB0', ink: '#26211D', ambient: '#3F3831', secondary: '#9C9184' },
+    ['#1F1B18', '#2B2621'],
+  ),
+  pewter: palette(
+    'pewter',
+    'Pewter',
+    { bg: '#121315', accent: '#A7A9AC', ink: '#1F2022', ambient: '#33353A', secondary: '#7E8085' },
+    ['#1B1D20', '#25282C'],
+  ),
+  obsidian: palette(
+    'obsidian',
+    'Obsidian White',
+    { bg: '#0B0B0C', accent: '#EDEDED', ink: '#1C1C1E', ambient: '#2E2E30', secondary: '#B8B8B8' },
+    ['#131315', '#1B1B1E'],
+  ),
+  mauve: palette(
+    'mauve',
+    'Purple Reign',
+    { bg: '#120F18', accent: '#B39DDB', ink: '#1E1830', ambient: '#352C4E', secondary: '#D1B8F7' },
+    ['#1B1726', '#251F34'],
+  ),
 };
 
 export const DEFAULT_THEME: ThemeId = 'aurora';
@@ -294,27 +437,9 @@ function access(p: Palette): ThemeAccess {
   return { ...colors, id, label, fade, gradients, shadow, overlay };
 }
 
-export const THEME_ACCESS: Record<ThemeId, ThemeAccess> = {
-  aurora: access(THEMES.aurora),
-  violet: access(THEMES.violet),
-  sunset: access(THEMES.sunset),
-  emerald: access(THEMES.emerald),
-  neon: access(THEMES.neon),
-  orchid: access(THEMES.orchid),
-  gold: access(THEMES.gold),
-  ocean: access(THEMES.ocean),
-  lime: access(THEMES.lime),
-  amethyst: access(THEMES.amethyst),
-  sapphire: access(THEMES.sapphire),
-  ruby: access(THEMES.ruby),
-  rosegold: access(THEMES.rosegold),
-  champagne: access(THEMES.champagne),
-  copper: access(THEMES.copper),
-  mint: access(THEMES.mint),
-  platinum: access(THEMES.platinum),
-  forest: access(THEMES.forest),
-  espresso: access(THEMES.espresso),
-};
+export const THEME_ACCESS: Record<ThemeId, ThemeAccess> = Object.fromEntries(
+  (Object.entries(THEMES) as [ThemeId, Palette][]).map(([id, p]) => [id, access(p)]),
+) as Record<ThemeId, ThemeAccess>;
 
 /** Picker order: matches `BACKDROP_PALETTES`, Aurora (the shipped look) first. */
 export const THEME_LIST: readonly Palette[] = [
@@ -337,6 +462,40 @@ export const THEME_LIST: readonly Palette[] = [
   THEMES.platinum,
   THEMES.forest,
   THEMES.espresso,
+  // 2026 premium expansion — same order as the seed table above.
+  THEMES.oldbrass,
+  THEMES.ambernoir,
+  THEMES.oxblood,
+  THEMES.burgundy,
+  THEMES.tourmaline,
+  THEMES.terracotta,
+  THEMES.olive,
+  THEMES.jade,
+  THEMES.celadon,
+  THEMES.peacock,
+  THEMES.malachite,
+  THEMES.porcelain,
+  THEMES.onyx,
+  THEMES.gunmetal,
+  THEMES.prussian,
+  THEMES.ember,
+  THEMES.cashmere,
+  THEMES.pewter,
+  THEMES.obsidian,
+  THEMES.mauve,
+];
+
+/**
+ * The six looks surfaced directly on the Settings Appearance card. Everything
+ * else lives behind "More themes" (`/appearance`), which lists every palette.
+ */
+export const FEATURED_THEME_IDS: readonly ThemeId[] = [
+  'copper',
+  'aurora',
+  'gold',
+  'lime',
+  'platinum',
+  'champagne',
 ];
 
 function isThemeId(value: string): value is ThemeId {

@@ -231,6 +231,7 @@ function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
                   <Stack.Screen name="file-viewer" options={stacked()} />
                   {/* Every hierarchy page: a card over the current page. */}
                   <Stack.Screen name="settings" options={stacked()} />
+                  <Stack.Screen name="appearance" options={stacked()} />
                   <Stack.Screen name="stats" options={stacked()} />
                   <Stack.Screen name="artist" options={stacked()} />
                   <Stack.Screen name="playlist" options={stacked()} />

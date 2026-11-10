@@ -2,6 +2,7 @@ import Constants from 'expo-constants';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useIsFocused } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
+import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
 import {
     BackHandler,
@@ -62,7 +63,7 @@ import {
     useThemedColors,
     useThemedStyles,
 } from '@/theme';
-import { THEME_LIST, type Palette } from '@/theme/palettes';
+import { FEATURED_THEME_IDS, THEMES, THEME_LIST, type Palette } from '@/theme/palettes';
 
 export default function SettingsScreen() {
   const tc = useThemedColors();
@@ -393,25 +394,51 @@ export default function SettingsScreen() {
             style={styles.languageGrid}
             accessibilityRole="radiogroup"
             accessibilityLabel="Accent colour">
-            {THEME_LIST.map((item) => (
-              <PressableScale
-                key={item.id}
-                onPress={() => changeTheme(item)}
-                style={[
-                  styles.languageCard,
-                  themeId === item.id && styles.languageCardActive,
-                ]}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: themeId === item.id }}>
-                <LinearGradient
-                  colors={item.swatch}
-                  start={{ x: 0, y: 0.5 }}
-                  end={{ x: 1, y: 0.5 }}
-                  style={styles.themeSwatch}
+            {FEATURED_THEME_IDS.map((id) => {
+              const item = THEMES[id];
+              return (
+                <PressableScale
+                  key={item.id}
+                  onPress={() => changeTheme(item)}
+                  style={[
+                    styles.languageCard,
+                    themeId === item.id && styles.languageCardActive,
+                  ]}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: themeId === item.id }}>
+                  <LinearGradient
+                    colors={item.swatch}
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
+                    style={styles.themeSwatch}
+                  />
+                  <Text style={styles.languageLabel}>{item.label}</Text>
+                </PressableScale>
+              );
+            })}
+            <PressableScale
+              onPress={() => router.push('/appearance')}
+              style={[
+                styles.languageCard,
+                !FEATURED_THEME_IDS.includes(themeId) && styles.languageCardActive,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`More themes — ${THEME_LIST.length} colours`}>
+              <View style={[styles.themeSwatch, styles.moreSwatch]}>
+                <SymbolView
+                  name="paintpalette.fill"
+                  size={14}
+                  weight="semibold"
+                  tintColor={tc.accent}
                 />
-                <Text style={styles.languageLabel}>{item.label}</Text>
-              </PressableScale>
-            ))}
+              </View>
+              <Text style={styles.languageLabel}>More themes</Text>
+              <Text style={styles.moreCount}>
+                {FEATURED_THEME_IDS.includes(themeId)
+                  ? `${THEME_LIST.length} colours`
+                  : `${THEMES[themeId].label} active`}
+              </Text>
+            </PressableScale>
           </View>
           <Text style={styles.hint}>
             Recolours buttons, the player glow and the tab tint. Dark surfaces stay dark.
@@ -653,6 +680,16 @@ const stylesFactory = (c: ThemeColors) =>
     borderRadius: radius.xs,
     marginBottom: spacing.sm,
     alignSelf: 'stretch',
+  },
+  moreSwatch: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: c.accentSoft,
+  },
+  moreCount: {
+    ...type.bodySm,
+    color: c.textSecondary,
+    marginTop: 1,
   },
   save: {
     minHeight: control.md,
