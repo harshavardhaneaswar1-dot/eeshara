@@ -33,7 +33,7 @@ import {
 
 type LoadMode = 'initial' | 'refresh' | 'silent';
 
-type FilterKind = 'all' | 'pdf' | 'sheet' | 'text' | 'word' | 'slides' | 'other';
+type FilterKind = 'all' | 'docs' | 'xls' | 'pdf' | 'ppt';
 
 /** Order applied to the recent-files list. */
 export type FileSort = 'newest' | 'oldest' | 'az' | 'za';
@@ -69,34 +69,24 @@ const FILTERS: FilterOption[] = [
     icon: { ios: 'square.grid.2x2.fill', android: 'grid_view', web: 'grid_view' },
   },
   {
+    id: 'docs',
+    label: 'Docs',
+    icon: { ios: 'doc.fill', android: 'description', web: 'description' },
+  },
+  {
+    id: 'xls',
+    label: 'Xls',
+    icon: { ios: 'tablecells.fill', android: 'table_chart', web: 'table_chart' },
+  },
+  {
     id: 'pdf',
     label: 'PDF',
     icon: { ios: 'doc.richtext.fill', android: 'picture_as_pdf', web: 'picture_as_pdf' },
   },
   {
-    id: 'sheet',
-    label: 'Sheets',
-    icon: { ios: 'tablecells.fill', android: 'table_chart', web: 'table_chart' },
-  },
-  {
-    id: 'text',
-    label: 'Text',
-    icon: { ios: 'doc.text.fill', android: 'description', web: 'description' },
-  },
-  {
-    id: 'word',
-    label: 'Word',
-    icon: { ios: 'doc.fill', android: 'description', web: 'description' },
-  },
-  {
-    id: 'slides',
-    label: 'Slides',
+    id: 'ppt',
+    label: 'PPT',
     icon: { ios: 'rectangle.stack.fill', android: 'slideshow', web: 'slideshow' },
-  },
-  {
-    id: 'other',
-    label: 'Other',
-    icon: { ios: 'doc', android: 'insert_drive_file', web: 'insert_drive_file' },
   },
 ];
 
@@ -368,33 +358,52 @@ export function FilesTab({
   }, [files, onFilesChange]);
 
   // Per-kind counts for the filter badges.
+  // The app previews Docs/Xls/PDF/PPT; media, archives and unknown kinds
+  // can't render in-app, so they never reach the list — not even under All.
+  const supportedFiles = useMemo(
+    () =>
+      files.filter((file) => {
+        const kind = fileKind(file.name, file.mimeType);
+        return (
+          kind === 'word' ||
+          kind === 'text' ||
+          kind === 'sheet' ||
+          kind === 'pdf' ||
+          kind === 'slides'
+        );
+      }),
+    [files],
+  );
+
   const filterCounts = useMemo<Record<FilterKind, number>>(() => {
     const counts: Record<FilterKind, number> = {
-      all: files.length,
+      all: supportedFiles.length,
+      docs: 0,
+      xls: 0,
       pdf: 0,
-      sheet: 0,
-      text: 0,
-      word: 0,
-      slides: 0,
-      other: 0,
+      ppt: 0,
     };
-    for (const file of files) {
+    for (const file of supportedFiles) {
       const kind = fileKind(file.name, file.mimeType);
-      if (kind === 'image' || kind === 'audio' || kind === 'video' || kind === 'archive') {
-        continue;
-      }
-      counts[kind] += 1;
+      if (kind === 'word' || kind === 'text') counts.docs += 1;
+      else if (kind === 'sheet') counts.xls += 1;
+      else if (kind === 'pdf') counts.pdf += 1;
+      else counts.ppt += 1;
     }
     return counts;
-  }, [files]);
+  }, [supportedFiles]);
 
   // The subset that passes the active filter.
   const filteredFiles = useMemo(() => {
-    if (activeFilter === 'all') return files;
-    return files.filter(
-      (file) => fileKind(file.name, file.mimeType) === activeFilter,
-    );
-  }, [files, activeFilter]);
+    if (activeFilter === 'all') return supportedFiles;
+    return supportedFiles.filter((file) => {
+      const kind = fileKind(file.name, file.mimeType);
+      if (activeFilter === 'docs') return kind === 'word' || kind === 'text';
+      if (activeFilter === 'xls') return kind === 'sheet';
+      if (activeFilter === 'pdf') return kind === 'pdf';
+      return kind === 'slides';
+    });
+  }, [supportedFiles, activeFilter]);
 
   const sections = useMemo(() => {
     const sorted = sortFiles(filteredFiles, sort);

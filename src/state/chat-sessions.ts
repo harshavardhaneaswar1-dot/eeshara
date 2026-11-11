@@ -4,6 +4,13 @@ import type { ChatSource, ChatToolTrace } from '@/api/chat-ai';
 
 export type ChatRole = 'user' | 'bot';
 
+export type ChatSessionAttachment = {
+  uri: string;
+  name: string;
+  mimeType?: string | null;
+  size?: number;
+};
+
 export type ChatSessionMessage = {
   role: ChatRole;
   text: string;
@@ -13,6 +20,8 @@ export type ChatSessionMessage = {
   tools?: ChatToolTrace[];
   /** Web pages the reply used, rendered as source cards. */
   sources?: ChatSource[];
+  /** Files/images the user attached — rendered inside the same bubble. */
+  attachments?: ChatSessionAttachment[];
 };
 
 export type ChatSession = {
@@ -51,6 +60,12 @@ function isTrace(value: unknown): value is ChatToolTrace {
   );
 }
 
+function isMessageAttachment(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const attachment = value as Partial<ChatSessionAttachment>;
+  return typeof attachment.uri === 'string' && typeof attachment.name === 'string';
+}
+
 function isMessage(value: unknown): value is ChatSessionMessage {
   if (!value || typeof value !== 'object') return false;
   const message = value as Partial<ChatSessionMessage>;
@@ -61,7 +76,9 @@ function isMessage(value: unknown): value is ChatSessionMessage {
     (message.tools === undefined ||
       (Array.isArray(message.tools) && message.tools.every(isTrace))) &&
     (message.sources === undefined ||
-      (Array.isArray(message.sources) && message.sources.every(isSource)))
+      (Array.isArray(message.sources) && message.sources.every(isSource))) &&
+    (message.attachments === undefined ||
+      (Array.isArray(message.attachments) && message.attachments.every(isMessageAttachment)))
   );
 }
 

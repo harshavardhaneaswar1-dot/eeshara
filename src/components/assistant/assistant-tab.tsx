@@ -2,10 +2,12 @@ import * as Clipboard from 'expo-clipboard';
 import type { DocumentPickerAsset } from 'expo-document-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import * as WebBrowser from 'expo-web-browser';
 import {
+  memo,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -155,15 +157,19 @@ const CHAT_INPUT_LINE_HEIGHT = 22;
 const CHAT_INPUT_LINES = 4;
 const CHAT_INPUT_MAX_HEIGHT = CHAT_INPUT_LINE_HEIGHT * CHAT_INPUT_LINES + 20;
 
+/**
+ * Example prompts the composer's typewriter placeholder cycles through
+ * (translated from the 21st.dev liquid-glass PromptComposer).
+ */
+const COMPOSER_PROMPTS = [
+  'Play retro Ilaiyaraaja for a rainy evening…',
+  'Build me a 45-minute workout mix, Telugu bangers only…',
+  'Queue lo-fi beats for a late-night study session…',
+  'What is trending in Telugu indie right now?',
+];
+
 /** One pick can carry up to seven attachments. */
 const MAX_UPLOAD_FILES = 7;
-
-function formatFileSize(bytes?: number): string {
-  if (bytes == null) return '';
-  return bytes >= 1024 * 1024
-    ? ` · ${(bytes / (1024 * 1024)).toFixed(1)} MB`
-    : ` · ${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
 
 /** "https://www.example.com/page" → "example.com" for the reading status row. */
 function formatHost(url: string): string {
@@ -629,6 +635,28 @@ export function AssistantTab() {
   const [renameDraft, setRenameDraft] = useState('');
   const deferredHistoryQuery = useDeferredValue(historyQuery);
   const [draft, setDraft] = useState('');
+  // Glass composer focus ring + send-button breathing glow (translated from
+  // the 21st.dev liquid-glass PromptComposer).
+  const [composerFocused, setComposerFocused] = useState(false);
+  const composerMotion = useReducedMotion();
+  const focusGlow = useSharedValue(0);
+  const sendGlow = useSharedValue(0);
+  const focusGlowStyle = useAnimatedStyle(() => ({
+    opacity: focusGlow.value * 0.55,
+  }));
+  const sendGlowStyle = useAnimatedStyle(() => ({
+    opacity: sendGlow.value * 0.32,
+    transform: [{ scale: 1 + sendGlow.value * 0.1 }],
+  }));
+
+  const handleComposerFocus = () => {
+    setComposerFocused(true);
+    focusGlow.value = withTiming(1, { duration: 180 });
+  };
+  const handleComposerBlur = () => {
+    setComposerFocused(false);
+    focusGlow.value = withTiming(0, { duration: 240 });
+  };
   const [modelChoice, setModelChoice] = useState<ChatModelId>('auto');
   const [lastModel, setLastModel] = useState<ChatModelId | null>(null);
   const [apiKeys, setApiKeys] = useState<ProviderKeys | null>(null);
@@ -791,7 +819,9 @@ export function AssistantTab() {
     const firstUser = messages.find((message) => message.role === 'user');
     if (!firstUser) return;
     const derivedTitle =
-      firstUser.text.split('\n')[0].replace(/^📎\s*/, '').trim().slice(0, 44) || 'New chat';
+      firstUser.text.split('\n')[0].replace(/^📎\s*/, '').trim().slice(0, 44) ||
+      firstUser.attachments?.[0]?.name ||
+      'New chat';
     const title = renamedTitlesRef.current.get(activeSessionId) ?? derivedTitle;
 
     const timer = setTimeout(() => {
@@ -949,7 +979,10 @@ export function AssistantTab() {
       .map((message) => {
         const text =
           message.kind === 'notes' ? plainNotesReply(message.text) : message.text;
-        return `${message.role === 'user' ? 'You' : 'Eeshara'}: ${text}`;
+        const names = (message.attachments ?? []).map((file) => file.name).join(', ');
+        return `${message.role === 'user' ? 'You' : 'Eeshara'}: ${[names, text]
+          .filter(Boolean)
+          .join('\n')}`;
       })
       .join('\n\n');
     try {
@@ -1751,13 +1784,22 @@ export function AssistantTab() {
     }
     lastAttachmentsRef.current = prepared;
 
-    const attachmentMessages: ChatMessage[] = picked.map((file) => ({
-      role: 'user',
-      text: `📎 ${file.name}${formatFileSize(file.size)}`,
-    }));
+    // ChatGPT-style turn: attachments and the caption travel in ONE user
+    // message — images render as thumbnails, other files as name chips.
     const outgoing: ChatMessage[] = [
-      ...attachmentMessages,
-      ...(text ? [{ role: 'user' as const, text }] : []),
+      {
+        role: 'user' as const,
+        text,
+        attachments:
+          prepared.length > 0
+            ? prepared.map((file) => ({
+                uri: file.uri,
+                name: file.name,
+                mimeType: file.mimeType ?? null,
+                size: file.size,
+              }))
+            : undefined,
+      },
     ];
     const nextMessages = [...messages, ...outgoing];
     setMessages(nextMessages);
@@ -1823,6 +1865,23 @@ export function AssistantTab() {
     !voice.recording &&
     !voice.transcribing &&
     (draft.trim().length > 0 || pendingAttachments.length > 0);
+  // The send halo breathes only while there is something ready to send.
+  useEffect(() => {
+    if (composerMotion) {
+      sendGlow.value = 0;
+      return;
+    }
+    if (canSend) {
+      sendGlow.value = withRepeat(
+        withTiming(1, { duration: 1300, easing: Easing.inOut(Easing.quad) }),
+        -1,
+        true,
+      );
+    } else {
+      cancelAnimation(sendGlow);
+      sendGlow.value = withTiming(0, { duration: 180 });
+    }
+  }, [canSend, composerMotion, sendGlow]);
   const lastMessage = messages[messages.length - 1];
   const canRetryLast =
     !busy && lastMessage !== undefined && chatErrorDetail(lastMessage) !== null;
@@ -2047,6 +2106,16 @@ export function AssistantTab() {
                 const showActions = message.role === 'bot' && !isGreeting;
                 const notesParts =
                   message.kind === 'notes' ? splitNotesReply(message.text) : null;
+                // Combined user bubble: images become thumbnails, everything
+                // else renders as a name chip above the caption text.
+                const userAttachments =
+                  message.role === 'user' ? (message.attachments ?? []) : [];
+                const userImages = userAttachments.filter((file) =>
+                  (file.mimeType ?? '').startsWith('image/'),
+                );
+                const userFiles = userAttachments.filter(
+                  (file) => !(file.mimeType ?? '').startsWith('image/'),
+                );
                 const messageKey = `message-${index}`;
                 const speakingThis = speech.activeKey === messageKey;
                 const speechText =
@@ -2067,9 +2136,41 @@ export function AssistantTab() {
                         message.kind === 'notes' && styles.msgBubbleNotes,
                       ]}>
                       {message.role === 'user' ? (
-                        <Text selectable style={[styles.msgText, styles.msgTextUser]}>
-                          {message.text}
-                        </Text>
+                        <View style={styles.userContent}>
+                          {userImages.length > 0 && (
+                            <View style={styles.msgImages}>
+                              {userImages.map((image, imageIndex) => (
+                                <Image
+                                  key={`image-${index}-${imageIndex}`}
+                                  source={{ uri: image.uri }}
+                                  style={styles.msgImage}
+                                  contentFit="cover"
+                                />
+                              ))}
+                            </View>
+                          )}
+                          {userFiles.map((file, fileIndex) => (
+                            <View key={`file-${index}-${fileIndex}`} style={styles.msgFileChip}>
+                              <SymbolView
+                                name={{
+                                  ios: 'doc.fill',
+                                  android: 'description',
+                                  web: 'description',
+                                }}
+                                size={14}
+                                tintColor={tc.textSecondary}
+                              />
+                              <Text numberOfLines={1} style={styles.msgFileChipText}>
+                                {file.name}
+                              </Text>
+                            </View>
+                          ))}
+                          {message.text ? (
+                            <Text selectable style={[styles.msgText, styles.msgTextUser]}>
+                              {message.text}
+                            </Text>
+                          ) : null}
+                        </View>
                       ) : error ? (
                         <View style={styles.errorCard}>
                           <View style={styles.errorHead}>
@@ -2352,6 +2453,8 @@ export function AssistantTab() {
           )}
           <View style={styles.composer}>
             <View style={styles.composerField}>
+              <Animated.View style={[styles.composerFocusGlow, focusGlowStyle]} />
+              <View style={styles.fieldTopLight} pointerEvents="none" />
               <PressableScale
                 onPress={handleChatUpload}
                 haptic={false}
@@ -2369,19 +2472,26 @@ export function AssistantTab() {
                   tintColor={tc.textSecondary}
                 />
               </PressableScale>
-              <TextInput
-                style={[styles.chatInput, styles.input]}
-                value={draft}
-                onChangeText={setDraft}
-                placeholder="Ask anything, paste links…"
-                placeholderTextColor={tc.textSecondary}
-                accessibilityLabel="Chat message"
-                accessibilityHint="Ask for music or paste a link. Attach files with the upload button."
-                autoCorrect={false}
-                autoCapitalize="none"
-                spellCheck={false}
-                multiline
-              />
+              <View style={styles.inputWrap}>
+                <TextInput
+                  style={[styles.chatInput, styles.input]}
+                  value={draft}
+                  onChangeText={setDraft}
+                  placeholder={composerFocused || composerMotion ? 'Ask anything, paste links…' : ''}
+                  placeholderTextColor={tc.textSecondary}
+                  accessibilityLabel="Chat message"
+                  accessibilityHint="Ask for music or paste a link. Attach files with the upload button."
+                  autoCorrect={false}
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  multiline
+                  onFocus={handleComposerFocus}
+                  onBlur={handleComposerBlur}
+                />
+                {!composerFocused && draft.length === 0 && !composerMotion && (
+                  <TypingPlaceholder prompts={COMPOSER_PROMPTS} accent={tc.accent} />
+                )}
+              </View>
               {!IS_WEB && (
                 <PressableScale
                   onPress={() => void handleVoicePress()}
@@ -2432,11 +2542,18 @@ export function AssistantTab() {
               accessibilityRole="button"
               accessibilityLabel={busy ? 'Assistant is replying' : 'Send message'}
               accessibilityState={{ disabled: !canSend, busy }}>
-              <SymbolView
-                name={{ ios: 'arrow.up.circle.fill', android: 'send', web: 'send' }}
-                size={26}
-                tintColor={canSend ? tc.accentInk : tc.textSecondary}
-              />
+              <Animated.View style={[styles.sendHalo, sendGlowStyle]} pointerEvents="none" />
+              <View style={styles.composerSendFace}>
+                <LinearGradient
+                  colors={['rgba(255, 255, 255, 0.42)', 'rgba(255, 255, 255, 0.05)']}
+                  style={StyleSheet.absoluteFill}
+                />
+                <SymbolView
+                  name={{ ios: 'arrow.up.circle.fill', android: 'send', web: 'send' }}
+                  size={26}
+                  tintColor={canSend ? tc.accentInk : tc.textSecondary}
+                />
+              </View>
             </PressableScale>
           </View>
         </View>
@@ -2570,6 +2687,85 @@ export function AssistantTab() {
   );
 }
 
+/**
+ * The composer's typewriter placeholder: types an example prompt out, holds
+ * it, deletes it, and moves to the next — with a blinking accent caret.
+ * Translated from the 21st.dev liquid-glass PromptComposer. Mounted only
+ * while the field is empty and unfocused; reduced motion never mounts it and
+ * the static TextInput placeholder shows instead.
+ */
+const COMPOSER_TYPE_MS = 34;
+const COMPOSER_HOLD_MS = 2100;
+const COMPOSER_ERASE_MS = 14;
+const COMPOSER_ERASE_GAP_MS = 380;
+
+function TypingPlaceholderImpl({
+  prompts,
+  accent,
+}: {
+  prompts: string[];
+  accent: string;
+}) {
+  const styles = useThemedStyles(stylesFactory);
+  const [typed, setTyped] = useState('');
+  const caret = useSharedValue(1);
+  const caretStyle = useAnimatedStyle(() => ({ opacity: caret.value }));
+
+  useEffect(() => {
+    if (prompts.length === 0) return;
+    let index = 0;
+    let count = 0;
+    let deleting = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const tick = () => {
+      const full = prompts[index % prompts.length] ?? '';
+      if (!deleting) {
+        count += 1;
+        setTyped(full.slice(0, count));
+        if (count >= full.length) {
+          deleting = true;
+          timer = setTimeout(tick, COMPOSER_HOLD_MS);
+          return;
+        }
+        timer = setTimeout(tick, COMPOSER_TYPE_MS + Math.random() * 24);
+        return;
+      }
+      count = Math.max(0, count - 3);
+      setTyped(full.slice(0, count));
+      if (count === 0) {
+        deleting = false;
+        index += 1;
+        timer = setTimeout(tick, COMPOSER_ERASE_GAP_MS);
+        return;
+      }
+      timer = setTimeout(tick, COMPOSER_ERASE_MS);
+    };
+    timer = setTimeout(tick, 900);
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, [prompts]);
+
+  useEffect(() => {
+    // Shared values are mutable by design - the caret blink is a fire-and-
+    // forget loop started on mount.
+    // eslint-disable-next-line react-hooks/immutability
+    caret.value = withRepeat(withTiming(0, { duration: 850 }), -1, true);
+  }, [caret]);
+
+  return (
+    <View
+      style={styles.typingOverlay}
+      pointerEvents="none"
+      importantForAccessibility="no-hide-descendants">
+      <Text style={styles.typingText}>{typed}</Text>
+      <Animated.View style={[styles.typingCaret, { backgroundColor: accent }, caretStyle]} />
+    </View>
+  );
+}
+
+const TypingPlaceholder = memo(TypingPlaceholderImpl);
+
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
@@ -2656,6 +2852,41 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   msgTextUser: {
     color: c.text,
+  },
+  // Combined user bubble: attachments stack above the caption text.
+  userContent: {
+    gap: 8,
+  },
+  msgImages: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  msgImage: {
+    width: 96,
+    height: 96,
+    borderRadius: radius.md,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+    backgroundColor: c.glassWeak,
+  },
+  msgFileChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+    backgroundColor: c.glassWeak,
+  },
+  msgFileChipText: {
+    ...type.label,
+    color: c.text,
+    flexShrink: 1,
   },
   msgActions: {
     flexDirection: 'row',
@@ -2896,6 +3127,45 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     backgroundColor: c.surface,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
+    ...shadow.bubble,
+  },
+  composerFocusGlow: {
+    ...StyleSheet.absoluteFill,
+    borderRadius: radius.lg,
+    backgroundColor: c.accentSoft,
+  },
+  fieldTopLight: {
+    position: 'absolute',
+    top: 0,
+    left: spacing.md,
+    right: spacing.md,
+    height: 1,
+    borderRadius: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  inputWrap: {
+    flex: 1,
+  },
+  typingOverlay: {
+    ...StyleSheet.absoluteFill,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingTop: 10,
+    paddingBottom: 10,
+  },
+  typingText: {
+    flexShrink: 1,
+    fontSize: 16,
+    lineHeight: CHAT_INPUT_LINE_HEIGHT,
+    fontFamily: fonts.body,
+    color: c.textSecondary,
+  },
+  typingCaret: {
+    width: 2,
+    height: 14,
+    borderRadius: 1,
+    backgroundColor: c.accent,
   },
   input: {
     flex: 1,
@@ -2919,7 +3189,24 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  sendHalo: {
+    position: 'absolute',
+    width: 62,
+    height: 62,
+    left: -9,
+    top: -9,
+    borderRadius: radius.pill,
     backgroundColor: c.accent,
+  },
+  composerSendFace: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: c.accent,
+    overflow: 'hidden',
   },
   composerSendBusy: {
     opacity: 0.45,

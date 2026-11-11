@@ -11,6 +11,7 @@ import {
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { TrackCard, SQUARE_CARD_WIDTH } from '@/components/home/cards';
+import { VinylTrackCard } from '@/components/home/vinyl-card';
 import { ArtistsShelf } from '@/components/home/artists-shelf';
 import { HeroCard } from '@/components/home/hero-card';
 import { EmptyBlock } from '@/components/home/empty-block';
@@ -261,7 +262,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
             keyExtractor={(track) => track.id}
             artworkOf={(track) => track.artwork}
             renderItem={({ item, index }) => (
-              <TrackCard track={item} onPress={() => player.playFromList(topTracks, index)} />
+              <VinylTrackCard track={item} onPress={() => player.playFromList(topTracks, index)} />
             )}
             itemSize={SQUARE_CARD_WIDTH}
           />
