@@ -11,10 +11,11 @@ import { unzipSync } from 'fflate';
  * uploaded and no network request is made.
  *
  * Fidelity is deliberately bounded: headings, paragraphs, inline formatting,
- * lists, tables and inline raster images render; tracked insertions stay,
- * tracked deletions disappear, and text boxes, floating objects, charts,
- * page layout and EMF/WMF/TIFF/SVG images are not reproduced. That is the
- * trade for opening a WhatsApp `.docx` without leaving the app.
+ * lists, tables, paragraph and table-cell shading fills and inline raster
+ * images render; tracked insertions stay, tracked deletions disappear, and
+ * text boxes, floating objects, charts, page layout and EMF/WMF/TIFF/SVG
+ * images are not reproduced. That is the trade for opening a WhatsApp `.docx`
+ * without leaving the app.
  */
 
 const MAX_BLOCKS = 2500;
@@ -108,11 +109,19 @@ export type DocxParagraphBlock = {
   indent?: number;
   spaceBefore?: number;
   spaceAfter?: number;
+  /** Six-digit hex paragraph shading fill, when the document sets one. */
+  fill?: string;
+};
+
+export type DocxTableCell = {
+  text: string;
+  /** Six-digit hex shading fill from the cell's `w:shd`, when set. */
+  fill?: string;
 };
 
 export type DocxTableBlock = {
   type: 'table';
-  rows: string[][];
+  rows: DocxTableCell[][];
   header: boolean;
 };
 
@@ -156,6 +165,8 @@ type ParagraphStyle = {
   outline?: number;
   spaceBefore?: number;
   spaceAfter?: number;
+  /** Six-digit hex shading fill from `w:pPr/w:shd`, when set. */
+  fill?: string;
 };
 
 type StyleDefinition = {
@@ -373,6 +384,13 @@ function parseParagraphStyle(pPr: XmlNode | undefined): ParagraphStyle {
   }
   if (after !== undefined && after > 0) {
     style.spaceAfter = Math.min(32, Math.round(after / 15));
+  }
+
+  // Paragraph shading ("Aim" boxes, callouts). Only a real hex fill counts —
+  // `auto` and theme fills resolve to no visible background.
+  const shadingFill = attrOf(firstChild(pPr, 'w:shd'), 'w:fill');
+  if (shadingFill && /^[0-9A-Fa-f]{6}$/.test(shadingFill)) {
+    style.fill = shadingFill.toUpperCase();
   }
 
   return style;
@@ -901,6 +919,7 @@ function parseParagraphNode(
     indent: paragraph.indent,
     spaceBefore: paragraph.spaceBefore,
     spaceAfter: paragraph.spaceAfter,
+    fill: paragraph.fill,
   };
 
   if (paragraph.numId !== undefined && paragraph.numId > 0) {
@@ -936,7 +955,7 @@ function cellPlainText(cell: XmlNode): string {
 }
 
 function parseTableNode(node: XmlNode, ctx: DocxContext): DocxTableBlock | null {
-  const rows: string[][] = [];
+  const rows: DocxTableCell[][] = [];
   let header = false;
 
   for (const rowNode of childrenOf(node)) {
@@ -945,7 +964,7 @@ function parseTableNode(node: XmlNode, ctx: DocxContext): DocxTableBlock | null 
     const rowProperties = firstChild(rowNode, 'w:trPr');
     if (rowProperties && firstChild(rowProperties, 'w:tblHeader')) header = true;
 
-    const cells: string[] = [];
+    const cells: DocxTableCell[] = [];
     for (const cellNode of childrenOf(rowNode)) {
       if (tagOf(cellNode) !== 'w:tc') continue;
       const cellProperties = firstChild(cellNode, 'w:tcPr');
@@ -956,8 +975,13 @@ function parseTableNode(node: XmlNode, ctx: DocxContext): DocxTableBlock | null 
           numberAttr(firstChild(cellProperties, 'w:gridSpan'), 'w:val') ?? 1,
         ),
       );
-      cells.push(cellPlainText(cellNode));
-      for (let index = 1; index < span; index += 1) cells.push('');
+      const cell: DocxTableCell = { text: cellPlainText(cellNode) };
+      const cellFill = attrOf(firstChild(cellProperties, 'w:shd'), 'w:fill');
+      if (cellFill && /^[0-9A-Fa-f]{6}$/.test(cellFill)) {
+        cell.fill = cellFill.toUpperCase();
+      }
+      cells.push(cell);
+      for (let index = 1; index < span; index += 1) cells.push({ text: '' });
       if (cells.length >= MAX_TABLE_COLUMNS) break;
     }
 
@@ -1005,7 +1029,7 @@ function buildPlainText(blocks: DocxBlock[]): string {
       const text = block.runs.map((run) => run.text).join('');
       line = block.marker ? `${block.marker} ${text}` : text;
     } else if (block.type === 'table') {
-      line = block.rows.map((row) => row.join(' | ')).join('\n');
+      line = block.rows.map((row) => row.map((cell) => cell.text).join(' | ')).join('\n');
     }
 
     const addition = line.length + 1;

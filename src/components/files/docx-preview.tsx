@@ -26,6 +26,8 @@ const HEADING_LINE_HEIGHTS = [0, 30, 27, 24, 22, 21, 20];
 const HEADING_TOP_MARGINS = [0, 20, 16, 14, 12, 10, 8];
 const MAX_IMAGE_HEIGHT = 420;
 const TABLE_CELL_WIDTH = 150;
+/** Printed-ink color for text sitting on a light shading fill. */
+const INK = '#111827';
 
 function headingLevel(role: DocxParagraphRole): number {
   if (!role.startsWith('heading')) return 0;
@@ -48,19 +50,25 @@ function luminance(hex: string): number {
 }
 
 /**
- * Word documents commonly hard-code black or white text. On the app's dark
- * palette that would disappear, so near-black-on-dark and near-white-on-light
- * fall back to the themed text color while keeping intentional accent colors.
+ * Word documents commonly hard-code black or white text. Against the active
+ * background — the theme's, or a shading fill taken from the document —
+ * near-black-on-dark and near-white-on-light fall back to a readable ink
+ * while keeping intentional accent colors.
  */
-function readableColor(color: string, colors: ThemeColors): string {
+function readableColor(color: string, colors: ThemeColors, bgLuminance?: number): string {
   const normalized = color.replace('#', '').toUpperCase();
   if (!/^[0-9A-F]{6}$/.test(normalized)) return colors.text;
 
   const textLuminance = luminance(normalized);
-  const backgroundLuminance = luminance(colors.bg);
-  if (backgroundLuminance < 0.4 && textLuminance < 0.35) return colors.text;
-  if (backgroundLuminance >= 0.4 && textLuminance > 0.7) return colors.text;
+  const background = bgLuminance ?? luminance(colors.bg);
+  if (background < 0.4 && textLuminance < 0.35) return colors.text;
+  if (background >= 0.4 && textLuminance > 0.7) return INK;
   return `#${normalized}`;
+}
+
+/** Ink for plain text sitting on a shading fill, matched to the fill itself. */
+function inkOnFill(fill: string, colors: ThemeColors): string {
+  return luminance(fill) >= 0.4 ? INK : colors.text;
 }
 
 /**
@@ -77,7 +85,7 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
   const bodyLineHeight = 24 * scale;
   const contentWidth = Math.max(200, width - spacing.lg * 2);
 
-  const runStyle = (run: DocxRun, allowSize: boolean): TextStyle => {
+  const runStyle = (run: DocxRun, allowSize: boolean, bgLuminance?: number): TextStyle => {
     const style: TextStyle = {};
 
     if (run.bold) style.fontFamily = fonts.bodyBold;
@@ -93,7 +101,7 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
     }
 
     if (run.link) style.color = colors.accent;
-    else if (run.color) style.color = readableColor(run.color, colors);
+    else if (run.color) style.color = readableColor(run.color, colors, bgLuminance);
 
     if (run.highlight) style.backgroundColor = run.highlight;
 
@@ -110,7 +118,10 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
 
   const renderRuns = (block: DocxParagraphBlock, allowSize: boolean) =>
     block.runs.map((run, index) => (
-      <Text key={index} allowFontScaling={false} style={runStyle(run, allowSize)}>
+      <Text
+        key={index}
+        allowFontScaling={false}
+        style={runStyle(run, allowSize, block.fill ? luminance(block.fill) : undefined)}>
         {run.text}
       </Text>
     ));
@@ -146,6 +157,12 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
     if (block.role === 'quote') {
       textStyle.fontFamily = fonts.bodyItalic;
       textStyle.color = colors.textSecondary;
+    }
+
+    // A shaded paragraph reads as a filled callout box in Word; reproduce the
+    // fill and keep its text readable against the document's own color.
+    if (block.fill) {
+      textStyle.color = inkOnFill(block.fill, colors);
     }
 
     if (!level && !block.marker && block.indent) {
@@ -188,16 +205,33 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
       </Text>
     ) : null;
 
+    const fillBox = block.fill
+      ? {
+          backgroundColor: `#${block.fill}`,
+          borderRadius: radius.sm,
+          paddingHorizontal: spacing.md,
+          paddingVertical: spacing.sm,
+        }
+      : null;
+
     return (
       <View style={{ marginTop, marginBottom }}>
-        {block.role === 'quote' ? <View style={styles.quote}>{body}</View> : body}
+        {block.role === 'quote' ? (
+          <View style={styles.quote}>{body}</View>
+        ) : fillBox ? (
+          <View style={fillBox}>{body}</View>
+        ) : (
+          body
+        )}
       </View>
     );
   };
 
   const renderTable = (block: DocxTableBlock) => {
     const columns = Math.max(1, ...block.rows.map((row) => row.length));
-    const cellWidth = TABLE_CELL_WIDTH * scale;
+    // A one-column table is a callout box in Word — full content width, not
+    // the narrow generic cell that wraps every two words.
+    const cellWidth = (columns === 1 ? contentWidth : TABLE_CELL_WIDTH) * scale;
 
     return (
       <View style={styles.tableSection}>
@@ -209,26 +243,32 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
                 <View
                   key={rowIndex}
                   style={[styles.tableRow, rowIndex % 2 === 1 && styles.tableRowAlt]}>
-                  {Array.from({ length: columns }, (_, columnIndex) => (
-                    <View
-                      key={columnIndex}
-                      style={[
-                        styles.tableCell,
-                        { width: cellWidth },
-                        isHeader && styles.tableHeaderCell,
-                      ]}>
-                      <Text
-                        selectable
-                        allowFontScaling={false}
+                  {Array.from({ length: columns }, (_, columnIndex) => {
+                    const cell = row[columnIndex];
+                    const fill = cell?.fill;
+                    return (
+                      <View
+                        key={columnIndex}
                         style={[
-                          styles.tableCellText,
-                          { fontSize: 12 * scale, lineHeight: 17 * scale },
-                          isHeader && styles.tableHeaderText,
+                          styles.tableCell,
+                          { width: cellWidth },
+                          isHeader && styles.tableHeaderCell,
+                          fill ? { backgroundColor: `#${fill}` } : null,
                         ]}>
-                        {row[columnIndex] ?? ''}
-                      </Text>
-                    </View>
-                  ))}
+                        <Text
+                          selectable
+                          allowFontScaling={false}
+                          style={[
+                            styles.tableCellText,
+                            { fontSize: 12 * scale, lineHeight: 17 * scale },
+                            isHeader && styles.tableHeaderText,
+                            fill ? { color: inkOnFill(fill, colors) } : null,
+                          ]}>
+                          {cell?.text ?? ''}
+                        </Text>
+                      </View>
+                    );
+                  })}
                 </View>
               );
             })}
