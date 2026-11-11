@@ -12,6 +12,11 @@ interface BaseTrack {
   playCount?: number;
   /** Release year — JioSaavn `year`. YouTube rows carry none, stays undefined. */
   year?: string;
+  /**
+   * JioSaavn `albumid`, used to open the album page. Absent on YouTube rows
+   * and on older persisted tracks mapped before this field existed.
+   */
+  albumId?: string;
   /** JioSaavn `has_lyrics` flag — marks rows that carry lyrics on JioSaavn. */
   hasLyrics?: boolean;
   /**

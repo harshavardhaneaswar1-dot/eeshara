@@ -125,6 +125,7 @@ function mapTrack(raw: Record<string, any>): JiosaavnTrack {
     playCount: Number(raw.play_count) || undefined,
     language: text(raw.language) || undefined,
     year: text(raw.year) || undefined,
+    albumId: text(raw.albumid) || undefined,
     hasLyrics: raw.has_lyrics === 'true' || raw.has_lyrics === true ? true : undefined,
   };
 }

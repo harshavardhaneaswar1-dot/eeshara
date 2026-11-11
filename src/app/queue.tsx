@@ -16,10 +16,12 @@ import Animated, {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Sortable from 'react-native-sortables';
 
+import type { Track } from '@/api/types';
 import { ArtworkVisibilityProvider } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
 import { QueueEmpty } from '@/components/queue/queue-empty';
 import { QUEUE_ROW_HEIGHT, QueueRow } from '@/components/queue/queue-row';
+import { useToast } from '@/components/toast';
 import { radius, shadow, spacing, type } from '@/constants/tokens';
 import { usePlayerActions, usePlayerQueue } from '@/state/player';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
@@ -110,7 +112,8 @@ function queueSummary(count: number, seconds: number): string {
 export default function QueueScreen() {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
-  const { playAt, moveOrder, removeFromQueue, clearQueue } = usePlayerActions();
+  const { playAt, moveOrder, removeFromQueue, restoreToQueue, clearQueue } = usePlayerActions();
+  const toast = useToast();
   const { order, upNextIndex } = usePlayerQueue();
   const orderSeconds = useMemo(
     () => order.reduce((total, item) => total + item.duration, 0),
@@ -210,6 +213,28 @@ export default function QueueScreen() {
       router.replace('/home');
     }
   }, []);
+
+  // Swipe removal commits immediately and then offers Undo — the deliberate
+  // trade: a queue edit should feel instant, and a 7 s window covers the
+  // mistake. The player hands back the removed index so Undo restores the
+  // original slot instead of appending to the tail. The committing row fires
+  // the haptic; Undo gets a light one of its own.
+  const handleRemove = useCallback(
+    (track: Track) => {
+      const at = removeFromQueue(track);
+      if (at === null) return;
+      toast(`Removed ${track.title}`, {
+        tone: 'warning',
+        action: {
+          label: 'Undo',
+          onPress: () => {
+            if (restoreToQueue(track, at)) haptics.light();
+          },
+        },
+      });
+    },
+    [removeFromQueue, restoreToQueue, toast],
+  );
 
   // `Alert.alert` is a no-op on web, so the shared helper picks window.confirm
   // there. clearQueue keeps the playing song, which is why this confirms first.
@@ -404,11 +429,12 @@ export default function QueueScreen() {
                         removable={index > upNextIndex}
                         isCurrent={index === upNextIndex}
                         actionWidth={actionWidth}
+                        nextSlot={upNextIndex + 1}
                         artEnabled={
                           artworkReady && index >= artWindow.start && index < artWindow.end
                         }
                         onPlay={playAt}
-                        onRemove={removeFromQueue}
+                        onRemove={handleRemove}
                         onMove={moveOrder}
                       />
                     </Animated.View>

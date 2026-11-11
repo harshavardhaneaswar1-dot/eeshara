@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { memo, useCallback, useMemo } from 'react';
 import {
@@ -14,6 +15,7 @@ import { formatTime } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
+import { TrackMenuButton, type MenuOption } from '@/components/track-menu-button';
 import { radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
@@ -49,6 +51,11 @@ type QueueRowProps = {
   removable?: boolean;
   /** The playing row gets the accent card wash — colour only, same size. */
   isCurrent?: boolean;
+  /**
+   * Absolute slot "Play next" moves a track into — one past the playing row.
+   * The track is already in the queue, so this is a move, not a re-queue.
+   */
+  nextSlot: number;
   /** Width of the swipe-to-remove panel; 45% of the row, set by the screen. */
   actionWidth: number;
 };
@@ -64,6 +71,7 @@ function QueueRowImpl({
   artEnabled = false,
   removable = true,
   isCurrent = false,
+  nextSlot,
   actionWidth,
 }: QueueRowProps) {
   const tc = useThemedColors();
@@ -78,6 +86,72 @@ function QueueRowImpl({
   }, [onRemove, track]);
   const canMoveUp = displayIndex > 1;
   const canMoveDown = displayIndex < total;
+
+  // Rows are a control surface: the overflow menu mirrors the swipe (remove)
+  // and the drag (move) while adding the two jumps a song usually wants.
+  // "Play next" is a MOVE — addToQueue/playNext reject a track that already
+  // exists in the order, and that duplicate guard is what keeps row ids unique.
+  // A menu appears per row, built only when its inputs change.
+  const menuOptions = useMemo<MenuOption[]>(() => {
+    const options: MenuOption[] = [];
+    // `nextSlot` must be a real slot: with the last song playing there is no
+    // position one past it, and moveOrder would reject the no-op.
+    if (!isCurrent && position !== nextSlot && nextSlot < total) {
+      options.push({
+        key: 'play-next',
+        label: 'Play next',
+        icon: { ios: 'forward.end.fill', android: 'skip_next', web: 'skip_next' },
+        onSelect: () => onMove(position, nextSlot),
+      });
+    }
+    options.push({
+      key: 'go-to-artist',
+      label: 'Go to artist',
+      icon: { ios: 'person', android: 'person', web: 'person' },
+      section: 'Go to',
+      onSelect: () => router.push({ pathname: '/artist', params: { name: track.artist } }),
+    });
+    // Album ids only exist on JioSaavn rows; YouTube rows skip the entry
+    // rather than opening an empty playlist page.
+    const albumId = track.albumId;
+    if (albumId) {
+      options.push({
+        key: 'go-to-album',
+        label: 'Go to album',
+        icon: { ios: 'square.stack', android: 'album', web: 'album' },
+        section: 'Go to',
+        onSelect: () =>
+          router.push({
+            pathname: '/playlist',
+            params: { albumId, title: track.album, artwork: track.artwork },
+          }),
+      });
+    }
+    if (removable) {
+      options.push({
+        key: 'remove',
+        label: 'Remove from queue',
+        icon: { ios: 'trash', android: 'delete', web: 'delete' },
+        tone: 'danger',
+        // Shares the swipe path's callback so the screen's Undo toast still
+        // appears — removeFromQueue reports the index it dropped.
+        onSelect: handleRemove,
+      });
+    }
+    return options;
+  }, [
+    handleRemove,
+    isCurrent,
+    nextSlot,
+    onMove,
+    position,
+    removable,
+    total,
+    track.album,
+    track.albumId,
+    track.artist,
+    track.artwork,
+  ]);
 
   // Dragging is the fast path, but it is not the only path: WCAG 2.2 requires
   // a single-pointer alternative, so the same row exposes move actions on the
@@ -174,6 +248,15 @@ function QueueRowImpl({
 
         <Text style={styles.duration}>{formatTime(track.duration)}</Text>
       </PressableScale>
+
+      {/* Sibling, never inside the pressable row: a tap here opens the menu
+          instead of starting the song, and the grip stays the only drag
+          origin (`customHandle`). */}
+      <TrackMenuButton
+        trigger="tap"
+        options={menuOptions}
+        accessibilityLabel={`More options for ${track.title}`}
+      />
 
       {/* Drag handle on the right. `customHandle` on Sortable.Flex means this
           is the only place a drag can start, so tap-to-play stays untouched. */}
