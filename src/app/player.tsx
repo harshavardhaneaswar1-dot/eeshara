@@ -35,6 +35,11 @@ import { ArtworkVisibilityProvider, VisibleArtworkImage } from '@/components/art
 import { DownloadButton } from '@/components/download-button';
 import { SleepTimerSheet } from '@/components/home/sleep-timer-sheet';
 import { PlaylistPickerSheet } from '@/components/playlist-picker-sheet';
+import {
+  describePlaybackRate,
+  formatPlaybackRate,
+  PlaybackSpeedSheet,
+} from '@/components/player/playback-speed-sheet';
 import { PlayerShell } from '@/components/player-skeleton';
 import { PressableScale } from '@/components/pressable-scale';
 import { useToast } from '@/components/toast';
@@ -52,7 +57,7 @@ import {
 
 import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
 import { useFavorites } from '@/state/favorites';
-import { usePlayer } from '@/state/player';
+import { usePlayer, usePlayerPlayback } from '@/state/player';
 import { stampPlayerReturn } from '@/state/player-return';
 import { formatCount } from '@/utils/format-count';
 import { haptics } from '@/utils/haptics';
@@ -211,7 +216,11 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
     clearSleepTimer,
     volume,
     setVolume,
+    setPlaybackRate,
   } = usePlayer();
+  // The rate lives outside the 1 Hz transport slice; reading it through the
+  // playback hook means the chip updates on selection without extra ticks.
+  const { playbackRate } = usePlayerPlayback();
   // Songs after the current one — the badge counts these, not the whole order.
   const upcomingCount = Math.max(0, order.length - upNextIndex - 1);
   const upNext = order[upNextIndex + 1] ?? null;
@@ -245,6 +254,7 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
   const [sleepSheetVisible, setSleepSheetVisible] = useState(false);
   const [pickerVisible, setPickerVisible] = useState(false);
   const [moreSheetVisible, setMoreSheetVisible] = useState(false);
+  const [speedSheetVisible, setSpeedSheetVisible] = useState(false);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
   // Last audible level, so mute is reversible without adding a slider dependency.
   const [lastAudibleVolume, setLastAudibleVolume] = useState(1);
@@ -1448,6 +1458,21 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
               />
               <Text style={styles.actionPillText}>Lyrics</Text>
             </PressableScale>
+
+            <View style={styles.actionPillDivider} />
+
+            <PressableScale
+              onPress={() => {
+                haptics.medium();
+                setSpeedSheetVisible(true);
+              }}
+              hitSlop={8}
+              style={styles.speedChip}
+              accessibilityRole="button"
+              accessibilityLabel={`Playback speed, ${describePlaybackRate(playbackRate)}`}
+              accessibilityHint="Opens playback speed options">
+              <Text style={styles.speedChipText}>{formatPlaybackRate(playbackRate)}</Text>
+            </PressableScale>
           </Animated.View>
           </View>
           </GestureDetector>
@@ -1681,6 +1706,12 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
         </ScrollView>
       </AnimatedSheet>
       <SleepTimerSheet visible={sleepSheetVisible} onClose={() => setSleepSheetVisible(false)} />
+      <PlaybackSpeedSheet
+        visible={speedSheetVisible}
+        rate={playbackRate}
+        onSelect={setPlaybackRate}
+        onClose={() => setSpeedSheetVisible(false)}
+      />
       <PlaylistPickerSheet
         track={track}
         visible={pickerVisible}
@@ -2079,6 +2110,22 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   actionPillText: {
     ...type.label,
     color: c.textSecondary,
+  },
+  speedChip: {
+    minWidth: 44,
+    height: 30,
+    paddingHorizontal: spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.pill,
+    backgroundColor: c.accentSoft,
+    borderWidth: 1,
+    borderColor: c.accentBorder,
+  },
+  speedChipText: {
+    ...type.label,
+    color: c.accent,
+    fontVariant: ['tabular-nums'],
   },
   moreHead: {
     flexDirection: 'row',

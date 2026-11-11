@@ -1,4 +1,10 @@
-import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  setAudioModeAsync,
+  useAudioPlayer,
+  useAudioPlayerStatus,
+  type AudioPlayer,
+} from 'expo-audio';
 import Constants, { AppOwnership } from 'expo-constants';
 import {
   createContext,
@@ -50,6 +56,21 @@ const POSITION_SAVE_INTERVAL_MS = 5000;
 
 /** Coalesce queue/mode writes so a drag can't serialize the order mid-move. */
 const SESSION_SAVE_DEBOUNCE_MS = 350;
+
+/** Persisted playback-speed choice. Reset App wipes every `@music` key. */
+const PLAYBACK_RATE_KEY = '@music/playbackRate-v1';
+
+/** expo-audio supports 0.1–2.0 on Android and 0.0–2.0 on iOS. */
+const MIN_PLAYBACK_RATE = 0.5;
+const MAX_PLAYBACK_RATE = 2;
+
+/**
+ * Timed sleep sessions ramp the ACTUAL output volume down over their final
+ * minute, then pause at the deadline. The stored/displayed volume never moves.
+ */
+const SLEEP_FADE_MS = 60_000;
+/** 10 updates a second reads as a continuous fade without native churn. */
+const SLEEP_FADE_STEP_MS = 100;
 
 /** Clearly non-song rows that occasionally appear in a YouTube Music mix. */
 const RELATED_NON_SONG =
@@ -273,6 +294,29 @@ const FLOW_SAMPLE_MS = 400;
 // be skipped there to avoid native binding errors.
 const supportsBackgroundService = Constants.appOwnership !== AppOwnership.Expo;
 
+/**
+ * Native volume is a settable property, not a method. Kept at module scope
+ * because the React Compiler's immutability rule can't distinguish a native
+ * handle write inside an effect from render-phase state mutation.
+ */
+function setNativeVolume(player: AudioPlayer, value: number): void {
+  try {
+    player.volume = Math.min(Math.max(value, 0), 1);
+  } catch {
+    // volume is best-effort
+  }
+}
+
+/** Fire-and-forget pause that tolerates the native call returning nothing. */
+function pauseNativePlayer(player: AudioPlayer): void {
+  try {
+    const result = player.pause() as unknown as Promise<void> | void;
+    if (result instanceof Promise) result.catch(() => {});
+  } catch {
+    // pause is best-effort
+  }
+}
+
 /** Seek ±10s in the notification, plus track skip when the native patch is applied. */
 const LOCK_SCREEN_OPTIONS = {
   showSeekForward: false,
@@ -356,11 +400,24 @@ type PlayerActions = {
   playNext: (track: Track) => boolean;
   /** Add several tracks in order, skipping duplicates. Returns the count added. */
   queueTracks: (tracks: Track[], position: 'next' | 'end') => number;
-  /** Drop one upcoming track — resolved by id at call time. */
-  removeFromQueue: (track: Track) => void;
+  /**
+   * Drop one upcoming track — resolved by id at call time. Returns the index
+   * the track held in the live order, or null when it can't be removed
+   * (history or the playing song). The index is what Undo passes back to
+   * `restoreToQueue`.
+   */
+  removeFromQueue: (track: Track) => number | null;
+  /**
+   * Put a removed track back at (roughly) its old position. Clamps to the
+   * live order, so an Undo after later edits can't resurrect it before the
+   * playing song. False if the track is already queued again.
+   */
+  restoreToQueue: (track: Track, index: number) => boolean;
   clearQueue: () => void;
   seek: (seconds: number) => void;
   setVolume: (value: number) => void;
+  /** Clamped to 0.5–2.0 and persisted across launches. */
+  setPlaybackRate: (value: number) => void;
   setSleepTimer: (minutes: number) => void;
   setSleepEndOfTrack: () => void;
   clearSleepTimer: () => void;
@@ -393,15 +450,18 @@ type PlayerTransportState = {
 };
 
 /**
- * Everything in the transport EXCEPT the 1 Hz clock.
+ * Everything in the transport EXCEPT the 1 Hz clock, plus the chosen speed.
  *
  * The mini-player draws the artwork, title and play glyph, so it needs the
  * play/pause/buffering flags — but not the timeline. Subscribing to the full
  * transport made the entire floating card reconcile once a second, including
  * its image and gesture tree. This slice changes only when playback actually
- * changes state.
+ * changes state (or the user picks a new rate).
  */
-type PlayerPlaybackState = Omit<PlayerTransportState, 'currentTime' | 'duration'>;
+type PlayerPlaybackState = Omit<PlayerTransportState, 'currentTime' | 'duration'> & {
+  /** Chosen playback speed. Changes only when the user picks a new rate. */
+  playbackRate: number;
+};
 
 /** User preferences that gate playback rather than describe it. */
 type PlayerPrefsState = {
@@ -445,6 +505,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [sleepUntil, setSleepUntil] = useState<number | null>(null);
   const [sleepEndOfTrack, setSleepEndOfTrackState] = useState(false);
   const [volume, setVolumeState] = useState(1);
+  const [playbackRate, setPlaybackRateState] = useState(1);
   // Restored-from-disk position, held until the stream is actually loaded.
   // `null` means there is no resume pending (or a source is live).
   const [resumePosition, setResumePosition] = useState<number | null>(null);
@@ -515,6 +576,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // the resume record also stores the real length seen by the player. That
   // keeps the restored progress bar useful before the stream is loaded.
   const durationRef = useRef(0);
+  // Native-parameter mirror. Effects re-assert the chosen level after a
+  // player/track change without reading render state from timer callbacks.
+  const volumeRef = useRef(1);
+  // Set by a user pick so a slow storage read cannot clobber a fresh choice.
+  const playbackRateChosenRef = useRef(false);
+  // Sleep-fade multiplier on the native volume. The user's stored volume stays
+  // untouched; 1 means no fade is running.
+  const sleepFadeFactorRef = useRef(1);
 
   const stopFlowWatch = useCallback(() => {
     if (flowTimerRef.current !== null) {
@@ -824,21 +893,71 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  // Volume applies straight to the native player — no reload needed.
+  // Volume applies straight to the native player — no reload needed. During a
+  // sleep fade the multiplier keeps the output under the ramp, so moving the
+  // volume mid-fade can't jump back to full loudness.
   useEffect(() => {
-    try {
-      // The audio player is a native handle, not React state — assigning its
-      // volume is the documented API (player.volume = 0.0–1.0).
-      // eslint-disable-next-line react-hooks/immutability
-      player.volume = Math.min(Math.max(volume, 0), 1);
-    } catch {
-      // volume is best-effort
-    }
+    volumeRef.current = Math.min(Math.max(volume, 0), 1);
+    setNativeVolume(player, volumeRef.current * sleepFadeFactorRef.current);
   }, [player, volume]);
 
   const setVolume = useCallback((value: number) => {
-    setVolumeState(Math.min(Math.max(value, 0), 1));
+    const clamped = Math.min(Math.max(value, 0), 1);
+    volumeRef.current = clamped;
+    setVolumeState(clamped);
   }, []);
+
+  // Speed applies straight to the native player. iOS stores it as currentRate
+  // even while paused, so a later play() starts at the right speed; Android
+  // keeps the ExoPlayer parameters across replace(). Re-asserting on a track
+  // change covers an engine that drops either parameter while loading, and
+  // re-writes the volume under any live fade envelope at the same time.
+  const currentTrackId = track?.id;
+  useEffect(() => {
+    try {
+      player.setPlaybackRate(playbackRate);
+    } catch {
+      // rate is best-effort until a source is attached
+    }
+    setNativeVolume(player, volumeRef.current * sleepFadeFactorRef.current);
+  }, [player, playbackRate, currentTrackId]);
+
+  // Restore the saved speed once per launch. Deferred through a ref flag so a
+  // fast tap on the speed sheet is never overwritten by the disk read.
+  useEffect(() => {
+    let cancelled = false;
+    AsyncStorage.getItem(PLAYBACK_RATE_KEY)
+      .then((raw) => {
+        if (cancelled || raw === null || playbackRateChosenRef.current) return;
+        const stored = Number(raw);
+        if (!Number.isFinite(stored)) return;
+        const clamped = Math.min(Math.max(stored, MIN_PLAYBACK_RATE), MAX_PLAYBACK_RATE);
+        setPlaybackRateState(clamped);
+      })
+      .catch(() => {
+        // speed persistence is best-effort
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const setPlaybackRate = useCallback(
+    (value: number) => {
+      const clamped = Math.min(Math.max(value, MIN_PLAYBACK_RATE), MAX_PLAYBACK_RATE);
+      playbackRateChosenRef.current = true;
+      setPlaybackRateState(clamped);
+      try {
+        player.setPlaybackRate(clamped);
+      } catch {
+        // rate is best-effort
+      }
+      AsyncStorage.setItem(PLAYBACK_RATE_KEY, String(clamped)).catch(() => {
+        // speed persistence is best-effort
+      });
+    },
+    [player],
+  );
 
   // Starts playback of one track without touching the play order.
   // playTrack/next()/previous() own the list; this owns the audio.
@@ -1320,10 +1439,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Drop one upcoming track. Position resolves by id against the live order
   // at removal time (a row may have shifted since it rendered), and anything
   // at or before the current song is refused so playback can't be orphaned.
-  const removeFromQueue = useCallback((target: Track) => {
+  // The removed index is returned so the queue screen can offer Undo.
+  const removeFromQueue = useCallback((target: Track): number | null => {
     const list = listRef.current;
     const at = list.findIndex((t) => t.id === target.id);
-    if (at <= indexRef.current) return;
+    if (at <= indexRef.current) return null;
     relatedTokenRef.current += 1;
     queueTouchedRef.current = true;
     const nextList = list.filter((t) => t.id !== target.id);
@@ -1331,6 +1451,25 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setOrder(nextList);
     setUpNext(nextList.slice(indexRef.current + 1));
     markSessionActive();
+    return at;
+  }, [markSessionActive]);
+
+  // Undo counterpart: re-insert by id at the index the removal reported. The
+  // clamp is defensive — a burst of edits between swipe and Undo may have
+  // shortened the order or pushed the current song forward, and a track is
+  // never allowed to land in the played section.
+  const restoreToQueue = useCallback((track: Track, index: number): boolean => {
+    const list = listRef.current;
+    if (list.some((t) => t.id === track.id)) return false;
+    relatedTokenRef.current += 1;
+    queueTouchedRef.current = true;
+    const insertAt = Math.min(Math.max(index, indexRef.current + 1), list.length);
+    const nextList = [...list.slice(0, insertAt), track, ...list.slice(insertAt)];
+    listRef.current = nextList;
+    setOrder(nextList);
+    setUpNext(nextList.slice(indexRef.current + 1));
+    markSessionActive();
+    return true;
   }, [markSessionActive]);
 
   // Keep the current track, drop everything after it.
@@ -1476,6 +1615,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (sleepEndOfTrackRef.current) {
       sleepEndOfTrackRef.current = false;
       setSleepEndOfTrackState(false);
+      // End-of-track mode stops at the boundary instead of ramping volume.
       player.pause();
       return;
     }
@@ -1566,21 +1706,71 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setSleepUntil(null);
   }, []);
 
-  // Pause playback the moment the sleep deadline passes; the UI derives its
-  // countdown from sleepUntil, so no per-second state lives in here.
+  /**
+   * Owns the final-minute sleep ramp. Everything the fade touches lives in
+   * this effect: starting, retiming or cancelling a timer (i.e. any change to
+   * `sleepUntil`) runs the cleanup, which is the single restore point.
+   *
+   * Native volume is written on a 100 ms timer while the stored/displayed
+   * volume never moves, so the UI shows the user's chosen level throughout.
+   * The interval also owns the pause at the deadline, so volume is restored
+   * under the pause instead of leaving the next manual play silent.
+   */
   useEffect(() => {
     if (sleepUntil === null) return;
     const remaining = sleepUntil - Date.now();
-    const timer = setTimeout(() => {
-      player.pause();
-      setSleepUntil(null);
-    }, Math.max(remaining, 0));
-    return () => clearTimeout(timer);
+    if (remaining <= 0) return;
+
+    let stepTimer: ReturnType<typeof setInterval> | null = null;
+    let startTimer: ReturnType<typeof setTimeout> | null = null;
+    let faded = false;
+
+    const restore = () => {
+      if (stepTimer !== null) {
+        clearInterval(stepTimer);
+        stepTimer = null;
+      }
+      if (!faded) return;
+      faded = false;
+      sleepFadeFactorRef.current = 1;
+      setNativeVolume(player, volumeRef.current);
+    };
+
+    const step = () => {
+      const msLeft = sleepUntil - Date.now();
+      if (msLeft <= 0) {
+        pauseNativePlayer(player);
+        restore();
+        setSleepUntil(null);
+        return;
+      }
+      const factor = Math.min(1, Math.max(0, msLeft / SLEEP_FADE_MS));
+      sleepFadeFactorRef.current = factor;
+      faded = true;
+      setNativeVolume(player, volumeRef.current * factor);
+    };
+
+    if (remaining <= SLEEP_FADE_MS) {
+      step();
+      stepTimer = setInterval(step, SLEEP_FADE_STEP_MS);
+    } else {
+      startTimer = setTimeout(() => {
+        startTimer = null;
+        step();
+        stepTimer = setInterval(step, SLEEP_FADE_STEP_MS);
+      }, remaining - SLEEP_FADE_MS);
+    }
+
+    return () => {
+      if (startTimer !== null) clearTimeout(startTimer);
+      restore();
+    };
   }, [sleepUntil, player]);
 
   // Deadline re-check on every 1s status tick: a plain setTimeout for the
   // full duration can die when the OS suspends background timers, so the
-  // tick path enforces the deadline even if the timer never fired.
+  // tick path enforces the deadline even if the timer never fired. Clearing
+  // sleepUntil also tears down the fade and restores the chosen volume.
   useEffect(() => {
     if (sleepUntil === null) return;
     if (Date.now() < sleepUntil) return;
@@ -1736,9 +1926,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playNext,
       queueTracks,
       removeFromQueue,
+      restoreToQueue,
       clearQueue,
       seek,
       setVolume,
+      setPlaybackRate,
       setSleepTimer,
       setSleepEndOfTrack,
       clearSleepTimer,
@@ -1763,9 +1955,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playNext,
       queueTracks,
       removeFromQueue,
+      restoreToQueue,
       clearQueue,
       seek,
       setVolume,
+      setPlaybackRate,
       setSleepTimer,
       setSleepEndOfTrack,
       clearSleepTimer,
@@ -1810,8 +2004,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       error,
       playing: status.playing,
       buffering: status.isBuffering,
+      playbackRate,
     }),
-    [track, phase, error, status.playing, status.isBuffering],
+    [track, phase, error, status.playing, status.isBuffering, playbackRate],
   );
 
   return (
@@ -1855,7 +2050,8 @@ export function usePlayerTransport(): PlayerTransportState {
 }
 
 /**
- * Playback state without the clock: track, phase, error, playing, buffering.
+ * Playback state without the clock: track, phase, error, playing, buffering
+ * and the chosen playback rate.
  *
  * Use this anywhere that draws the song but not its timeline (the mini-player,
  * docked bars, badges). It never re-renders on the 1 Hz tick.

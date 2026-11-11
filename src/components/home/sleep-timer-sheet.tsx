@@ -57,7 +57,10 @@ export function SleepTimerSheet({ visible, onClose }: { visible: boolean; onClos
         />
         <Text style={styles.title}>Sleep timer</Text>
       </View>
-      <Text style={styles.body}>Playback stops automatically when the timer ends.</Text>
+      <Text style={styles.body}>
+        Playback stops automatically when the timer ends. Timed sessions fade out over their final
+        minute.
+      </Text>
 
       {(remainingMs !== null || sleepEndOfTrack) && (
         <View style={styles.activeRow}>
