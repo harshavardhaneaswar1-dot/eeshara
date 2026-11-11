@@ -30,6 +30,7 @@ import { useAllTrendingSongs } from '@/hooks/use-all-trending';
 import { useLanguageTrendingSongs } from '@/hooks/use-language-trending';
 import type { MoodCard } from '@/hooks/use-mood-playlists';
 import { useMoodPlaylists } from '@/hooks/use-mood-playlists';
+import { usePicks } from '@/hooks/use-picks';
 import { LANGUAGES, type LanguageCode } from '@/state/preferences';
 import { useDownloadsShelf } from '@/state/downloads';
 import { useFavorites } from '@/state/favorites';
@@ -118,10 +119,26 @@ function HomeTabImpl({ language }: HomeTabProps) {
   const player = usePlayerActions();
   const toast = useToast();
   const { history } = usePlayerQueue();
-  const { topTracks, distinctTracks } = usePlayStats();
+  const { topTracks, distinctTracks, counts } = usePlayStats();
   const { favorites } = useFavorites();
   const { downloadedTracks, activeTracks } = useDownloadsShelf();
   const { playlists: savedPlaylists } = useSavedPlaylists();
+  // Personal discovery shelf: the artist the user keeps returning to, pulled
+  // as a fresh top-20. Same generator the hidden `/playlist?kind=picks` route
+  // uses, so Home is a preview and "See all" opens the full list.
+  const picks = usePicks(history, favorites);
+  const seedPlays = useMemo(() => {
+    if (!picks.seed) return 0;
+    const name = picks.seed.toLowerCase();
+    let plays = 0;
+    for (const track of topTracks) {
+      const bySeed = track.artist
+        .split(',')
+        .some((part) => part.trim().toLowerCase() === name);
+      if (bySeed) plays += counts[track.id] ?? 0;
+    }
+    return plays;
+  }, [picks.seed, topTracks, counts]);
 
   const languageCode = (
     LANGUAGES.some((item) => item.code === language) ? language : 'en'
@@ -277,10 +294,66 @@ function HomeTabImpl({ language }: HomeTabProps) {
     ),
   });
 
+  // Personal picks sit between the user's all-time rotation (Top 50) and the
+  // algorithmic/trending shelves: familiarity first, then discovery. Hidden
+  // entirely until the user has enough plays to seed an artist — a fresh
+  // install never sees a hollow shelf. When the seed artist has real plays in
+  // the stats window, the caption says how many; otherwise it falls back to
+  // counting the songs by that artist in history + favourites.
+  const showPicks =
+    picks.status === 'loading' ||
+    picks.status === 'error' ||
+    (picks.status === 'ready' && picks.tracks.length > 0);
+  if (showPicks) {
+    const picksCaption = picks.seed
+      ? seedPlays > 0
+        ? `Because you play ${picks.seed} · ${seedPlays} ${seedPlays === 1 ? 'play' : 'plays'}`
+        : `Because you keep playing ${picks.seed} · ${picks.seedCount} ${picks.seedCount === 1 ? 'song' : 'songs'}`
+      : undefined;
+    sections.push({
+      key: 'picks',
+      index: 4,
+      content: (
+        <>
+          <SectionHeader
+            title="Made for You"
+            caption={picksCaption}
+            icon={{ ios: 'wand.and.stars', android: 'auto_fix_high', web: 'auto_fix_high' }}
+            onSeeAll={() =>
+              router.push({
+                pathname: '/playlist',
+                params: { kind: 'picks', title: 'Made for You' },
+              })
+            }
+          />
+          {picks.status === 'loading' && <SkeletonShelf />}
+          {picks.status === 'error' && (
+            <ConnectionError
+              title="Couldn't build your picks"
+              error={picks.error}
+              onRetry={picks.retry}
+            />
+          )}
+          {picks.status === 'ready' && picks.tracks.length > 0 && (
+            <ShelfList
+              data={picks.tracks}
+              keyExtractor={(track) => track.id}
+              artworkOf={(track) => track.artwork}
+              renderItem={({ item, index }) => (
+                <TrackCard track={item} onPress={() => player.playFromList(picks.tracks, index)} />
+              )}
+              itemSize={SQUARE_CARD_WIDTH}
+            />
+          )}
+        </>
+      ),
+    });
+  }
+
   if (trending.status !== 'ready' || trending.songs.length > 0) {
     sections.push({
       key: 'trending',
-      index: 4,
+      index: 5,
       content: (
         <>
           {trending.status !== 'error' && (
@@ -311,7 +384,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
 
   sections.push({
     key: 'artists',
-    index: 5,
+    index: 6,
     content: (
       <>
         <SectionHeader
@@ -329,7 +402,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
 
   sections.push({
     key: 'favorites',
-    index: 6,
+    index: 7,
     content: (
       <>
         <SectionHeader
@@ -363,7 +436,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
   if (moods.hasMoods) {
     sections.push({
       key: 'moods',
-      index: 7,
+      index: 8,
       content: (
         <>
           <SectionHeader
@@ -393,7 +466,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
   // chart can surface here regardless of the chosen base language.
   sections.push({
     key: 'allTrending',
-    index: 8,
+    index: 9,
     content: (
       <>
         <SectionHeader
@@ -426,7 +499,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
   if (savedPlaylists.length > 0) {
     sections.push({
       key: 'saved',
-      index: 9,
+      index: 10,
       content: (
         <>
           <SectionHeader

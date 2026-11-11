@@ -6,6 +6,7 @@ import { StyleSheet, Text, View, type ImageStyle, type StyleProp, type ViewStyle
 import type { MediaCard } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
+import { PlayingIndicator } from '@/components/playing-indicator';
 import { PressableScale } from '@/components/pressable-scale';
 import { fonts, radius, shadow, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
@@ -26,7 +27,12 @@ function TrackCardImpl({ track, onPress }: { track: Track } & CardProps) {
         style={styles.press}
         accessibilityRole="button"
         accessibilityLabel={`${track.title} by ${track.artist}`}>
-        <Art uri={track.artwork} style={styles.squareArt} />
+        <View style={styles.artWrap}>
+          <Art uri={track.artwork} style={styles.squareArt} />
+          <View style={styles.playingBadge} pointerEvents="none">
+            <PlayingIndicator trackId={track.id} size={22} />
+          </View>
+        </View>
         <Text numberOfLines={2} style={styles.title}>
           {track.title}
         </Text>
@@ -113,6 +119,16 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     borderColor: c.hairlineSoft,
     marginBottom: spacing.sm,
     ...shadow.bubble,
+  },
+  artWrap: {
+    position: 'relative',
+  },
+  // Sits inside the artwork's lower-right corner: the wrapper also includes
+  // the art's 8 pt bottom margin, so the offset adds that margin back.
+  playingBadge: {
+    position: 'absolute',
+    right: 6,
+    bottom: spacing.sm + 6,
   },
   artFallback: {
     alignItems: 'center',

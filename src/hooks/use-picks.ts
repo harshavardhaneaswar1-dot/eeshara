@@ -11,13 +11,16 @@ const MAX_PICKS = 12;
 const MIN_SEED_PLAYS = 2;
 const MIN_PICKS = 4;
 
+type SeedArtist = { name: string; count: number };
+
 /**
  * Derives the artist you play most (across favorites and history) and pulls a
  * fresh top-20 for them — the local stand-in for Last.fm-style recommendations.
  * `enabled: false` keeps it idle so screens that might not need picks don't
- * fire a search on mount.
+ * fire a search on mount. `count` is how many of the user's songs are by that
+ * artist — the shelf caption uses it to explain WHY these picks exist.
  */
-function topArtist(history: Track[], favorites: Track[]): string {
+function topArtist(history: Track[], favorites: Track[]): SeedArtist {
   const counts = new Map<string, number>();
   for (const track of [...favorites, ...history]) {
     for (const part of track.artist.split(',')) {
@@ -35,7 +38,7 @@ function topArtist(history: Track[], favorites: Track[]): string {
       bestCount = count;
     }
   }
-  return bestCount >= MIN_SEED_PLAYS ? best : '';
+  return bestCount >= MIN_SEED_PLAYS ? { name: best, count: bestCount } : { name: '', count: 0 };
 }
 
 type PicksState = {
@@ -49,10 +52,11 @@ export function usePicks(history: Track[], favorites: Track[], enabled = true) {
   const [state, setState] = useState<PicksState>({ key: '', tracks: [], error: null });
   const seqRef = useRef(0);
 
-  const seed = useMemo(
-    () => (enabled ? topArtist(history, favorites) : ''),
+  const seedInfo = useMemo(
+    () => (enabled ? topArtist(history, favorites) : { name: '', count: 0 }),
     [history, favorites, enabled],
   );
+  const seed = seedInfo.name;
   const key = `${seed}|${retryToken}`;
   const playedIds = useMemo(
     () => new Set([...history, ...favorites].map((track) => track.id)),
@@ -109,6 +113,7 @@ export function usePicks(history: Track[], favorites: Track[], enabled = true) {
   return {
     tracks,
     seed,
+    seedCount: seedInfo.count,
     status,
     error: state.error,
     retry: () => setRetryToken((token) => token + 1),

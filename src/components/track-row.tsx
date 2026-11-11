@@ -6,6 +6,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { formatTime } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
+import { PlayingIndicator } from '@/components/playing-indicator';
 import { PressableScale } from '@/components/pressable-scale';
 import { TrackMenuButton, type MenuOption } from '@/components/track-menu-button';
 import { fonts, radius, spacing, type } from '@/constants/tokens';
@@ -90,24 +91,29 @@ function TrackRowImpl({
         style={styles.row}
         accessibilityRole="button"
         accessibilityLabel={`${track.title} by ${track.artist}`}>
-        {artwork ? (
-          <Image
-            source={{ uri: artwork }}
-            style={styles.art}
-            contentFit="cover"
-            transition={150}
-            cachePolicy="disk"
-            recyclingKey={track.id}
-          />
-        ) : (
-          <View style={[styles.art, styles.artFallback]}>
-            <SymbolView
-              name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
-              size={20}
-              tintColor={tc.textSecondary}
+        <View style={styles.artWrap}>
+          {artwork ? (
+            <Image
+              source={{ uri: artwork }}
+              style={styles.art}
+              contentFit="cover"
+              transition={150}
+              cachePolicy="disk"
+              recyclingKey={track.id}
             />
+          ) : (
+            <View style={[styles.art, styles.artFallback]}>
+              <SymbolView
+                name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
+                size={20}
+                tintColor={tc.textSecondary}
+              />
+            </View>
+          )}
+          <View style={styles.playingBadge} pointerEvents="none">
+            <PlayingIndicator trackId={track.id} size={18} />
           </View>
-        )}
+        </View>
         <View style={styles.meta}>
           <Text numberOfLines={1} style={styles.title}>
             {track.title}
@@ -168,6 +174,15 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     height: 48,
     borderRadius: radius.sm,
     backgroundColor: c.surface,
+  },
+  artWrap: {
+    width: 48,
+    height: 48,
+  },
+  playingBadge: {
+    position: 'absolute',
+    right: 3,
+    bottom: 3,
   },
   artFallback: {
     alignItems: 'center',
