@@ -1,5 +1,5 @@
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AnimatedSheet } from '@/components/animated-sheet';
@@ -15,7 +15,7 @@ import { FilesTab, type FileSort } from '@/components/files/files-tab';
 import { PressableScale } from '@/components/pressable-scale';
 import { TabScreen } from '@/components/tabs/tab-screen';
 import { useToast } from '@/components/toast';
-import { control, fonts, radius, spacing, type } from '@/constants/tokens';
+import { control, fonts, layout, radius, spacing, type } from '@/constants/tokens';
 import { useFileGroups, type FileGroup } from '@/state/file-groups';
 import {
   deleteDeviceFile,
@@ -89,6 +89,16 @@ const FOLDER_PLUS_ICON: IconName = {
 };
 const CREATE_ICON: IconName = { ios: 'plus.circle.fill', android: 'add_circle', web: 'add_circle' };
 const DELETE_ICON: IconName = { ios: 'trash.fill', android: 'delete', web: 'delete' };
+const SEARCH_ICON: IconName = { ios: 'magnifyingglass', android: 'search', web: 'search' };
+const CLEAR_ICON: IconName = { ios: 'xmark.circle.fill', android: 'close', web: 'close' };
+
+/** The Files screen's two panes: the scanned list, and searching it. */
+type PaneId = 'files' | 'search';
+
+const FILE_SEGMENTS: { id: PaneId; label: string }[] = [
+  { id: 'files', label: 'Files' },
+  { id: 'search', label: 'Search' },
+];
 
 function SheetHeader({
   title,
@@ -224,9 +234,12 @@ function GroupRow({
 function FileResultRow({
   file,
   onPress,
+  onLongPress,
 }: {
   file: RecentFile;
   onPress: () => void;
+  /** Opens the details sheet — same hold as rows in the Files list. */
+  onLongPress?: () => void;
 }) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
@@ -237,6 +250,7 @@ function FileResultRow({
   return (
     <PressableScale
       onPress={onPress}
+      onLongPress={onLongPress}
       style={styles.fileResult}
       accessibilityRole="button"
       accessibilityLabel={`Open ${file.name}`}>
@@ -320,6 +334,8 @@ export default function FilesRoute() {
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null);
   const [groupName, setGroupName] = useState('');
   const [reloadToken, setReloadToken] = useState(0);
+  const [pane, setPane] = useState<PaneId>('files');
+  const [paneQuery, setPaneQuery] = useState('');
   const { groups, createGroup, addFileToGroup, removeFileFromGroup, isFileInGroup } =
     useFileGroups();
   const toast = useToast();
@@ -346,11 +362,8 @@ export default function FilesRoute() {
 
   const foldedQuery = foldSearch(query);
   const searching = foldedQuery.length > 0;
-
-  const matchingGroups = useMemo(() => {
-    if (!searching) return [];
-    return groups.filter((group) => matchesQuery(foldSearch(group.name), foldedQuery));
-  }, [foldedQuery, groups, searching]);
+  const foldedPaneQuery = foldSearch(paneQuery);
+  const paneSearching = foldedPaneQuery.length > 0;
 
   // Search everything the user can see: the current Files list plus files kept
   // inside a group even if they have since dropped out of the recent list.
@@ -365,12 +378,28 @@ export default function FilesRoute() {
     return [...byUri.values()];
   }, [groups, knownFiles]);
 
-  const matchingFiles = useMemo(() => {
-    if (!searching) return [];
-    return [...searchableFiles]
-      .filter((file) => matchesQuery(foldSearch(file.name), foldedQuery))
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-  }, [foldedQuery, searchableFiles, searching]);
+  /**
+   * Groups and files whose name contains the folded query. Shared by the menu
+   * sheet's search and the Search pane — identical rules, two entry points.
+   */
+  const collectMatches = useCallback(
+    (folded: string) => {
+      if (folded.length === 0) return { groups: [], files: [] };
+      return {
+        groups: groups.filter((group) => matchesQuery(foldSearch(group.name), folded)),
+        files: [...searchableFiles]
+          .filter((file) => matchesQuery(foldSearch(file.name), folded))
+          .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })),
+      };
+    },
+    [groups, searchableFiles],
+  );
+
+  const sheetMatches = useMemo(() => collectMatches(foldedQuery), [collectMatches, foldedQuery]);
+  const paneMatches = useMemo(
+    () => collectMatches(foldedPaneQuery),
+    [collectMatches, foldedPaneQuery],
+  );
 
   const activeGroups = useMemo(
     () =>
@@ -485,10 +514,10 @@ export default function FilesRoute() {
           contentContainerStyle={styles.resultContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
-          {matchingGroups.length > 0 ? (
+          {sheetMatches.groups.length > 0 ? (
             <>
               <Text style={styles.sectionLabel}>Groups</Text>
-              {matchingGroups.map((group) => (
+              {sheetMatches.groups.map((group) => (
                 <GroupRow
                   key={group.id}
                   group={group}
@@ -503,16 +532,21 @@ export default function FilesRoute() {
             </>
           ) : null}
 
-          {matchingFiles.length > 0 ? (
+          {sheetMatches.files.length > 0 ? (
             <>
               <Text style={styles.sectionLabel}>Files</Text>
-              {matchingFiles.map((file) => (
-                <FileResultRow key={file.uri} file={file} onPress={() => openSearchFile(file)} />
+              {sheetMatches.files.map((file) => (
+                <FileResultRow
+                  key={file.uri}
+                  file={file}
+                  onPress={() => openSearchFile(file)}
+                  onLongPress={() => openFileDetails(file)}
+                />
               ))}
             </>
           ) : null}
 
-          {matchingGroups.length === 0 && matchingFiles.length === 0 ? (
+          {sheetMatches.groups.length === 0 && sheetMatches.files.length === 0 ? (
             <View style={styles.searchEmpty}>
               <SymbolView
                 name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
@@ -590,6 +624,96 @@ export default function FilesRoute() {
         </>
       )}
     </>
+  );
+
+  /**
+   * The Search pane: one field over every file the tab has listed plus every
+   * group member, with the same group/file result rows the menu sheet shows.
+   */
+  const renderSearchPane = () => (
+    <View style={styles.searchPane}>
+      <View style={[styles.searchField, searchFocused && styles.searchFieldFocused]}>
+        <SymbolView name={SEARCH_ICON} size={16} tintColor={tc.textSecondary} />
+        <TextInput
+          style={styles.searchInput}
+          value={paneQuery}
+          onChangeText={setPaneQuery}
+          placeholder="Search files and groups"
+          placeholderTextColor={tc.textSecondary}
+          accessibilityLabel="Search files and groups"
+          autoCorrect={false}
+          autoCapitalize="none"
+          returnKeyType="search"
+          onFocus={() => setSearchFocused(true)}
+          onBlur={() => setSearchFocused(false)}
+        />
+        {paneQuery.length > 0 ? (
+          <PressableScale
+            onPress={() => setPaneQuery('')}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Clear search text">
+            <SymbolView name={CLEAR_ICON} size={18} tintColor={tc.textSecondary} />
+          </PressableScale>
+        ) : null}
+      </View>
+
+      {paneSearching ? (
+        <ScrollView
+          style={styles.paneResults}
+          contentContainerStyle={styles.paneResultsContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
+          {paneMatches.groups.length > 0 ? (
+            <>
+              <Text style={styles.sectionLabel}>Groups</Text>
+              {paneMatches.groups.map((group) => (
+                <GroupRow
+                  key={group.id}
+                  group={group}
+                  expanded={expandedGroupId === group.id}
+                  onToggle={() =>
+                    setExpandedGroupId((current) => (current === group.id ? null : group.id))
+                  }
+                  onOpenFile={openSearchFile}
+                  onRemoveFile={(file) => removeGroupFile(group, file)}
+                />
+              ))}
+            </>
+          ) : null}
+
+          {paneMatches.files.length > 0 ? (
+            <>
+              <Text style={styles.sectionLabel}>Files</Text>
+              {paneMatches.files.map((file) => (
+                <FileResultRow
+                  key={file.uri}
+                  file={file}
+                  onPress={() => openSearchFile(file)}
+                  onLongPress={() => openFileDetails(file)}
+                />
+              ))}
+            </>
+          ) : null}
+
+          {paneMatches.groups.length === 0 && paneMatches.files.length === 0 ? (
+            <View style={styles.searchEmpty}>
+              <SymbolView name={SEARCH_ICON} size={22} tintColor={tc.textSecondary} />
+              <Text style={styles.searchEmptyText}>
+                No groups or files match “{paneQuery.trim()}”.
+              </Text>
+            </View>
+          ) : null}
+        </ScrollView>
+      ) : (
+        <View style={styles.paneIdle}>
+          <SymbolView name={SEARCH_ICON} size={22} tintColor={tc.textSecondary} />
+          <Text style={styles.paneIdleText}>
+            Find any document from the Files list, or a file inside a group.
+          </Text>
+        </View>
+      )}
+    </View>
   );
 
   const renderFileDetails = (file: RecentFile) => {
@@ -782,17 +906,39 @@ export default function FilesRoute() {
                 />
               </PressableScale>
               <Text style={styles.title} accessibilityRole="header">
-                Files
+                {pane === 'search' ? 'Search' : 'Files'}
               </Text>
             </View>
           </View>
         }>
-        <FilesTab
-          sort={sort}
-          onFileLongPress={openFileDetails}
-          onFilesChange={setKnownFiles}
-          reloadToken={reloadToken}
-        />
+        <View style={styles.segmentRow}>
+          {FILE_SEGMENTS.map((segment) => {
+            const active = pane === segment.id;
+            return (
+              <PressableScale
+                key={segment.id}
+                onPress={() => setPane(segment.id)}
+                style={[styles.segment, active && styles.segmentActive]}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={`${segment.label} pane`}>
+                <Text style={[styles.segmentLabel, active && styles.segmentLabelActive]}>
+                  {segment.label}
+                </Text>
+              </PressableScale>
+            );
+          })}
+        </View>
+        {pane === 'search' ? (
+          renderSearchPane()
+        ) : (
+          <FilesTab
+            sort={sort}
+            onFileLongPress={openFileDetails}
+            onFilesChange={setKnownFiles}
+            reloadToken={reloadToken}
+          />
+        )}
       </TabScreen>
 
       <AnimatedSheet visible={menuVisible} onClose={closeSheet} maxHeight="82%">
@@ -859,6 +1005,61 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   sheetCaption: {
     ...type.bodySm,
     color: c.textSecondary,
+  },
+  segmentRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    marginTop: spacing.xs,
+    marginBottom: spacing.sm,
+  },
+  segment: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
+    borderRadius: radius.pill,
+    backgroundColor: c.surface,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+  },
+  segmentActive: {
+    backgroundColor: c.accentSoft,
+    borderColor: c.accent,
+  },
+  segmentLabel: {
+    ...type.bodySm,
+    fontFamily: fonts.bodySemiBold,
+    color: c.textSecondary,
+  },
+  segmentLabelActive: {
+    color: c.accent,
+  },
+  searchPane: {
+    flex: 1,
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+  },
+  paneResults: {
+    flex: 1,
+  },
+  paneResultsContent: {
+    gap: spacing.xs,
+    // Clear the floating mini-player like the Files list does.
+    paddingBottom: layout.miniPlayer + spacing.xxl,
+  },
+  paneIdle: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    paddingBottom: layout.miniPlayer,
+    paddingHorizontal: spacing.lg,
+  },
+  paneIdleText: {
+    ...type.bodySm,
+    color: c.textSecondary,
+    textAlign: 'center',
   },
   searchField: {
     flexDirection: 'row',
