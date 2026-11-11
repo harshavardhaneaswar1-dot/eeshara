@@ -33,6 +33,13 @@ Tags: **NOW** = UI-only, no new persisted state · **STATE** = needs local state
 - Updates: consumer-first auto-check/download/restart flow, “How updates work” card, diagnostics collapsed under Technical details.
 - Track menu: optional descriptions, section headers and danger tone; existing menus render unchanged.
 - Playlist picker: already-added rows tinted and checked, duplicate taps warn inline, Recent/Name/Songs sort chips.
+- Home: “Made for You” pick shelf with a reason caption, retry/empty states and a See-all route.
+- Track rows and Home cards: animated playing indicator on the current song.
+- Queue: swipe-to-remove with an Undo toast that restores the original slot; per-row menu with Play next, Go to artist/album and Remove.
+- Lyrics: LRCLib timed sheets — active-line highlight, auto-scroll with user takeover, tap-to-seek, ±3 s offset stepper; plain sources show an explicit “timed lyrics aren’t available” note.
+- Stats: Week / Month / All ranges with range-aware totals, top tracks and top artists, backed by a bounded play-event log.
+- Player: playback-speed sheet (0.5×–2×, persisted) and a final-minute sleep fade-out before pausing.
+- Storage: real per-category sizes with clear-in-place for cache, downloads, artwork and reloadable data.
 
 ---
 
