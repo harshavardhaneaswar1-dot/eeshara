@@ -287,12 +287,15 @@ export function FilesTab({
   sort = 'newest',
   onFileLongPress,
   onFilesChange,
+  reloadToken = 0,
 }: {
   sort?: FileSort;
   /** Opens the file details sheet after a two-second hold. */
   onFileLongPress?: (file: RecentFile) => void;
   /** Lets the route search every listed file without owning the loader. */
   onFilesChange?: (files: RecentFile[]) => void;
+  /** Bumped by the route after an outside change (delete) to re-read storage. */
+  reloadToken?: number;
 }) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
@@ -341,6 +344,15 @@ export function FilesTab({
     }, 0);
     return () => clearTimeout(timer);
   }, [load]);
+
+  // Storage changed outside this component (a file was deleted). Re-read on
+  // the next token only — the mount load above already covers the first run.
+  const lastReloadToken = useRef(reloadToken);
+  useEffect(() => {
+    if (reloadToken === lastReloadToken.current) return;
+    lastReloadToken.current = reloadToken;
+    void load('silent');
+  }, [reloadToken, load]);
 
   // The system settings screen is a separate app: reload when the user comes
   // back so granting access does not require leaving and re-entering the tab.

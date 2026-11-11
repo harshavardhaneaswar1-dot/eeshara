@@ -99,6 +99,34 @@ class RecentFilesModule : Module() {
     }
 
     /**
+     * Deletes a file the Files tab surfaced, from the device.
+     *
+     * MediaStore rows go through ContentResolver so the index stays in step;
+     * scanned entries (WhatsApp's unindexed folders) are plain file paths.
+     * Returns false when the URI is unknown, the provider refuses, or the
+     * "All files access" permission is off — the UI then keeps the file.
+     */
+    AsyncFunction("deleteFile") { uri: String ->
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !Environment.isExternalStorageManager()) {
+        return@AsyncFunction false
+      }
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      try {
+        when {
+          uri.startsWith("content://") ->
+            context.contentResolver.delete(android.net.Uri.parse(uri), null, null) > 0
+          uri.startsWith("file://") -> {
+            val path = java.net.URI(uri).path ?: return@AsyncFunction false
+            java.io.File(path).delete()
+          }
+          else -> java.io.File(uri).delete()
+        }
+      } catch (_: Exception) {
+        false
+      }
+    }
+
+    /**
      * Consumes one "Open with" or Share intent and returns the copied document.
      *
      * The content:// URI from another app is only readable for a short grant,

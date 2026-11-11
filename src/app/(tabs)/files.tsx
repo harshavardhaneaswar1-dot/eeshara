@@ -17,7 +17,12 @@ import { TabScreen } from '@/components/tabs/tab-screen';
 import { useToast } from '@/components/toast';
 import { control, fonts, radius, spacing, type } from '@/constants/tokens';
 import { useFileGroups, type FileGroup } from '@/state/file-groups';
-import { fileKind, type RecentFile } from '@/state/recent-files';
+import {
+  deleteDeviceFile,
+  fileKind,
+  type RecentFile,
+} from '@/state/recent-files';
+import { confirm } from '@/utils/confirm';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 type IconName = { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
@@ -83,6 +88,7 @@ const FOLDER_PLUS_ICON: IconName = {
   web: 'create_new_folder',
 };
 const CREATE_ICON: IconName = { ios: 'plus.circle.fill', android: 'add_circle', web: 'add_circle' };
+const DELETE_ICON: IconName = { ios: 'trash.fill', android: 'delete', web: 'delete' };
 
 function SheetHeader({
   title,
@@ -260,23 +266,29 @@ function ActionTile({
   label,
   icon,
   onPress,
+  danger = false,
+  wide = false,
 }: {
   label: string;
   icon: IconName;
   onPress: () => void;
+  danger?: boolean;
+  wide?: boolean;
 }) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   return (
     <PressableScale
       onPress={onPress}
-      style={styles.actionTile}
+      style={[styles.actionTile, danger && styles.actionTileDanger, wide && styles.actionTileWide]}
       accessibilityRole="button"
       accessibilityLabel={label}>
-      <View style={styles.actionIcon}>
-        <SymbolView name={icon} size={16} tintColor={tc.accent} />
+      <View style={[styles.actionIcon, danger && styles.actionIconDanger]}>
+        <SymbolView name={icon} size={16} tintColor={danger ? tc.danger : tc.accent} />
       </View>
-      <Text numberOfLines={2} style={styles.actionLabel}>
+      <Text
+        numberOfLines={2}
+        style={[styles.actionLabel, danger && styles.actionLabelDanger]}>
         {label}
       </Text>
     </PressableScale>
@@ -307,6 +319,7 @@ export default function FilesRoute() {
   const [activeFile, setActiveFile] = useState<RecentFile | null>(null);
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null);
   const [groupName, setGroupName] = useState('');
+  const [reloadToken, setReloadToken] = useState(0);
   const { groups, createGroup, addFileToGroup, removeFileFromGroup, isFileInGroup } =
     useFileGroups();
   const toast = useToast();
@@ -394,6 +407,38 @@ export default function FilesRoute() {
     toast(`Created ${group.name}`);
     setGroupName('');
     closeSheet();
+  };
+
+  /**
+   * Permanently removes the active file from the phone's storage after an
+   * explicit destructive confirmation. Group memberships go too, and the list
+   * re-reads storage so the row disappears without leaving the tab.
+   */
+  const deleteActiveFile = () => {
+    if (!activeFile) return;
+    const file = activeFile;
+    void confirm({
+      title: 'Delete from device?',
+      message: `${file.name} will be permanently removed from this phone. This cannot be undone.`,
+      confirmLabel: 'Delete',
+      destructive: true,
+    }).then((approved) => {
+      if (!approved) return;
+      void deleteDeviceFile(file).then((deleted) => {
+        if (!deleted) {
+          toast('Could not delete this file', 'warning');
+          return;
+        }
+        for (const group of groups) {
+          if (group.files.some((item) => item.uri === file.uri)) {
+            removeFileFromGroup(group.id, file.uri);
+          }
+        }
+        closeSheet();
+        setReloadToken((value) => value + 1);
+        toast('Deleted from device');
+      });
+    });
   };
 
   const renderMenu = () => (
@@ -601,6 +646,13 @@ export default function FilesRoute() {
                 setMode('create');
               }}
             />
+            <ActionTile
+              label="Delete from device"
+              icon={DELETE_ICON}
+              onPress={deleteActiveFile}
+              danger
+              wide
+            />
           </View>
         </ScrollView>
       </>
@@ -739,6 +791,7 @@ export default function FilesRoute() {
           sort={sort}
           onFileLongPress={openFileDetails}
           onFilesChange={setKnownFiles}
+          reloadToken={reloadToken}
         />
       </TabScreen>
 
@@ -1105,6 +1158,20 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     ...type.bodyMedium,
     color: c.text,
     flex: 1,
+  },
+  actionTileDanger: {
+    borderColor: c.danger,
+  },
+  actionTileWide: {
+    flexBasis: '100%',
+  },
+  actionIconDanger: {
+    // Hex-alpha suffix (#RRGGBBAA): a soft red disc behind the icon, without
+    // dimming the icon itself the way View opacity would.
+    backgroundColor: `${c.danger}2E`,
+  },
+  actionLabelDanger: {
+    color: c.danger,
   },
   pickerScroll: {
     maxHeight: 280,

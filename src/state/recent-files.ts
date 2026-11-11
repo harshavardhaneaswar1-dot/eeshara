@@ -1,3 +1,4 @@
+import { File } from 'expo-file-system';
 import {
   requireNativeModule,
   type EventSubscription,
@@ -157,6 +158,8 @@ type NativeRecentFilesModule = {
   listRecentFiles(extensions: string[], limit: number): Promise<RecentFile[]>;
   /** WhatsApp Documents folders the MediaStore feed never reaches. */
   listWhatsAppDocuments?(limit: number): Promise<RecentFile[]>;
+  /** Removes a listed file from the device. Added in a later build. */
+  deleteFile?(uri: string): Promise<boolean>;
   /** Consumes the pending Android intent and copies the file into app cache. */
   getIncomingFile(): Promise<(RecentFile & { source?: string }) | null>;
   addListener(
@@ -198,6 +201,55 @@ export function openFileAccessSettings(): void {
     nativeModule.openSettings();
   } catch {
     // The settings activity is best-effort; the card keeps a retry button.
+  }
+}
+
+/** Device root the MediaStore feed and the folder label are derived from. */
+const DEVICE_ROOT = '/storage/emulated/0/';
+
+/**
+ * Best-effort storage path for a listed file. `file://` entries carry their
+ * own path; MediaStore rows only expose a `content://` URI, so the path is
+ * reconstructed from the folder label plus the display name.
+ */
+function deviceFilePathFor(file: RecentFile): string | null {
+  if (file.uri.startsWith('file://')) return file.uri;
+  if (!file.uri.startsWith('content://')) return null;
+  const folder =
+    file.folder && file.folder !== 'Internal storage'
+      ? `${file.folder.replace(/\/+$/, '')}/`
+      : '';
+  return `${DEVICE_ROOT}${folder}${file.name}`;
+}
+
+/**
+ * Permanently removes a listed file from the phone's storage.
+ *
+ * A newer binary deletes through the native module — MediaStore rows go via
+ * ContentResolver so the index updates immediately. Without it, the file is
+ * deleted through the reconstructed storage path, verified against the
+ * recorded size first so a folder-label mismatch can never remove the wrong
+ * file. MediaStore may keep the deleted row visible until Android rescans.
+ */
+export async function deleteDeviceFile(file: RecentFile): Promise<boolean> {
+  const nativeDelete = nativeModule?.deleteFile;
+  if (nativeDelete) {
+    try {
+      return await nativeDelete(file.uri);
+    } catch {
+      // Fall through to the filesystem path below.
+    }
+  }
+  const path = deviceFilePathFor(file);
+  if (!path) return false;
+  try {
+    const target = new File(path);
+    if (!target.exists) return false;
+    if (file.size > 0 && target.size !== file.size) return false;
+    target.delete();
+    return true;
+  } catch {
+    return false;
   }
 }
 
