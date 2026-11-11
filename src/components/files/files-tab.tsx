@@ -322,7 +322,7 @@ export function FilesTab({
     if (mode === 'refresh') setRefreshing(true);
 
     try {
-      const next = await listRecentFiles(150);
+      const next = await listRecentFiles(1000);
       setFiles(next);
       setError(null);
     } catch (cause) {
@@ -517,7 +517,7 @@ export function FilesTab({
           <EmptyBlock
             icon={{ ios: 'doc.text.magnifyingglass', android: 'description', web: 'description' }}
             title="No files yet"
-            body="Everything you download — documents, images, audio, video, archives and more — will appear here automatically."
+            body="Documents you download — PDFs, sheets, text files and more — will appear here automatically."
             actionLabel="Refresh"
             onAction={() => void load('refresh')}
           />

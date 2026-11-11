@@ -53,6 +53,8 @@ export default function TabsLayout() {
         <NativeTabs.Trigger.Icon sf="music.note.list" md="library_music" />
         <NativeTabs.Trigger.Label>Library</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
+      
+      
     </NativeTabs>
   );
 }

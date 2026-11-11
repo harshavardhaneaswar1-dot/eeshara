@@ -134,6 +134,20 @@ const VIDEO_EXTENSIONS = new Set([
 ]);
 const ARCHIVE_EXTENSIONS = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'tgz', 'iso']);
 
+/**
+ * Temporary or system junk that can never be opened as a document — partial
+ * browser downloads, WhatsApp cache markers, installers and binary blobs.
+ * Blocked before kind classification so they never reach the Files tab.
+ */
+const JUNK_EXTENSIONS = new Set([
+  // incomplete downloads
+  'part', 'crdownload', 'download', 'partial', 'tmp', 'temp',
+  // system / app markers
+  'trash', 'trashinfo', 'nomedia', 'bak', 'swp', 'swo', 'cache',
+  // binary blobs and installers the viewer cannot open
+  'bin', 'dat', 'data', 'db', 'sqlite', 'apk',
+]);
+
 /** Kinds that never belong in the document list. */
 const NON_DOCUMENT_KINDS = new Set<FileKind>(['image', 'audio', 'video', 'archive']);
 
@@ -198,7 +212,7 @@ async function scanWhatsAppDocuments(limit: number): Promise<RecentFile[]> {
   }
 }
 
-export async function listRecentFiles(limit = 150): Promise<RecentFile[]> {
+export async function listRecentFiles(limit = 1000): Promise<RecentFile[]> {
   if (!nativeModule) return [];
   const [files, whatsapp] = await Promise.all([
     nativeModule.listRecentFiles([], limit),
@@ -290,6 +304,9 @@ export function isDocumentKind(kind: FileKind): boolean {
 }
 
 export function isDocumentFile(name: string, mimeType?: string | null): boolean {
+  // Junk first: a `.part` or `.trash` file is never a document, whatever the
+  // MediaStore row claims its MIME type is.
+  if (JUNK_EXTENSIONS.has(fileExtension(name))) return false;
   return isDocumentKind(fileKind(name, mimeType));
 }
 
