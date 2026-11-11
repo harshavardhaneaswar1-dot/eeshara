@@ -249,6 +249,14 @@ export const type = {
   title: { fontFamily: fonts.bodySemiBold, fontSize: 20, lineHeight: 26 },
   heading: { fontFamily: fonts.bodySemiBold, fontSize: 16, lineHeight: 22 },
   bodyLg: { fontFamily: fonts.body, fontSize: 16, lineHeight: 24 },
+  /**
+   * Full-screen timed lyric line. Deliberately larger than every UI role and
+   * without a fixed `lineHeight`: translated sheets wrap at arbitrary lengths,
+   * and line height must follow the font scale instead of clipping it.
+   */
+  lyric: { fontFamily: fonts.bodyBold, fontSize: 26, letterSpacing: -0.3 },
+  /** Untimed lyrics reader — long-form leading. */
+  lyricPlain: { fontFamily: fonts.body, fontSize: 17, lineHeight: 29 },
   body: { fontFamily: fonts.body, fontSize: 14, lineHeight: 20 },
   bodyMedium: { fontFamily: fonts.bodyMedium, fontSize: 14, lineHeight: 20 },
   bodySemiBold: { fontFamily: fonts.bodySemiBold, fontSize: 14, lineHeight: 20 },
