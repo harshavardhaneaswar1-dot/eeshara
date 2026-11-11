@@ -37,7 +37,7 @@ export function decodeEntities(input: string): string {
 const KEY_NOISE = /[\s!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~–—‘’“”…]+/g;
 
 /** `Tum Hi Ho (From "Aashiqui 2")` and `Tum Hi Ho` are the same recording. */
-const SOUNDTRACK_TAG = /\(\s*from\s+[^()]*\)/gi;
+export const SOUNDTRACK_TAG = /\(\s*from\s+[^()]*\)/gi;
 
 /** Splits `Pritam, Arijit Singh & Shilpa Rao` into individual artist names. */
 const ARTIST_SPLIT = /\s*(?:[,;/|]|\bfeat\.?\b|\bft\.?\b|\band\b)\s*/gi;

@@ -1,13 +1,14 @@
 import { getGaanaLyrics } from './gaana';
 import { getGeniusLyrics } from './genius';
 import { getJiosaavnLyrics } from './jiosaavn';
+import { getLrclibLyrics, type TimedLyricLine } from './lrclib';
 import type { Track } from './types';
 
 /**
- * One lyrics lookup for the whole app. Genius is tried first because it has
- * the deepest catalogue; JioSaavn and Gaana fill the regional gaps Genius
- * misses. None of the sources return timings — the lyrics screen is a plain
- * reader, not a karaoke view.
+ * One lyrics lookup for the whole app. LRCLib is tried first because it can
+ * return words AND timing in a single keyless request; Genius, JioSaavn and
+ * Gaana then fill the gaps with plain sheets. A hit from any source is cached
+ * in memory, and the screen decides between the synced and plain views.
  *
  * DEMAND-ONLY. The cache below is written only when a user opens the lyrics
  * page or asks the chat for words. There is deliberately no prefetch, no
@@ -16,10 +17,13 @@ import type { Track } from './types';
  * in the background.
  */
 
-export type LyricsSource = 'genius' | 'jiosaavn' | 'gaana';
+export type { TimedLyricLine } from './lrclib';
+
+export type LyricsSource = 'lrclib' | 'genius' | 'jiosaavn' | 'gaana';
 
 /** Display names for the lyrics footer and the chat tool result. */
 export const LYRICS_SOURCE_LABELS: Record<LyricsSource, string> = {
+  lrclib: 'LRCLib',
   genius: 'Genius',
   jiosaavn: 'JioSaavn',
   gaana: 'Gaana',
@@ -28,12 +32,19 @@ export const LYRICS_SOURCE_LABELS: Record<LyricsSource, string> = {
 export type LyricsPayload = {
   /** One lyric line per row, with stanza breaks preserved. */
   text: string | null;
+  /**
+   * Timed lines when the source provides them. Null for the plain scrapers.
+   * `text` stays populated alongside it so the chat tool and copying keep
+   * working without knowing about timing.
+   */
+  synced: TimedLyricLine[] | null;
   /** Where the words came from — surfaced in the UI footer. */
   source: LyricsSource | 'none';
 };
 
 export const EMPTY_LYRICS: LyricsPayload = {
   text: null,
+  synced: null,
   source: 'none',
 };
 
@@ -54,7 +65,9 @@ const MAX_CACHE_ENTRIES = 20;
 const cache = new Map<string, { payload: LyricsPayload; bytes: number }>();
 
 function payloadBytes(payload: LyricsPayload): number {
-  return payload.text?.length ?? 0;
+  const lineBytes =
+    payload.synced?.reduce((sum, line) => sum + line.text.length + 16, 0) ?? 0;
+  return (payload.text?.length ?? 0) + lineBytes;
 }
 
 function cacheKey(track: Track): string {
@@ -80,30 +93,57 @@ export async function getLyrics(track: Track, signal?: AbortSignal): Promise<Lyr
     return hit.payload;
   }
 
-  let found = EMPTY_LYRICS;
+  let found: LyricsPayload = EMPTY_LYRICS;
   let failed = false;
   let answered = false;
   let lastError: unknown = null;
 
-  for (const provider of PROVIDERS) {
-    // JioSaavn's sheet lives on its own song page, so it only applies to
-    // tracks that came from its catalogue; skipping keeps a "not applicable"
-    // answer from hiding a real Genius/Gaana outage.
-    if (provider.source === 'jiosaavn' && track.source !== 'jiosaavn') continue;
+  // Timed source first: one keyless request can supply both the words and
+  // their timing. A miss or an outage falls through to the plain scrapers.
+  if (signal?.aborted) return EMPTY_LYRICS;
+  try {
+    const timed = await getLrclibLyrics(track, signal);
+    answered = true;
     if (signal?.aborted) return EMPTY_LYRICS;
-    try {
-      const text = await provider.fetch(track, signal);
-      answered = true;
+    if (timed?.synced) {
+      const words =
+        timed.plain ??
+        timed.synced
+          .map((line) => line.text)
+          .filter((line) => line.length > 0)
+          .join('\n');
+      found = { text: words || null, synced: timed.synced, source: 'lrclib' };
+    } else if (timed?.plain) {
+      found = { text: timed.plain, synced: null, source: 'lrclib' };
+    }
+  } catch (error) {
+    // A timeout or HTTP error from LRCLib says nothing about the other
+    // sources, so keep going and remember the failure for the retry state.
+    failed = true;
+    lastError = error;
+  }
+
+  if (!found.text) {
+    for (const provider of PROVIDERS) {
+      // JioSaavn's sheet lives on its own song page, so it only applies to
+      // tracks that came from its catalogue; skipping keeps a "not applicable"
+      // answer from hiding a real Genius/Gaana outage.
+      if (provider.source === 'jiosaavn' && track.source !== 'jiosaavn') continue;
       if (signal?.aborted) return EMPTY_LYRICS;
-      if (text) {
-        found = { text, source: provider.source };
-        break;
+      try {
+        const text = await provider.fetch(track, signal);
+        answered = true;
+        if (signal?.aborted) return EMPTY_LYRICS;
+        if (text) {
+          found = { text, synced: null, source: provider.source };
+          break;
+        }
+      } catch (error) {
+        // A timeout, dead network, HTTP error or challenge from one source says
+        // nothing about whether the song has lyrics, nor about the next source.
+        failed = true;
+        lastError = error;
       }
-    } catch (error) {
-      // A timeout, dead network, HTTP error or challenge from one source says
-      // nothing about whether the song has lyrics, nor about the next source.
-      failed = true;
-      lastError = error;
     }
   }
 
