@@ -20,6 +20,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { SleepTimerSheet } from '@/components/home/sleep-timer-sheet';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
+import { StorageSettingsRow } from '@/components/storage/storage-settings-row';
 import { useToast } from '@/components/toast';
 import { SettingsGroup, SettingsRow } from '@/components/ui';
 import {
@@ -540,11 +541,7 @@ export default function SettingsScreen() {
               void exportLibrary();
             }}
           />
-          <SettingsRow
-            label="Caches & memory"
-            icon={{ ios: 'archivebox.fill', android: 'storage', web: 'storage' }}
-            onPress={() => router.push('/cache')}
-          />
+          <StorageSettingsRow onPress={() => router.push('/cache')} />
           <SettingsRow
             label="Reset app"
             icon={{ ios: 'trash', android: 'delete', web: 'delete' }}
