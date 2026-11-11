@@ -307,6 +307,10 @@ export function isDocumentFile(name: string, mimeType?: string | null): boolean 
   // Junk first: a `.part` or `.trash` file is never a document, whatever the
   // MediaStore row claims its MIME type is.
   if (JUNK_EXTENSIONS.has(fileExtension(name))) return false;
+  // Extension-less entries are cache/system artifacts — WhatsApp's `.trash`
+  // and `.Shared` folders dump UUID-named files here. The native WhatsApp
+  // scan already drops them; the MediaStore feed needs the same rule.
+  if (!fileExtension(name)) return false;
   return isDocumentKind(fileKind(name, mimeType));
 }
 
