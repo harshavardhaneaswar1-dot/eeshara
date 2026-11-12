@@ -156,6 +156,7 @@ const CHAT_WELCOME: ChatMessage = {
 const CHAT_INPUT_LINE_HEIGHT = 22;
 const CHAT_INPUT_LINES = 5;
 const CHAT_INPUT_MAX_HEIGHT = CHAT_INPUT_LINE_HEIGHT * CHAT_INPUT_LINES + 20;
+const CHAT_INPUT_MIN_HEIGHT = 44;
 
 /**
  * Example prompts the composer's typewriter placeholder cycles through
@@ -681,6 +682,27 @@ export function AssistantTab() {
   const handleComposerBlur = () => {
     setComposerFocused(false);
     focusGlow.value = withTiming(0, { duration: 240 });
+  };
+  // Android (new architecture) never populates contentSizeHeight on
+  // onContentSizeChange, and Yoga's own auto-measure collapses the multiline
+  // field back to one line on every keystroke. So the draft is measured in
+  // JS: an invisible mirror Text wraps exactly like the field, and its line
+  // count sets the height (1..5 lines, then the field scrolls internally).
+  const [composerLines, setComposerLines] = useState(1);
+  // A cleared draft unmounts the mirror, so the count is only read while a
+  // draft exists — the height collapses back to one line on send with no
+  // state reset needed.
+  const draftLines = draft.length === 0 ? 1 : composerLines;
+  const composerHeightStyle = useMemo(() => {
+    const height = Math.min(
+      Math.max(draftLines * CHAT_INPUT_LINE_HEIGHT + 20, CHAT_INPUT_MIN_HEIGHT),
+      CHAT_INPUT_MAX_HEIGHT,
+    );
+    return { height };
+  }, [draftLines]);
+  const handleMirrorLines = (event: { nativeEvent: { lines?: unknown[] } }) => {
+    const lines = event.nativeEvent.lines?.length ?? 0;
+    if (lines > 0) setComposerLines(lines);
   };
   const [modelChoice, setModelChoice] = useState<ChatModelId>('auto');
   const [lastModel, setLastModel] = useState<ChatModelId | null>(null);
@@ -2526,8 +2548,16 @@ export function AssistantTab() {
                 />
               </PressableScale>
               <View style={styles.inputWrap}>
+                {draft.length > 0 && (
+                  <Text
+                    style={styles.composerMirror}
+                    pointerEvents="none"
+                    onTextLayout={handleMirrorLines}>
+                    {draft}
+                  </Text>
+                )}
                 <TextInput
-                  style={[styles.chatInput, styles.input]}
+                  style={[styles.input, styles.chatInput, composerHeightStyle]}
                   value={draft}
                   onChangeText={setDraft}
                   placeholder={composerFocused || composerMotion ? 'Ask anything, paste links…' : ''}
@@ -3172,7 +3202,10 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   composerField: {
     flex: 1,
     flexDirection: 'row',
-    alignItems: 'center',
+    // Icons ride the bottom edge so they stay with the last text line as the
+    // field grows; the input's own padding keeps them centered when it is 1
+    // line tall.
+    alignItems: 'flex-end',
     gap: spacing.sm,
     paddingLeft: spacing.md,
     paddingRight: spacing.sm,
@@ -3210,7 +3243,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   typingText: {
     flexShrink: 1,
     fontSize: 16,
-    lineHeight: CHAT_INPUT_LINE_HEIGHT,
+    lineHeight: 22,
     fontFamily: fonts.body,
     color: c.textSecondary,
   },
@@ -3221,7 +3254,6 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     backgroundColor: c.accent,
   },
   input: {
-    flex: 1,
     color: c.text,
     // 16 also keeps iOS from zooming the field on focus.
     fontSize: 16,
@@ -3230,11 +3262,25 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   chatInput: {
     // Grows with the draft up to five lines, then scrolls inside the field.
+    // Height comes from composerHeightStyle (JS line measurement above):
+    // Yoga's auto-measure collapses this field to one line on Android.
+    flex: 0,
     lineHeight: CHAT_INPUT_LINE_HEIGHT,
     paddingTop: 10,
     paddingBottom: 10,
-    maxHeight: CHAT_INPUT_MAX_HEIGHT,
-    textAlignVertical: 'center',
+  },
+  composerMirror: {
+    // Invisible twin of chatInput used to count wrapped lines — same font,
+    // size and line height, same width, out of the layout flow.
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 10,
+    opacity: 0,
+    fontSize: 16,
+    lineHeight: CHAT_INPUT_LINE_HEIGHT,
+    fontFamily: fonts.body,
+    padding: 0,
   },
   composerSend: {
     width: 44,
