@@ -49,6 +49,37 @@ function pruneCache(keep: string): void {
   }
 }
 
+/** Full remote track list of a link playlist — uncapped, for playback. */
+function fetchRemotePlaylistTracks(
+  playlist: Pick<SavedPlaylist, 'source' | 'refId'>,
+): Promise<{ tracks: Track[]; total: number }> {
+  return playlist.source === 'youtube'
+    ? getYouTubePlaylist(playlist.refId).then((list) => ({
+        tracks: list.tracks,
+        // YouTube reports the full count in the header even when only a
+        // preview page was downloaded — the card's count stays live.
+        total: list.total,
+      }))
+    : // JioSaavn hands back the whole playlist.
+      getPlaylistTracks(playlist.refId).then((list) => ({
+        tracks: list.tracks,
+        total: list.tracks.length,
+      }));
+}
+
+/**
+ * Every playable track of a saved playlist, for loading the whole queue.
+ * Custom lists resolve from their stored tracks; link playlists fetch fresh —
+ * playback must not reuse the Home preview's capped cache.
+ */
+export async function fetchPlaylistTracks(
+  playlist: Pick<SavedPlaylist, 'source' | 'refId' | 'kind' | 'tracks'>,
+): Promise<Track[]> {
+  if (playlist.kind === 'custom') return playlist.tracks ?? [];
+  const list = await fetchRemotePlaylistTracks(playlist);
+  return list.tracks;
+}
+
 function loadTracks(
   playlist: Pick<SavedPlaylist, 'source' | 'refId' | 'kind' | 'tracks'>,
 ): Promise<PlaylistPreview> {
@@ -66,20 +97,10 @@ function loadTracks(
   const key = cacheKey(playlist);
   let request = requestCache.get(key);
   if (!request) {
-    request =
-      playlist.source === 'youtube'
-        ? getYouTubePlaylist(playlist.refId, PREVIEW_LIMIT).then((list) => ({
-            tracks: list.tracks,
-            // YouTube reports the full count in the header even when only a
-            // preview page was downloaded — the card's count stays live.
-            total: list.total,
-          }))
-        : // JioSaavn hands back the whole playlist — keep the true length for
-          // the count even though the preview row only renders PREVIEW_LIMIT.
-          getPlaylistTracks(playlist.refId).then((list) => ({
-            tracks: list.tracks.slice(0, PREVIEW_LIMIT),
-            total: list.tracks.length,
-          }));
+    request = fetchRemotePlaylistTracks(playlist).then((list) => ({
+      tracks: list.tracks.slice(0, PREVIEW_LIMIT),
+      total: list.total,
+    }));
     requestCache.set(key, request);
     request.then(
       (preview) => requestBytes.set(key, JSON.stringify(preview.tracks).length),

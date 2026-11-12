@@ -358,6 +358,25 @@ function buildToolSpecs(): ToolSpec[] {
       },
     },
     {
+      name: 'play_playlist',
+      description:
+        'Play one of the user’s saved playlists. Pass the playlist id (from get_library ' +
+        'section playlists) or its title, exact or partial. Loads the whole queue and ' +
+        'starts the first song. Use this when the user asks to play one of their saved ' +
+        'playlists by name; play_music is only for links. When unsure which saved ' +
+        'playlist matches, call get_library with section playlists first.',
+      parameters: {
+        type: 'object',
+        properties: {
+          playlist: {
+            type: 'string',
+            description: 'Saved playlist id, or its title (exact or partial).',
+          },
+        },
+        required: ['playlist'],
+      },
+    },
+    {
       name: 'get_music_state',
       description:
         'Read the app’s live player state: the current song, whether it is playing or ' +
@@ -615,6 +634,7 @@ const TOOL_ORDER = [
   'search_youtube',
   'movie_songs',
   'play_music',
+  'play_playlist',
   'get_music_state',
   'queue_music',
   'control_playback',
@@ -1133,6 +1153,18 @@ function readChatTitle(call: ToolCall): string | null {
   return title.length > 0 ? title : null;
 }
 
+/** Saved-playlist references: the tool accepts `playlist`, `title` or `name`. */
+function readPlaylistPlayQuery(call: ToolCall): string | null {
+  const args = parseToolArguments(call.arguments);
+  const candidates = [args.playlist, args.title, args.name];
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') continue;
+    const query = candidate.replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (query.length > 0) return query;
+  }
+  return null;
+}
+
 function readPlaylistAction(call: ToolCall): ChatPlaylistAction | null {
   const args = parseToolArguments(call.arguments);
   const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : '';
@@ -1206,24 +1238,30 @@ function musicSourceLabel(source: ChatMusicSource): string {
   return source === 'youtube' ? 'YouTube' : 'JioSaavn';
 }
 
-function formatPlayResult(result: ChatMusicResult): string {
+function formatPlayResult(result: ChatMusicResult, tool: 'play_music' | 'play_playlist'): string {
   if (result.kind === 'track') {
     return (
-      `[Tool result — play_music] Now playing “${result.title}” by ${result.artist} ` +
+      `[Tool result — ${tool}] Now playing “${result.title}” by ${result.artist} ` +
       `(${musicSourceLabel(result.source)}). Playback started in the app. ` +
-      'Confirm briefly; do not call play_music again for this link.'
+      `Confirm briefly; do not call ${tool} again for this.`
     );
   }
   return (
-    `[Tool result — play_music] Loaded the ${musicSourceLabel(result.source)} playlist ` +
+    `[Tool result — ${tool}] Loaded the ${musicSourceLabel(result.source)} playlist ` +
     `“${result.title}” with ${result.count} ${result.count === 1 ? 'song' : 'songs'}; ` +
     `started with “${result.firstTitle}”. ` +
-    'Playback is running in the app. Confirm briefly; do not call play_music again for this link.'
+    `Playback is running in the app. Confirm briefly; do not call ${tool} again.`
   );
 }
 
-function formatPlayError(error: unknown): string {
+function formatPlayError(error: unknown, tool: 'play_music' | 'play_playlist'): string {
   const detail = error instanceof Error ? error.message : 'Unknown error.';
+  if (tool === 'play_playlist') {
+    return (
+      `[Tool result — play_playlist] Could not start that playlist: ${truncate(detail, 200)} ` +
+      'Tell the user briefly. Listing the saved playlists with get_library may help.'
+    );
+  }
   return (
     `[Tool result — play_music] Could not play that link: ${truncate(detail, 200)} ` +
     'Tell the user briefly. If you already have another direct JioSaavn or YouTube link ' +
@@ -2367,6 +2405,7 @@ export type ChatToolStatus =
   | { kind: 'read'; url: string }
   | { kind: 'lyrics'; url: string }
   | { kind: 'play'; url: string; title?: string; count?: number }
+  | { kind: 'playlist_play'; title?: string; count?: number }
   | { kind: 'state' }
   | { kind: 'control'; action: ChatPlaybackAction['action'] }
   | { kind: 'library'; section: ChatLibrarySection }
@@ -2388,6 +2427,8 @@ export type ChatRequestOptions = {
   onToolStatus?: (status: ChatToolStatus | null) => void;
   /** Resolves a JioSaavn/YouTube song or playlist link and starts playback. */
   playMusic?: (url: string) => Promise<ChatMusicResult>;
+  /** Plays a saved playlist (custom or link) by id or title. */
+  playPlaylist?: (query: string) => Promise<ChatMusicResult>;
   /** Searches the app's own catalog for playable songs. */
   searchMusic?: (query: string, limit: number) => Promise<ChatMusicSearchResult[]>;
   /** Searches YouTube for compact playable links. */
@@ -2891,6 +2932,7 @@ export async function requestChatReply(
               item.name === 'search_youtube' ||
               item.name === 'movie_songs' ||
               item.name === 'play_music' ||
+              item.name === 'play_playlist' ||
               item.name === 'get_music_state' ||
               item.name === 'queue_music' ||
               item.name === 'control_playback' ||
@@ -2914,6 +2956,8 @@ export async function requestChatReply(
         const movieLimit = call.name === 'movie_songs' ? readSearchLimit(call, 15, 30) : 15;
         const pageUrl = call.name === 'open_page' ? readPageUrl(call) : null;
         const playUrl = call.name === 'play_music' ? readMusicUrl(call) : null;
+        const playlistPlayQuery =
+          call.name === 'play_playlist' ? readPlaylistPlayQuery(call) : null;
         const lyricsRequest = call.name === 'get_lyrics';
         const lyricsUrl = lyricsRequest ? readMusicUrl(call) : null;
         const queueUrls = call.name === 'queue_music' ? readMusicUrls(call) : [];
@@ -2941,6 +2985,7 @@ export async function requestChatReply(
           movieQuery.length > 0 ||
           pageUrl !== null ||
           playUrl !== null ||
+          playlistPlayQuery !== null ||
           lyricsRequest ||
           queueUrls.length > 0 ||
           stateRequest ||
@@ -3280,7 +3325,7 @@ export async function requestChatReply(
               playedUrls.add(playUrl);
               conversation.push({
                 role: 'user',
-                content: formatPlayResult(played),
+                content: formatPlayResult(played, 'play_music'),
               });
               options.onToolStatus?.({
                 kind: 'play',
@@ -3298,11 +3343,40 @@ export async function requestChatReply(
             } catch (error) {
               conversation.push({
                 role: 'user',
-                content: formatPlayError(error),
+                content: formatPlayError(error, 'play_music'),
               });
               noteTool('play_music', 'Could not start playback', false);
               options.onToolStatus?.(null);
             }
+          }
+        } else if (playlistPlayQuery !== null) {
+          options.onToolStatus?.({ kind: 'playlist_play', title: playlistPlayQuery });
+          try {
+            const played = await options.playPlaylist?.(playlistPlayQuery);
+            if (!played) throw new Error('Playback is not available on this screen.');
+            conversation.push({
+              role: 'user',
+              content: formatPlayResult(played, 'play_playlist'),
+            });
+            options.onToolStatus?.({
+              kind: 'playlist_play',
+              title: played.title,
+              ...(played.kind === 'playlist' ? { count: played.count } : {}),
+            });
+            noteTool(
+              'play_playlist',
+              played.kind === 'playlist'
+                ? `Played “${played.title}” (${played.count} songs)`
+                : `Played “${played.title}”`,
+              true,
+            );
+          } catch (error) {
+            conversation.push({
+              role: 'user',
+              content: formatPlayError(error, 'play_playlist'),
+            });
+            noteTool('play_playlist', 'Could not start the playlist', false);
+            options.onToolStatus?.(null);
           }
         } else if (pageUrl) {
           const page = await buildOpenPageReply({

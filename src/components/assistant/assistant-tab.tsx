@@ -87,6 +87,7 @@ import {
     type,
 } from '@/constants/tokens';
 import { runSearch } from '@/hooks/use-track-search';
+import { fetchPlaylistTracks } from '@/hooks/use-playlist-tracks';
 import { useSpeech } from '@/hooks/use-speech';
 import { useVoiceInput } from '@/hooks/use-voice-input';
 import {
@@ -424,6 +425,9 @@ function toolStatusText(status: ChatToolStatus): string {
     return status.title
       ? `Renaming this chat to “${status.title}”…`
       : 'Renaming this chat…';
+  }
+  if (status.kind === 'playlist_play') {
+    return status.title ? `Playing “${status.title}”…` : 'Playing your playlist…';
   }
   if (status.kind === 'sleep') {
     if (status.action === 'set') {
@@ -1074,6 +1078,37 @@ export function AssistantTab() {
       source: playlist.source,
       count: playlist.tracks.length,
       firstTitle: playlist.tracks[0]?.title ?? '',
+    };
+  };
+
+  // The model can also start one of the saved playlists directly. Custom
+  // lists have no link at all — their tracks resolve locally; link playlists
+  // fetch fresh from their source (never the Home preview's capped cache).
+  const playPlaylistFromChat = async (query: string): Promise<ChatMusicResult> => {
+    const needle = normalizeText(query);
+    if (!needle) throw new Error('Name the playlist to play.');
+    const target = playlists
+      .getPlaylists()
+      .find(
+        (item) => item.id === query.trim() || normalizeText(item.title).includes(needle),
+      );
+    if (!target) {
+      throw new Error(
+        'No saved playlist matches that name. Call get_library with section playlists to list them.',
+      );
+    }
+    const tracks = await fetchPlaylistTracks(target);
+    if (tracks.length === 0) {
+      throw new Error(`“${target.title}” has no playable songs yet.`);
+    }
+    player.playFromList(tracks, 0);
+    toast('Playlist loaded');
+    return {
+      kind: 'playlist',
+      title: target.title,
+      source: target.source,
+      count: tracks.length,
+      firstTitle: tracks[0]?.title ?? '',
     };
   };
 
@@ -1784,6 +1819,7 @@ export function AssistantTab() {
         getLibrary: getLibraryFromHost,
         updateLibrary: updateLibraryFromHost,
         managePlaylist: managePlaylistFromHost,
+        playPlaylist: playPlaylistFromChat,
         renameChat: renameChatFromHost,
         setSleepTimer: setSleepTimerFromChat,
         attachments: prepared,
