@@ -40,6 +40,7 @@ import {
   formatPlaybackRate,
   PlaybackSpeedSheet,
 } from '@/components/player/playback-speed-sheet';
+import { LyricsPanel } from '@/components/player/lyrics-panel';
 import { PlayerShell } from '@/components/player-skeleton';
 import { PressableScale } from '@/components/pressable-scale';
 import { useToast } from '@/components/toast';
@@ -238,6 +239,11 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
   // album, YouTube likes·views chip). Nothing replaces it yet; the transport
   // and every other part of the page stay exactly where they are.
   const [lyricsOpen, setLyricsOpen] = useState(false);
+  // Stretched height of the content slot (viewport minus the transport),
+  // measured off the content view. The lyrics box is capped with it: under
+  // the page ScrollView a purely flex-resolved height lets the inner lyric
+  // list measure unbounded and blow the panel out to full screen.
+  const [slotHeight, setSlotHeight] = useState<number | null>(null);
   // Committed seek target (seconds) held after release until the native
   // position converges on it. While set, the fill and time label keep showing
   // the target instead of snapping back to the stale pre-seek position.
@@ -1064,15 +1070,39 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
             style={styles.flex}
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
-            bounces={false}>
+            bounces={false}
+            // Lyrics mode: the page itself never scrolls (the box is capped
+            // to its slot), so the inner lyric list owns vertical drags
+            // instead of fighting the page ScrollView for the gesture.
+            scrollEnabled={!lyricsOpen}>
 
           {/* Artwork + metadata — or, in lyrics mode, the lyrics box. The box
               fills the same slot edge-to-edge (matching the deck card's
               radius and glass surface below it), so the transport does not
-              move and the page keeps its default background. Lyrics go
-              inside the box in a later step. */}
-          <View style={styles.content}>
-            {lyricsOpen ? <View style={styles.lyricsBox} /> : (
+              move and the page keeps its default background. The lyrics
+              panel mounts inside it, keyed by track so a song change
+              remounts it: offset, follow mode and measured lines reset. */}
+          <View
+            style={styles.content}
+            onLayout={(event) => {
+              const h = event.nativeEvent.layout.height;
+              setSlotHeight((prev) => (prev !== null && Math.abs(prev - h) < 2 ? prev : h));
+            }}>
+            {lyricsOpen ? (
+              <View
+                style={[
+                  styles.lyricsBox,
+                  {
+                    // Hard pixel cap. In the bounded layout flex already
+                    // resolves the box to exactly this size; the cap only
+                    // kicks in while the page ScrollView would otherwise
+                    // measure the lyric list unbounded and blow it up.
+                    maxHeight: (slotHeight ?? height * 0.5) - spacing.sm * 2,
+                  },
+                ]}>
+                <LyricsPanel key={track ? `${track.source}:${track.id}` : 'none'} />
+              </View>
+            ) : (
               <>
             <GestureDetector gesture={artPanGesture}>
               <Animated.View entering={ZoomIn.springify().damping(16).mass(0.7)}>
@@ -1847,7 +1877,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   // Lyrics-mode container. Same surface and radius as the deck card below,
   // so the two read as one console: a glass box with a hairline border that
-  // fills the slot the artwork left. Nothing inside yet — lyrics land here.
+  // fills the slot the artwork left. The lyrics panel mounts inside it.
   lyricsBox: {
     flex: 1,
     alignSelf: 'stretch',
