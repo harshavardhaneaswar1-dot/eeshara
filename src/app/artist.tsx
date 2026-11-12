@@ -306,6 +306,7 @@ export default function ArtistScreen() {
             showsVerticalScrollIndicator={false}
             initialNumToRender={12}
             windowSize={5}
+            removeClippedSubviews
             viewabilityConfig={trackArt.viewabilityConfig}
             onViewableItemsChanged={trackArt.onViewableItemsChanged}
             onEndReached={loadMore}

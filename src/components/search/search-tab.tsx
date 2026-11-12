@@ -372,6 +372,7 @@ export function SearchTab() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           style={styles.resultsScroll}
+          removeClippedSubviews
           contentContainerStyle={styles.resultsList}
           initialNumToRender={10}
           windowSize={5}

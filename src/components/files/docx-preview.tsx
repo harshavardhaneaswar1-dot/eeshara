@@ -337,6 +337,7 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
       initialNumToRender={20}
       maxToRenderPerBatch={16}
       windowSize={9}
+      removeClippedSubviews
       ListFooterComponent={footer}
     />
   );

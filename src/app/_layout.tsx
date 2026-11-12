@@ -96,13 +96,25 @@ export default function RootLayout() {
     const startupCleanup = setTimeout(() => {
       void maybeClearArtworkDiskCache();
     }, 5000);
+    let lateSweep: ReturnType<typeof setTimeout> | null = null;
     const subscription = AppState.addEventListener('change', (state) => {
       if (state !== 'background') return;
       Image.clearMemoryCache().catch(() => {});
       void maybeClearArtworkDiskCache();
+      // Decodes still in flight when we left the foreground land a beat later;
+      // sweep again so the process freezes clean. Skipped when the user
+      // already came back — a mid-session wipe would only force re-decodes.
+      if (lateSweep) clearTimeout(lateSweep);
+      lateSweep = setTimeout(() => {
+        lateSweep = null;
+        if (AppState.currentState !== 'active') {
+          Image.clearMemoryCache().catch(() => {});
+        }
+      }, 1500);
     });
     return () => {
       clearTimeout(startupCleanup);
+      if (lateSweep) clearTimeout(lateSweep);
       subscription.remove();
     };
   }, []);

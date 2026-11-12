@@ -435,6 +435,7 @@ function DownloadsPane() {
           items.length === 0 && styles.emptyListContent,
         ]}
         showsVerticalScrollIndicator={false}
+        removeClippedSubviews
         ListHeaderComponent={
           items.length > 0 ? (
             <SectionHead
@@ -492,6 +493,7 @@ function FavoritesPane() {
           favorites.length === 0 && styles.emptyListContent,
         ]}
         showsVerticalScrollIndicator={false}
+        removeClippedSubviews
         ListHeaderComponent={
           favorites.length > 0 ? (
             <SectionHead title="Liked songs" count={favorites.length} />
@@ -553,6 +555,7 @@ function HistoryPane() {
           history.length === 0 && styles.emptyListContent,
         ]}
         showsVerticalScrollIndicator={false}
+        removeClippedSubviews
         ListHeaderComponent={
           history.length > 0 ? (
             <SectionHead

@@ -144,6 +144,7 @@ export default function ChartsScreen() {
                 charts.length === 0 && styles.gridContentEmpty,
               ]}
               showsVerticalScrollIndicator={false}
+              removeClippedSubviews
               viewabilityConfig={chartArt.viewabilityConfig}
               onViewableItemsChanged={chartArt.onViewableItemsChanged}
               ListHeaderComponent={

@@ -553,6 +553,7 @@ export function FilesTab({
       keyExtractor={(item) => item.uri}
       showsVerticalScrollIndicator={false}
       stickySectionHeadersEnabled={false}
+      removeClippedSubviews
       contentContainerStyle={styles.content}
       refreshControl={
         <RefreshControl

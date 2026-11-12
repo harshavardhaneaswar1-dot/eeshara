@@ -261,6 +261,7 @@ function CardListScreen({ kind, title }: { kind: CardKind; title: string }) {
             columnWrapperStyle={styles.column}
             contentContainerStyle={[styles.gridContent, { paddingBottom: spacing.xxl + bottomInset }]}
             showsVerticalScrollIndicator={false}
+            removeClippedSubviews
             viewabilityConfig={cardArt.viewabilityConfig}
             onViewableItemsChanged={cardArt.onViewableItemsChanged}
             refreshControl={
@@ -605,6 +606,7 @@ function TrackListScreen({
         showsVerticalScrollIndicator={false}
         initialNumToRender={12}
         windowSize={5}
+        removeClippedSubviews
         viewabilityConfig={trackArt.viewabilityConfig}
         onViewableItemsChanged={trackArt.onViewableItemsChanged}
         refreshControl={
