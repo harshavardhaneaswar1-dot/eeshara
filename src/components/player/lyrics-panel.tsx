@@ -41,8 +41,8 @@ const OFFSET_STEP_MS = 500;
 const OFFSET_LIMIT_MS = 3000;
 /** Strong ease-out: motion starts immediately and settles without a bounce. */
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
-/** How far down the viewport the current line sits while following. */
-const ACTIVE_LINE_ANCHOR = 0.38;
+/** The current line parks at the exact middle of the box while following. */
+const ACTIVE_LINE_ANCHOR = 0.5;
 
 /**
  * Lyrics living inside the full-screen player.
