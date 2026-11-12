@@ -33,7 +33,9 @@ const requestBytes = new Map<string, number>();
  */
 const MAX_CACHE_ENTRIES = 30;
 
-function cacheKey(playlist: SavedPlaylist): string {
+function cacheKey(
+  playlist: Pick<SavedPlaylist, 'source' | 'refId'>,
+): string {
   return `${playlist.source}:${playlist.refId}`;
 }
 
@@ -47,7 +49,20 @@ function pruneCache(keep: string): void {
   }
 }
 
-function loadTracks(playlist: SavedPlaylist): Promise<PlaylistPreview> {
+function loadTracks(
+  playlist: Pick<SavedPlaylist, 'source' | 'refId' | 'kind' | 'tracks'>,
+): Promise<PlaylistPreview> {
+  // Custom playlists carry their own tracks — resolve locally, no network.
+  // Their ids are not JioSaavn listids, so routing a custom playlist through
+  // the remote fetch fails with "Only numbers are allowed" and the Home card
+  // shows "Couldn't load songs" for every user-created list.
+  if (playlist.kind === 'custom') {
+    const tracks = playlist.tracks ?? [];
+    return Promise.resolve({
+      tracks: tracks.slice(0, PREVIEW_LIMIT),
+      total: tracks.length,
+    });
+  }
   const key = cacheKey(playlist);
   let request = requestCache.get(key);
   if (!request) {
@@ -107,13 +122,25 @@ export function usePlaylistTracks(playlist: SavedPlaylist) {
   const seqRef = useRef(0);
 
   const { source: playlistSource, refId: playlistRefId } = playlist;
-  const playlistKey = cacheKey({ source: playlistSource, refId: playlistRefId } as SavedPlaylist);
+  const playlistKey = cacheKey({ source: playlistSource, refId: playlistRefId });
   const key = useMemo(() => `${playlistKey}|${retryToken}`, [playlistKey, retryToken]);
+
+  // What loadTracks actually needs. `tracks` joins the deps so editing a
+  // custom playlist refreshes its Home preview without a cache flush.
+  const spec = useMemo(
+    () => ({
+      source: playlistSource,
+      refId: playlistRefId,
+      kind: playlist.kind,
+      tracks: playlist.tracks,
+    }),
+    [playlistSource, playlistRefId, playlist.kind, playlist.tracks],
+  );
 
   const load = useCallback(
     async (loadKey: string) => {
       const seq = ++seqRef.current;
-      const result = await loadTracks({ source: playlistSource, refId: playlistRefId } as SavedPlaylist).then(
+      const result = await loadTracks(spec).then(
         (preview) => ({ tracks: preview.tracks, total: preview.total, error: null as string | null }),
         (error: unknown) => ({
           tracks: [] as Track[],
@@ -124,7 +151,7 @@ export function usePlaylistTracks(playlist: SavedPlaylist) {
       if (seq !== seqRef.current) return;
       setState({ key: loadKey, tracks: result.tracks, total: result.total, error: result.error });
     },
-    [playlistSource, playlistRefId],
+    [spec],
   );
 
   useEffect(() => {
