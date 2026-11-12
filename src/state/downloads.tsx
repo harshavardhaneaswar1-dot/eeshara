@@ -35,6 +35,11 @@ type DownloadsContextValue = {
    */
   progress: (id: string) => number;
   toggleDownload: (track: Track) => void;
+  /** Downloads several tracks with limited concurrency. Resolves when all settle. */
+  downloadMany: (
+    tracks: readonly Track[],
+    concurrency?: number,
+  ) => Promise<{ started: number; done: number; failed: number }>;
   /** Tracks with an in-flight download, in the order they were started. */
   activeTracks: Track[];
   downloadedTracks: Track[];
@@ -47,6 +52,11 @@ const DownloadsContext = createContext<DownloadsContextValue | null>(null);
 type DownloadsActionsValue = {
   /** Start, cancel or remove the download for one track. */
   toggleDownload: (track: Track) => void;
+  /** Batch-download with a worker pool, for "download all" surfaces. */
+  downloadMany: (
+    tracks: readonly Track[],
+    concurrency?: number,
+  ) => Promise<{ started: number; done: number; failed: number }>;
 };
 
 /**
@@ -184,10 +194,15 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const startDownload = useCallback((track: Track) => {
+  /**
+   * Starts one download and resolves when it settles: true when stored,
+   * false when it failed, was cancelled, or was already covered by another
+   * entry/in-flight task at call time.
+   */
+  const runDownload = useCallback((track: Track): Promise<boolean> => {
     const id = track.id;
-    if (controllers.current.has(id)) return;
-    if (entriesRef.current.some((entry) => entry.track.id === id)) return;
+    if (controllers.current.has(id)) return Promise.resolve(false);
+    if (entriesRef.current.some((entry) => entry.track.id === id)) return Promise.resolve(false);
 
     const controller = new AbortController();
     controllers.current.set(id, controller);
@@ -202,10 +217,10 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
       return next;
     });
 
-    void (async () => {
+    return (async (): Promise<boolean> => {
       try {
         const { url } = await resolveStreamUrl(track);
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return false;
 
         const dir = downloadsDir();
         try {
@@ -237,7 +252,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
             }
           },
         });
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return false;
 
         const size = typeof file.size === 'number' && file.size > 0 ? file.size : null;
         const entry: DownloadEntry = {
@@ -252,13 +267,15 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         for (const item of evicted) deleteFileForTrack(item.track.id);
         entriesRef.current = next;
         setEntries(next);
+        return true;
       } catch {
         if (controller.signal.aborted) {
           deleteFileForTrack(id);
-          return;
+          return false;
         }
         deleteFileForTrack(id);
         setErrorIds((prev) => ({ ...prev, [id]: true }));
+        return false;
       } finally {
         controllers.current.delete(id);
         delete lastEmitted.current[id];
@@ -325,9 +342,42 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         removeDownload(id);
         return;
       }
-      startDownload(track);
+      runDownload(track);
     },
-    [removeDownload, startDownload],
+    [removeDownload, runDownload],
+  );
+
+  /**
+   * Batch download with a small worker pool — firing every track at once
+   * would open hundreds of sockets and starve both the network and the UI.
+   * Already-downloaded and in-flight tracks are filtered up front, and the
+   * MAX_DOWNLOADS cap bounds how many can even start. Resolves with counts
+   * once every started download has settled.
+   */
+  const downloadMany = useCallback(
+    async (tracks: readonly Track[], concurrency = 3) => {
+      const pending = tracks.filter(
+        (track) =>
+          !controllers.current.has(track.id) &&
+          !entriesRef.current.some((entry) => entry.track.id === track.id),
+      );
+      const budget = Math.max(MAX_DOWNLOADS - entriesRef.current.length, 0);
+      const queue = pending.slice(0, budget);
+      let cursor = 0;
+      let done = 0;
+      let failed = 0;
+      const worker = async () => {
+        while (cursor < queue.length) {
+          const track = queue[cursor];
+          cursor += 1;
+          if (await runDownload(track)) done += 1;
+          else failed += 1;
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
+      return { started: queue.length, done, failed };
+    },
+    [runDownload],
   );
 
   const status = useCallback(
@@ -366,6 +416,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     status,
     progress,
     toggleDownload,
+    downloadMany,
     activeTracks,
     downloadedTracks,
     localUri,
@@ -375,8 +426,8 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     [downloadedTracks, activeTracks],
   );
   const actionsValue = useMemo<DownloadsActionsValue>(
-    () => ({ toggleDownload }),
-    [toggleDownload],
+    () => ({ toggleDownload, downloadMany }),
+    [toggleDownload, downloadMany],
   );
   return (
     <DownloadsShelfContext.Provider value={shelfValue}>

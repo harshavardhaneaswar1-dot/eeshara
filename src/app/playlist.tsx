@@ -324,7 +324,8 @@ function TrackListScreen({
   const styles = useThemedStyles(stylesFactory);
   const player = usePlayerActions();
   const { favorites } = useFavorites();
-  const { downloadedTracks, activeTracks, progress, toggleDownload } = useDownloads();
+  const { downloadedTracks, activeTracks, progress, toggleDownload, status: downloadStatus, downloadMany } =
+    useDownloads();
   const { topTracks } = usePlayStats();
   useClearImagesOnBlur();
   const bottomInset = useMiniPlayerInset();
@@ -352,7 +353,8 @@ function TrackListScreen({
     },
     [toggleDownload, toast],
   );
-  const { playlists, renamePlaylist, removePlaylist } = useSavedPlaylists();
+  const { playlists, renamePlaylist, removePlaylist, removeTrackFromPlaylist } =
+    useSavedPlaylists();
   const { history } = usePlayerQueue();
   const picks = usePicks(history, favorites, trackKind === 'picks');
   const [pickerTrack, setPickerTrack] = useState<Track | null>(null);
@@ -440,6 +442,56 @@ function TrackListScreen({
   const tracks = remoteTracks ?? localTracks;
   const count = tracks?.length ?? 0;
   const activeDownloadCount = trackKind === 'downloads' ? activeTracks.length : 0;
+
+  // Per-song remove — only custom playlists own their track list; link lists
+  // would just re-fetch the song on the next refresh.
+  const handleRemoveTrack = useCallback(
+    (target: Track) => {
+      if (!customPlaylist) return;
+      removeTrackFromPlaylist(customPlaylist.id, target.id);
+      toast('Removed from playlist');
+    },
+    [customPlaylist, removeTrackFromPlaylist, toast],
+  );
+  const handleQueueAll = useCallback(() => {
+    const list = tracks ?? [];
+    if (list.length === 0) return;
+    const added = player.queueTracks(list, 'end');
+    toast(
+      added > 0
+        ? `Added ${added} ${added === 1 ? 'song' : 'songs'} to the queue`
+        : 'All songs are already in the queue',
+    );
+  }, [tracks, player, toast]);
+  const [downloadingAll, setDownloadingAll] = useState(false);
+  const handleDownloadAll = useCallback(async () => {
+    const list = tracks ?? [];
+    if (list.length === 0 || downloadingAll) return;
+    const pending = list.filter((track) => {
+      const state = downloadStatus(track.id);
+      return state === 'none' || state === 'error';
+    });
+    if (pending.length === 0) {
+      toast('Every song is already downloaded.');
+      return;
+    }
+    setDownloadingAll(true);
+    toast(`Downloading ${pending.length} ${pending.length === 1 ? 'song' : 'songs'}…`);
+    try {
+      const { done, failed } = await downloadMany(pending);
+      if (done > 0) {
+        toast(
+          failed > 0
+            ? `${done} ${done === 1 ? 'song' : 'songs'} downloaded · ${failed} failed`
+            : `Downloaded ${done === 1 ? '1 song' : `${done} songs`}`,
+        );
+      } else if (failed > 0) {
+        toast('Downloads failed. Check your connection and try again.', 'error');
+      }
+    } finally {
+      setDownloadingAll(false);
+    }
+  }, [tracks, downloadStatus, downloadMany, downloadingAll, toast]);
 
   const title = paramTitle ?? customPlaylist?.title ?? remoteMeta.title ?? 'Playlist';
   const subtitle =
@@ -545,6 +597,7 @@ function TrackListScreen({
             onPlayNext={handlePlayNext}
             onAddToQueue={handleAddToQueue}
             onAddToPlaylist={setPickerTrack}
+            onRemoveFromPlaylist={isCustom && customPlaylist ? handleRemoveTrack : undefined}
             onRemoveDownload={trackKind === 'downloads' ? handleRemoveDownload : undefined}
           />
         )}
@@ -706,6 +759,38 @@ function TrackListScreen({
                 />
                 <Text style={styles.shuffleLabel}>Shuffle</Text>
               </PressableScale>
+              <PressableScale
+                onPress={handleQueueAll}
+                haptic={false}
+                disabled={count === 0}
+                style={[styles.secondaryAction, count === 0 && styles.actionDisabled]}
+                accessibilityRole="button"
+                accessibilityLabel={`Queue all ${title}`}>
+                <SymbolView
+                  name={{ ios: 'text.append', android: 'queue_music', web: 'queue_music' }}
+                  size={18}
+                  tintColor={tc.text}
+                />
+                <Text style={styles.secondaryLabel}>Queue</Text>
+              </PressableScale>
+              {trackKind !== 'downloads' && (
+                <PressableScale
+                  onPress={handleDownloadAll}
+                  haptic={false}
+                  disabled={count === 0 || downloadingAll}
+                  style={[styles.secondaryAction, (count === 0 || downloadingAll) && styles.actionDisabled]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Download all ${title}`}>
+                  <SymbolView
+                    name={{ ios: 'arrow.down.circle', android: 'download', web: 'download' }}
+                    size={18}
+                    tintColor={tc.text}
+                  />
+                  <Text style={styles.secondaryLabel}>
+                    {downloadingAll ? 'Saving…' : 'Download'}
+                  </Text>
+                </PressableScale>
+              )}
             </View>
             {trackKind === 'downloads' && activeTracks.length > 0 && (
               <View style={styles.downloadingSection}>
@@ -863,6 +948,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   actions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
     marginTop: spacing.sm,
   },
@@ -906,6 +992,22 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     borderColor: c.hairlineSoft,
   },
   shuffleLabel: {
+    ...type.bodySemiBold,
+    color: c.text,
+  },
+  // Queue / Download pills — slimmer than the primary pair so four fit a row.
+  secondaryAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 44,
+    paddingHorizontal: 14,
+    borderRadius: radius.pill,
+    backgroundColor: c.surface,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+  },
+  secondaryLabel: {
     ...type.bodySemiBold,
     color: c.text,
   },

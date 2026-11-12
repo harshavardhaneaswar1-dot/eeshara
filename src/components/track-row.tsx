@@ -27,6 +27,8 @@ type TrackRowProps = {
   onPlayNext?: (track: Track) => void;
   onAddToQueue?: (track: Track) => void;
   onAddToPlaylist?: (track: Track) => void;
+  /** Adds a destructive "Remove from playlist" entry — only pass on a custom playlist's own screen. */
+  onRemoveFromPlaylist?: (track: Track) => void;
   /** Adds a destructive "Remove download" entry - only pass for saved offline tracks. */
   onRemoveDownload?: (track: Track) => void;
 };
@@ -37,12 +39,15 @@ function TrackRowImpl({
   onPlayNext,
   onAddToQueue,
   onAddToPlaylist,
+  onRemoveFromPlaylist,
   onRemoveDownload,
 }: TrackRowProps) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const isYoutube = track.source === 'youtube';
-  const showMenu = Boolean(onPlayNext || onAddToQueue || onAddToPlaylist || onRemoveDownload);
+  const showMenu = Boolean(
+    onPlayNext || onAddToQueue || onAddToPlaylist || onRemoveFromPlaylist || onRemoveDownload,
+  );
   const artwork = useVisibleArtwork(track.artwork ? rowArtwork(track.artwork) : undefined);
 
   const menuOptions = useMemo<MenuOption[]>(() => {
@@ -72,6 +77,15 @@ function TrackRowImpl({
         onSelect: () => onAddToPlaylist(track),
       });
     }
+    if (onRemoveFromPlaylist) {
+      options.push({
+        key: 'remove-from-playlist',
+        label: 'Remove from playlist',
+        icon: { ios: 'minus.circle', android: 'playlist_remove', web: 'playlist_remove' },
+        tone: 'danger',
+        onSelect: () => onRemoveFromPlaylist(track),
+      });
+    }
     if (onRemoveDownload) {
       options.push({
         key: 'remove-download',
@@ -82,7 +96,15 @@ function TrackRowImpl({
       });
     }
     return options;
-  }, [showMenu, onPlayNext, onAddToQueue, onAddToPlaylist, onRemoveDownload, track]);
+  }, [
+    showMenu,
+    onPlayNext,
+    onAddToQueue,
+    onAddToPlaylist,
+    onRemoveFromPlaylist,
+    onRemoveDownload,
+    track,
+  ]);
 
   return (
     <View style={styles.rowWrap}>
