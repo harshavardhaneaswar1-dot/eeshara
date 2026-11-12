@@ -234,6 +234,10 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
   const dismissCommit = height * DISMISS_COMMIT_FRACTION;
   const [barWidth, setBarWidth] = useState(0);
   const [scrubFrac, setScrubFrac] = useState<number | null>(null);
+  // Lyrics mode: ONLY the artwork/metadata block hides (image, title, artist,
+  // album, YouTube likes·views chip). Nothing replaces it yet; the transport
+  // and every other part of the page stay exactly where they are.
+  const [lyricsOpen, setLyricsOpen] = useState(false);
   // Committed seek target (seconds) held after release until the native
   // position converges on it. While set, the fill and time label keep showing
   // the target instead of snapping back to the stale pre-seek position.
@@ -1062,8 +1066,13 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
             showsVerticalScrollIndicator={false}
             bounces={false}>
 
-          {/* Crisp artwork card + metadata */}
+          {/* Artwork + metadata. In lyrics mode this block hides completely —
+              image, title, artist, album and the views chip. Nothing is put
+              in its place yet; the content slot simply goes empty and the
+              transport below keeps its position. */}
           <View style={styles.content}>
+            {lyricsOpen ? null : (
+              <>
             <GestureDetector gesture={artPanGesture}>
               <Animated.View entering={ZoomIn.springify().damping(16).mass(0.7)}>
                 <View style={styles.artStack}>
@@ -1204,6 +1213,8 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
                 </View>
               )}
             </Animated.View>
+              </>
+            )}
           </View>
 
           {/* Control deck. Anchored to the bottom of the viewport so the
@@ -1444,19 +1455,25 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
 
             <PressableScale
               onPress={() => {
+                // Toggles lyrics mode: the artwork/metadata block (image,
+                // title, artist, album, views chip) hides; the transport and
+                // the rest of the page stay untouched. Tap again to restore.
                 haptics.medium();
-                router.push('/lyrics');
+                setLyricsOpen((open) => !open);
               }}
               hitSlop={8}
               style={styles.actionPillItem}
               accessibilityRole="button"
-              accessibilityLabel={`Lyrics for ${track.title}`}>
+              accessibilityLabel={`Lyrics for ${track.title}`}
+              accessibilityState={{ selected: lyricsOpen }}>
               <SymbolView
                 name={{ ios: 'text.quote', android: 'lyrics', web: 'lyrics' }}
                 size={22}
-                tintColor={tc.textSecondary}
+                tintColor={lyricsOpen ? tc.accent : tc.textSecondary}
               />
-              <Text style={styles.actionPillText}>Lyrics</Text>
+              <Text style={[styles.actionPillText, lyricsOpen && styles.actionPillTextActive]}>
+                Lyrics
+              </Text>
             </PressableScale>
 
             <View style={styles.actionPillDivider} />
@@ -2110,6 +2127,9 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   actionPillText: {
     ...type.label,
     color: c.textSecondary,
+  },
+  actionPillTextActive: {
+    color: c.accent,
   },
   speedChip: {
     minWidth: 44,
