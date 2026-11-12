@@ -538,6 +538,23 @@ function buildToolSpecs(): ToolSpec[] {
       },
     },
     {
+      name: 'rename_chat',
+      description:
+        'Rename the current conversation. Call only when the user asks to rename, retitle ' +
+        'or name this chat. Pick a short title (3-6 words) from what the chat is about, ' +
+        'without quotes. Playlist names are manage_playlist, never this tool.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: {
+            type: 'string',
+            description: 'The new short title for this conversation.',
+          },
+        },
+        required: ['title'],
+      },
+    },
+    {
       name: 'update_library',
       description:
         'Save or remove a song in the user’s library. Actions: favorite, unfavorite, ' +
@@ -604,6 +621,7 @@ const TOOL_ORDER = [
   'get_lyrics',
   'get_library',
   'manage_playlist',
+  'rename_chat',
   'update_library',
   'set_sleep_timer',
   'web_search',
@@ -1107,6 +1125,14 @@ const PLAYLIST_ACTIONS = new Set<ChatPlaylistAction['action']>([
   'remove_track',
 ]);
 
+/** Chat titles follow the manual drawer rename: one line, max 44 characters. */
+function readChatTitle(call: ToolCall): string | null {
+  const args = parseToolArguments(call.arguments);
+  if (typeof args.title !== 'string') return null;
+  const title = args.title.replace(/\s+/g, ' ').trim().slice(0, 44);
+  return title.length > 0 ? title : null;
+}
+
 function readPlaylistAction(call: ToolCall): ChatPlaylistAction | null {
   const args = parseToolArguments(call.arguments);
   const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : '';
@@ -1505,7 +1531,7 @@ function formatLibrarySnapshot(
 }
 
 function formatLibraryActionResult(
-  tool: 'manage_playlist' | 'update_library' | 'set_sleep_timer',
+  tool: 'manage_playlist' | 'rename_chat' | 'update_library' | 'set_sleep_timer',
   result: ChatLibraryActionResult,
 ): string {
   if (result.cancelled) {
@@ -2346,6 +2372,7 @@ export type ChatToolStatus =
   | { kind: 'library'; section: ChatLibrarySection }
   | { kind: 'update'; action: ChatLibraryUpdate['action'] }
   | { kind: 'playlist'; action: ChatPlaylistAction['action']; title?: string }
+  | { kind: 'chat'; title?: string }
   | { kind: 'sleep'; action: ChatSleepTimerAction['action']; minutes?: number }
   | {
       kind: 'queue';
@@ -2379,6 +2406,8 @@ export type ChatRequestOptions = {
   updateLibrary?: (action: ChatLibraryUpdate) => Promise<ChatLibraryActionResult>;
   /** Creates, renames, deletes or edits a saved playlist. */
   managePlaylist?: (action: ChatPlaylistAction) => Promise<ChatLibraryActionResult>;
+  /** Renames the current conversation for the Recent chats drawer. */
+  renameChat?: (title: string) => Promise<ChatLibraryActionResult>;
   /** Sets, changes or clears the sleep timer. */
   setSleepTimer?: (action: ChatSleepTimerAction) => Promise<ChatLibraryActionResult>;
   /** Files for a one-turn multimodal request; only Gemini consumes them. */
@@ -2868,6 +2897,7 @@ export async function requestChatReply(
               item.name === 'get_lyrics' ||
               item.name === 'get_library' ||
               item.name === 'manage_playlist' ||
+              item.name === 'rename_chat' ||
               item.name === 'update_library' ||
               item.name === 'set_sleep_timer',
           ) ?? message.toolCalls[0];
@@ -2901,6 +2931,7 @@ export async function requestChatReply(
         const libraryUpdate = call.name === 'update_library' ? readLibraryUpdate(call) : null;
         const playlistAction =
           call.name === 'manage_playlist' ? readPlaylistAction(call) : null;
+        const chatTitle = call.name === 'rename_chat' ? readChatTitle(call) : null;
         const sleepAction =
           call.name === 'set_sleep_timer' ? readSleepTimerAction(call) : null;
         const runnable =
@@ -2917,6 +2948,7 @@ export async function requestChatReply(
           libraryRequest ||
           libraryUpdate !== null ||
           playlistAction !== null ||
+          chatTitle !== null ||
           sleepAction !== null;
 
         if (toolRounds >= attempt.maxToolRounds || !runnable) {
@@ -3049,6 +3081,28 @@ export async function requestChatReply(
                 'Tell the user briefly.',
             });
             noteTool('manage_playlist', 'Playlist change failed', false);
+          } finally {
+            options.onToolStatus?.(null);
+          }
+        } else if (chatTitle !== null) {
+          options.onToolStatus?.({ kind: 'chat', title: chatTitle });
+          try {
+            const result = await options.renameChat?.(chatTitle);
+            if (!result) throw new Error('Chat renaming is not available on this screen.');
+            conversation.push({
+              role: 'user',
+              content: formatLibraryActionResult('rename_chat', result),
+            });
+            noteTool('rename_chat', result.detail, result.ok || result.cancelled === true);
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : 'Unknown error.';
+            conversation.push({
+              role: 'user',
+              content:
+                `[Tool result — rename_chat] Failed: ${truncate(detail, 200)} ` +
+                'Tell the user briefly.',
+            });
+            noteTool('rename_chat', 'Chat rename failed', false);
           } finally {
             options.onToolStatus?.(null);
           }

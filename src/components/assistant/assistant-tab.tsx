@@ -419,6 +419,11 @@ function toolStatusText(status: ChatToolStatus): string {
     };
     return labels[status.action] ?? 'Editing your playlist…';
   }
+  if (status.kind === 'chat') {
+    return status.title
+      ? `Renaming this chat to “${status.title}”…`
+      : 'Renaming this chat…';
+  }
   if (status.kind === 'sleep') {
     if (status.action === 'set') {
       return status.minutes
@@ -1643,6 +1648,32 @@ export function AssistantTab() {
     };
   };
 
+  // The model can retitle the open conversation. Writes the live log so a
+  // rename never reverts messages the debounced autosave has not flushed
+  // yet, and `renamedTitlesRef` keeps the title across later autosaves.
+  const renameChatFromHost = async (title: string): Promise<ChatLibraryActionResult> => {
+    if (!activeSessionId) {
+      return {
+        action: 'rename_chat',
+        ok: false,
+        detail: 'Nothing saved to rename yet — send a message first.',
+      };
+    }
+    const sessions = await saveChatSession({
+      id: activeSessionId,
+      title,
+      messages,
+      updatedAt: Date.now(),
+    });
+    renamedTitlesRef.current.set(activeSessionId, title);
+    setRecentSessions(sessions);
+    return {
+      action: 'rename_chat',
+      ok: true,
+      detail: `Renamed this chat to “${title}”.`,
+    };
+  };
+
   const setSleepTimerFromChat = async (
     action: ChatSleepTimerAction,
   ): Promise<ChatLibraryActionResult> => {
@@ -1731,6 +1762,7 @@ export function AssistantTab() {
         getLibrary: getLibraryFromHost,
         updateLibrary: updateLibraryFromHost,
         managePlaylist: managePlaylistFromHost,
+        renameChat: renameChatFromHost,
         setSleepTimer: setSleepTimerFromChat,
         attachments: prepared,
         signal: controller.signal,
