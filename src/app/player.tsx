@@ -1066,12 +1066,13 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
             showsVerticalScrollIndicator={false}
             bounces={false}>
 
-          {/* Artwork + metadata. In lyrics mode this block hides completely —
-              image, title, artist, album and the views chip. Nothing is put
-              in its place yet; the content slot simply goes empty and the
-              transport below keeps its position. */}
+          {/* Artwork + metadata — or, in lyrics mode, the lyrics box. The box
+              fills the same slot edge-to-edge (matching the deck card's
+              radius and glass surface below it), so the transport does not
+              move and the page keeps its default background. Lyrics go
+              inside the box in a later step. */}
           <View style={styles.content}>
-            {lyricsOpen ? null : (
+            {lyricsOpen ? <View style={styles.lyricsBox} /> : (
               <>
             <GestureDetector gesture={artPanGesture}>
               <Animated.View entering={ZoomIn.springify().damping(16).mass(0.7)}>
@@ -1843,6 +1844,19 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
     gap: spacing.md,
+  },
+  // Lyrics-mode container. Same surface and radius as the deck card below,
+  // so the two read as one console: a glass box with a hairline border that
+  // fills the slot the artwork left. Nothing inside yet — lyrics land here.
+  lyricsBox: {
+    flex: 1,
+    alignSelf: 'stretch',
+    borderRadius: radius.xl,
+    backgroundColor: c.glass,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+    marginBottom: spacing.sm,
+    overflow: 'hidden',
   },
   scrollContent: {
     flexGrow: 1,
