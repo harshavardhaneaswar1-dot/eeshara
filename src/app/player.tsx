@@ -40,6 +40,7 @@ import {
   formatPlaybackRate,
   PlaybackSpeedSheet,
 } from '@/components/player/playback-speed-sheet';
+import { LyricsPanel } from '@/components/player/lyrics-panel';
 import { PlayerShell } from '@/components/player-skeleton';
 import { PressableScale } from '@/components/pressable-scale';
 import { useToast } from '@/components/toast';
@@ -234,6 +235,9 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
   const dismissCommit = height * DISMISS_COMMIT_FRACTION;
   const [barWidth, setBarWidth] = useState(0);
   const [scrubFrac, setScrubFrac] = useState<number | null>(null);
+  // Lyrics mode: the artwork/metadata block is swapped for the synced lyrics
+  // panel. The page keeps its own background — only the content slot changes.
+  const [lyricsOpen, setLyricsOpen] = useState(false);
   // Committed seek target (seconds) held after release until the native
   // position converges on it. While set, the fill and time label keep showing
   // the target instead of snapping back to the stale pre-seek position.
@@ -1062,8 +1066,15 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
             showsVerticalScrollIndicator={false}
             bounces={false}>
 
-          {/* Crisp artwork card + metadata */}
+          {/* Crisp artwork card + metadata — or the lyrics panel in lyrics
+              mode. Only this slot changes; the page keeps its own background.
+              The panel is keyed by track so a song change remounts it and
+              offset, follow mode and measured line positions start fresh. */}
           <View style={styles.content}>
+            {lyricsOpen ? (
+              <LyricsPanel key={track ? `${track.source}:${track.id}` : 'none'} />
+            ) : (
+              <>
             <GestureDetector gesture={artPanGesture}>
               <Animated.View entering={ZoomIn.springify().damping(16).mass(0.7)}>
                 <View style={styles.artStack}>
@@ -1204,6 +1215,8 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
                 </View>
               )}
             </Animated.View>
+              </>
+            )}
           </View>
 
           {/* Control deck. Anchored to the bottom of the viewport so the
@@ -1444,19 +1457,24 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
 
             <PressableScale
               onPress={() => {
+                // Toggles the in-player lyrics mode: the artwork/metadata slot
+                // swaps for the lyrics panel, the page background stays as-is.
                 haptics.medium();
-                router.push('/lyrics');
+                setLyricsOpen((open) => !open);
               }}
               hitSlop={8}
               style={styles.actionPillItem}
               accessibilityRole="button"
-              accessibilityLabel={`Lyrics for ${track.title}`}>
+              accessibilityLabel={`Lyrics for ${track.title}`}
+              accessibilityState={{ selected: lyricsOpen }}>
               <SymbolView
                 name={{ ios: 'text.quote', android: 'lyrics', web: 'lyrics' }}
                 size={22}
-                tintColor={tc.textSecondary}
+                tintColor={lyricsOpen ? tc.accent : tc.textSecondary}
               />
-              <Text style={styles.actionPillText}>Lyrics</Text>
+              <Text style={[styles.actionPillText, lyricsOpen && styles.actionPillTextActive]}>
+                Lyrics
+              </Text>
             </PressableScale>
 
             <View style={styles.actionPillDivider} />
@@ -2110,6 +2128,9 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   actionPillText: {
     ...type.label,
     color: c.textSecondary,
+  },
+  actionPillTextActive: {
+    color: c.accent,
   },
   speedChip: {
     minWidth: 44,
