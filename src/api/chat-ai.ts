@@ -557,6 +557,33 @@ function buildToolSpecs(): ToolSpec[] {
       },
     },
     {
+      name: 'merge_playlists',
+      description:
+        'Merge two saved playlists into one new playlist. Pass `first` and `second` (ids or ' +
+        'titles from get_library section playlists) and optionally `title` for the merged ' +
+        'list (defaults to “<first> + <second>”). Songs combine in order with duplicates ' +
+        'dropped, and the two originals are kept. Use when the user asks to combine, merge ' +
+        'or join their playlists.',
+      parameters: {
+        type: 'object',
+        properties: {
+          first: {
+            type: 'string',
+            description: 'First playlist: id, or its exact or partial title.',
+          },
+          second: {
+            type: 'string',
+            description: 'Second playlist: id, or its exact or partial title.',
+          },
+          title: {
+            type: 'string',
+            description: 'Optional name for the merged playlist.',
+          },
+        },
+        required: ['first', 'second'],
+      },
+    },
+    {
       name: 'rename_chat',
       description:
         'Rename the current conversation. Call only when the user asks to rename, retitle ' +
@@ -641,6 +668,7 @@ const TOOL_ORDER = [
   'get_lyrics',
   'get_library',
   'manage_playlist',
+  'merge_playlists',
   'rename_chat',
   'update_library',
   'set_sleep_timer',
@@ -1165,6 +1193,22 @@ function readPlaylistPlayQuery(call: ToolCall): string | null {
   return null;
 }
 
+/** Merge targets: the tool requires `first` and `second`; `title` is optional. */
+function readPlaylistMergeArgs(
+  call: ToolCall,
+): { first: string; second: string; title?: string } | null {
+  const args = parseToolArguments(call.arguments);
+  const clean = (value: unknown): string | null => {
+    if (typeof value !== 'string') return null;
+    const text = value.replace(/\s+/g, ' ').trim().slice(0, 120);
+    return text.length > 0 ? text : null;
+  };
+  const first = clean(args.first) ?? clean(args.a);
+  const second = clean(args.second) ?? clean(args.b);
+  if (!first || !second) return null;
+  return { first, second, title: clean(args.title) ?? undefined };
+}
+
 function readPlaylistAction(call: ToolCall): ChatPlaylistAction | null {
   const args = parseToolArguments(call.arguments);
   const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : '';
@@ -1590,6 +1634,27 @@ function formatLibraryActionResult(
   return (
     `[Tool result — ${tool}] ${result.detail}${playlist} ` +
     'Confirm briefly; do not repeat the action.'
+  );
+}
+
+function formatMergeResult(result: ChatMergeResult): string {
+  const dupes =
+    result.skipped > 0
+      ? `, ${result.skipped} duplicate ${result.skipped === 1 ? 'song' : 'songs'} skipped`
+      : '';
+  return (
+    `[Tool result — merge_playlists] Created “${result.title}” with ` +
+    `${result.count} ${result.count === 1 ? 'song' : 'songs'}${dupes}. ` +
+    'The two original playlists are untouched. ' +
+    'Confirm briefly; do not merge again unless the user asks.'
+  );
+}
+
+function formatMergeError(error: unknown): string {
+  const detail = error instanceof Error ? error.message : 'Unknown error.';
+  return (
+    `[Tool result — merge_playlists] Could not merge: ${truncate(detail, 200)} ` +
+    'Tell the user briefly. Listing the saved playlists with get_library may help.'
   );
 }
 
@@ -2382,6 +2447,16 @@ export type ChatLibraryActionResult = {
   playlist?: ChatLibraryPlaylist;
 };
 
+/** What merging two saved playlists produced. */
+export type ChatMergeResult = {
+  /** The new playlist's name. */
+  title: string;
+  /** Songs in the merged list after duplicates were dropped. */
+  count: number;
+  /** Rows dropped because the same track id appeared in both lists. */
+  skipped: number;
+};
+
 /** One source card shown under a reply that used web search. */
 export type ChatSource = {
   title: string;
@@ -2411,6 +2486,7 @@ export type ChatToolStatus =
   | { kind: 'library'; section: ChatLibrarySection }
   | { kind: 'update'; action: ChatLibraryUpdate['action'] }
   | { kind: 'playlist'; action: ChatPlaylistAction['action']; title?: string }
+  | { kind: 'playlist_merge'; first?: string; second?: string }
   | { kind: 'chat'; title?: string }
   | { kind: 'sleep'; action: ChatSleepTimerAction['action']; minutes?: number }
   | {
@@ -2429,6 +2505,12 @@ export type ChatRequestOptions = {
   playMusic?: (url: string) => Promise<ChatMusicResult>;
   /** Plays a saved playlist (custom or link) by id or title. */
   playPlaylist?: (query: string) => Promise<ChatMusicResult>;
+  /** Merges two saved playlists into a new one; the originals are kept. */
+  mergePlaylists?: (
+    first: string,
+    second: string,
+    title?: string,
+  ) => Promise<ChatMergeResult>;
   /** Searches the app's own catalog for playable songs. */
   searchMusic?: (query: string, limit: number) => Promise<ChatMusicSearchResult[]>;
   /** Searches YouTube for compact playable links. */
@@ -2939,6 +3021,7 @@ export async function requestChatReply(
               item.name === 'get_lyrics' ||
               item.name === 'get_library' ||
               item.name === 'manage_playlist' ||
+              item.name === 'merge_playlists' ||
               item.name === 'rename_chat' ||
               item.name === 'update_library' ||
               item.name === 'set_sleep_timer',
@@ -2975,6 +3058,8 @@ export async function requestChatReply(
         const libraryUpdate = call.name === 'update_library' ? readLibraryUpdate(call) : null;
         const playlistAction =
           call.name === 'manage_playlist' ? readPlaylistAction(call) : null;
+        const mergeArgs =
+          call.name === 'merge_playlists' ? readPlaylistMergeArgs(call) : null;
         const chatTitle = call.name === 'rename_chat' ? readChatTitle(call) : null;
         const sleepAction =
           call.name === 'set_sleep_timer' ? readSleepTimerAction(call) : null;
@@ -2993,6 +3078,7 @@ export async function requestChatReply(
           libraryRequest ||
           libraryUpdate !== null ||
           playlistAction !== null ||
+          mergeArgs !== null ||
           chatTitle !== null ||
           sleepAction !== null;
 
@@ -3126,6 +3212,37 @@ export async function requestChatReply(
                 'Tell the user briefly.',
             });
             noteTool('manage_playlist', 'Playlist change failed', false);
+          } finally {
+            options.onToolStatus?.(null);
+          }
+        } else if (mergeArgs) {
+          options.onToolStatus?.({
+            kind: 'playlist_merge',
+            first: mergeArgs.first,
+            second: mergeArgs.second,
+          });
+          try {
+            const merged = await options.mergePlaylists?.(
+              mergeArgs.first,
+              mergeArgs.second,
+              mergeArgs.title,
+            );
+            if (!merged) throw new Error('Playlists are not available on this screen.');
+            conversation.push({
+              role: 'user',
+              content: formatMergeResult(merged),
+            });
+            noteTool(
+              'merge_playlists',
+              `Merged into “${merged.title}” (${merged.count} songs)`,
+              true,
+            );
+          } catch (error) {
+            conversation.push({
+              role: 'user',
+              content: formatMergeError(error),
+            });
+            noteTool('merge_playlists', 'Playlist merge failed', false);
           } finally {
             options.onToolStatus?.(null);
           }

@@ -51,6 +51,7 @@ import {
   type ChatLibrarySnapshot,
   type ChatLibraryTrack,
   type ChatLibraryUpdate,
+  type ChatMergeResult,
   type ChatMusicResult,
   type ChatMusicSearchResult,
   type ChatMusicState,
@@ -428,6 +429,11 @@ function toolStatusText(status: ChatToolStatus): string {
   }
   if (status.kind === 'playlist_play') {
     return status.title ? `Playing “${status.title}”…` : 'Playing your playlist…';
+  }
+  if (status.kind === 'playlist_merge') {
+    return status.first && status.second
+      ? `Merging “${status.first}” + “${status.second}”…`
+      : 'Merging your playlists…';
   }
   if (status.kind === 'sleep') {
     if (status.action === 'set') {
@@ -1110,6 +1116,60 @@ export function AssistantTab() {
       count: tracks.length,
       firstTitle: tracks[0]?.title ?? '',
     };
+  };
+
+  // The model can also merge two saved playlists into a fresh custom list.
+  // Both sides load fully (custom resolves locally, links fetch fresh) and the
+  // originals stay in the library — merging is non-destructive by design.
+  const mergePlaylistsFromChat = async (
+    firstQuery: string,
+    secondQuery: string,
+    title?: string,
+  ): Promise<ChatMergeResult> => {
+    const resolve = (query: string) => {
+      const needle = normalizeText(query);
+      if (needle) {
+        const target = playlists
+          .getPlaylists()
+          .find(
+            (item) =>
+              item.id === query.trim() || normalizeText(item.title).includes(needle),
+          );
+        if (target) return target;
+      }
+      throw new Error(
+        `No saved playlist matches “${query}”. Call get_library with section playlists to list them.`,
+      );
+    };
+    const first = resolve(firstQuery);
+    const second = resolve(secondQuery);
+    if (first.id === second.id) {
+      throw new Error('Pick two different playlists to merge.');
+    }
+    const [firstTracks, secondTracks] = await Promise.all([
+      fetchPlaylistTracks(first),
+      fetchPlaylistTracks(second),
+    ]);
+    if (firstTracks.length === 0 && secondTracks.length === 0) {
+      throw new Error(`Both “${first.title}” and “${second.title}” are empty.`);
+    }
+    // Same-platform rows dedupe by id; a song saved from both JioSaavn and
+    // YouTube keeps both rows — they are different files, not duplicates.
+    const seen = new Set<string>();
+    const merged: Track[] = [];
+    let skipped = 0;
+    for (const track of [...firstTracks, ...secondTracks]) {
+      if (seen.has(track.id)) {
+        skipped += 1;
+        continue;
+      }
+      seen.add(track.id);
+      merged.push(track);
+    }
+    const name = (title?.trim() || `${first.title} + ${second.title}`).slice(0, 60);
+    playlists.createPlaylist(name, merged);
+    toast(`Merged into ${name}`);
+    return { title: name, count: merged.length, skipped };
   };
 
   // Live player state for the chat tool. getState() reads refs, so this tab
@@ -1820,6 +1880,7 @@ export function AssistantTab() {
         updateLibrary: updateLibraryFromHost,
         managePlaylist: managePlaylistFromHost,
         playPlaylist: playPlaylistFromChat,
+        mergePlaylists: mergePlaylistsFromChat,
         renameChat: renameChatFromHost,
         setSleepTimer: setSleepTimerFromChat,
         attachments: prepared,
