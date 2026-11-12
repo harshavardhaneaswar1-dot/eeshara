@@ -152,9 +152,9 @@ const CHAT_WELCOME: ChatMessage = {
     'skip it, and pull the lyrics.',
 };
 
-/** Chat composer: drafts grow to four lines, then the field scrolls. */
+/** Chat composer: drafts grow to five lines, then the field scrolls. */
 const CHAT_INPUT_LINE_HEIGHT = 22;
-const CHAT_INPUT_LINES = 4;
+const CHAT_INPUT_LINES = 5;
 const CHAT_INPUT_MAX_HEIGHT = CHAT_INPUT_LINE_HEIGHT * CHAT_INPUT_LINES + 20;
 
 /**
@@ -3197,7 +3197,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     padding: 0,
   },
   chatInput: {
-    // Grows with the draft up to four lines, then scrolls inside the field.
+    // Grows with the draft up to five lines, then scrolls inside the field.
     lineHeight: CHAT_INPUT_LINE_HEIGHT,
     paddingTop: 10,
     paddingBottom: 10,
