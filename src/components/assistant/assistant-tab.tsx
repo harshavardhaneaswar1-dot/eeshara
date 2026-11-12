@@ -605,6 +605,26 @@ function SourceCards({
   );
 }
 
+/**
+ * Chat models occasionally answer with HTML fragments — inline `<font>` or
+ * `<br>` tags especially. The clipboard should carry the words, not the
+ * markup: tags are dropped, block closers become line breaks, and the few
+ * entities models actually emit are decoded. Markdown is left untouched so
+ * links keep working after a paste.
+ */
+function markupToPlainText(text: string): string {
+  return text
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6]|blockquote)>/gi, '\n')
+    .replace(/<\/?[a-zA-Z][^>]*>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0?39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+}
+
 export function AssistantTab() {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
@@ -731,11 +751,12 @@ export function AssistantTab() {
     logRef.current?.scrollToEnd({ animated: true });
   }, []);
 
-  // Copy the source text, not the rendered view — links and list markers stay
-  // useful when the reply is pasted somewhere else.
+  // Copy a cleaned version of the source text — markup stripped so the
+  // clipboard reads clean, while links and list markers stay useful when
+  // the reply is pasted somewhere else.
   const copyMessage = async (text: string) => {
     try {
-      await Clipboard.setStringAsync(text);
+      await Clipboard.setStringAsync(markupToPlainText(text));
       haptics.light();
       toast('Copied to clipboard');
     } catch {
