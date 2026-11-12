@@ -340,6 +340,42 @@ function toLibraryTrack(track: Track, count?: number): ChatLibraryTrack {
   };
 }
 
+/**
+ * Finds one saved playlist by id or title — forgiving on both sides: case,
+ * spacing and partial titles all match ("playlist 1" finds "Playlist1").
+ * Exact names win over partial ones, and among partials the most specific
+ * (shortest) title wins, so "love" prefers "love songs" over a list whose
+ * name merely mentions love.
+ */
+function findSavedPlaylist(
+  list: SavedPlaylist[],
+  query: string,
+): SavedPlaylist | null {
+  const raw = query.trim();
+  if (!raw) return null;
+  const byId = list.find((item) => item.id === raw);
+  if (byId) return byId;
+  const needle = normalizeText(raw);
+  const flatNeedle = needle.replace(/\s+/g, '');
+  if (!needle) return null;
+  const exact = list.find((item) => normalizeText(item.title) === needle);
+  if (exact) return exact;
+  const flatExact = list.find(
+    (item) => flatNeedle.length > 0 && normalizeText(item.title).replace(/\s+/g, '') === flatNeedle,
+  );
+  if (flatExact) return flatExact;
+  const partials = list
+    .filter((item) => {
+      const flat = normalizeText(item.title).replace(/\s+/g, '');
+      return (
+        normalizeText(item.title).includes(needle) ||
+        (flatNeedle.length > 0 && flat.includes(flatNeedle))
+      );
+    })
+    .sort((a, b) => a.title.length - b.title.length);
+  return partials[0] ?? null;
+}
+
 function toLibraryPlaylist(playlist: SavedPlaylist): ChatLibraryPlaylist {
   return {
     id: playlist.id,
@@ -431,9 +467,10 @@ function toolStatusText(status: ChatToolStatus): string {
     return status.title ? `Playing “${status.title}”…` : 'Playing your playlist…';
   }
   if (status.kind === 'playlist_merge') {
-    return status.first && status.second
-      ? `Merging “${status.first}” + “${status.second}”…`
-      : 'Merging your playlists…';
+    const names = status.names ?? [];
+    return names.length > 0
+      ? `Combining ${names.length} playlists…`
+      : 'Combining your playlists…';
   }
   if (status.kind === 'sleep') {
     if (status.action === 'set') {
@@ -1091,16 +1128,15 @@ export function AssistantTab() {
   // lists have no link at all — their tracks resolve locally; link playlists
   // fetch fresh from their source (never the Home preview's capped cache).
   const playPlaylistFromChat = async (query: string): Promise<ChatMusicResult> => {
-    const needle = normalizeText(query);
-    if (!needle) throw new Error('Name the playlist to play.');
-    const target = playlists
-      .getPlaylists()
-      .find(
-        (item) => item.id === query.trim() || normalizeText(item.title).includes(needle),
-      );
+    const target = findSavedPlaylist(playlists.getPlaylists(), query);
     if (!target) {
+      const names = playlists
+        .getPlaylists()
+        .map((item) => `“${item.title}”`)
+        .join(', ');
       throw new Error(
-        'No saved playlist matches that name. Call get_library with section playlists to list them.',
+        `No saved playlist matches “${query.trim()}”` +
+          (names ? `. Saved playlists: ${names}.` : ' — the library has none yet.'),
       );
     }
     const tracks = await fetchPlaylistTracks(target);
@@ -1118,58 +1154,59 @@ export function AssistantTab() {
     };
   };
 
-  // The model can also merge two saved playlists into a fresh custom list.
-  // Both sides load fully (custom resolves locally, links fetch fresh) and the
-  // originals stay in the library — merging is non-destructive by design.
+  // The model can also combine any number of saved playlists into a fresh
+  // custom list. Every side loads fully (custom resolves locally, links fetch
+  // fresh) and the originals stay in the library — merging is non-destructive.
   const mergePlaylistsFromChat = async (
-    firstQuery: string,
-    secondQuery: string,
+    queries: string[],
     title?: string,
   ): Promise<ChatMergeResult> => {
-    const resolve = (query: string) => {
-      const needle = normalizeText(query);
-      if (needle) {
-        const target = playlists
-          .getPlaylists()
-          .find(
-            (item) =>
-              item.id === query.trim() || normalizeText(item.title).includes(needle),
-          );
-        if (target) return target;
+    const list = playlists.getPlaylists();
+    const targets: SavedPlaylist[] = [];
+    for (const query of queries) {
+      const target = findSavedPlaylist(list, query);
+      if (!target) {
+        const names = list.map((item) => `“${item.title}”`).join(', ');
+        throw new Error(
+          `No saved playlist matches “${query.trim()}”` +
+            (names ? `. Saved playlists: ${names}.` : ' — the library has none yet.'),
+        );
       }
-      throw new Error(
-        `No saved playlist matches “${query}”. Call get_library with section playlists to list them.`,
-      );
-    };
-    const first = resolve(firstQuery);
-    const second = resolve(secondQuery);
-    if (first.id === second.id) {
-      throw new Error('Pick two different playlists to merge.');
+      if (!targets.some((item) => item.id === target.id)) targets.push(target);
     }
-    const [firstTracks, secondTracks] = await Promise.all([
-      fetchPlaylistTracks(first),
-      fetchPlaylistTracks(second),
-    ]);
-    if (firstTracks.length === 0 && secondTracks.length === 0) {
-      throw new Error(`Both “${first.title}” and “${second.title}” are empty.`);
+    if (targets.length < 2) {
+      throw new Error('Name at least two different playlists to combine.');
+    }
+    const parts = await Promise.all(targets.map((target) => fetchPlaylistTracks(target)));
+    if (parts.every((tracks) => tracks.length === 0)) {
+      throw new Error(
+        `All of ${targets.map((item) => `“${item.title}”`).join(', ')} are empty.`,
+      );
     }
     // Same-platform rows dedupe by id; a song saved from both JioSaavn and
     // YouTube keeps both rows — they are different files, not duplicates.
     const seen = new Set<string>();
     const merged: Track[] = [];
     let skipped = 0;
-    for (const track of [...firstTracks, ...secondTracks]) {
-      if (seen.has(track.id)) {
-        skipped += 1;
-        continue;
+    for (const tracks of parts) {
+      for (const track of tracks) {
+        if (seen.has(track.id)) {
+          skipped += 1;
+          continue;
+        }
+        seen.add(track.id);
+        merged.push(track);
       }
-      seen.add(track.id);
-      merged.push(track);
     }
-    const name = (title?.trim() || `${first.title} + ${second.title}`).slice(0, 60);
+    const name = (title?.trim() || targets.map((item) => item.title).join(' + ')).slice(0, 60);
     playlists.createPlaylist(name, merged);
     toast(`Merged into ${name}`);
-    return { title: name, count: merged.length, skipped };
+    return {
+      title: name,
+      sources: targets.map((item) => item.title),
+      count: merged.length,
+      skipped,
+    };
   };
 
   // Live player state for the chat tool. getState() reads refs, so this tab
