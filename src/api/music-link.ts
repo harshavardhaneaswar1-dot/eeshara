@@ -34,6 +34,24 @@ function hostOf(url: string): string {
   }
 }
 
+/**
+ * True when the text is a pasted JioSaavn or YouTube page URL — with or
+ * without the scheme. Search uses this to route link submissions straight to
+ * the player instead of running them through the song-title search APIs.
+ */
+export function isMusicLinkQuery(input: string): boolean {
+  const url = normalizeInput(input);
+  if (!/^https?:\/\//i.test(url)) return false;
+  const host = hostOf(url);
+  return (
+    host === 'youtube.com' ||
+    host === 'music.youtube.com' ||
+    host === 'youtu.be' ||
+    host === 'jiosaavn.com' ||
+    host.endsWith('.jiosaavn.com')
+  );
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

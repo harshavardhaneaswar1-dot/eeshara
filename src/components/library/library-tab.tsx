@@ -1,3 +1,5 @@
+import * as DocumentPicker from 'expo-document-picker';
+import { File } from 'expo-file-system';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -35,6 +37,7 @@ import { useSavedPlaylists, type SavedPlaylist } from '@/state/playlists';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { confirm } from '@/utils/confirm';
 import { openSavedPlaylist } from '@/utils/open-saved-playlist';
+import { csvPlaylistName, parsePlaylistCsv, resolveCsvRows } from '@/utils/playlist-csv';
 import {
   distinctArtistCount,
   formatListeningTime,
@@ -194,6 +197,7 @@ function PlaylistsPane() {
   const { topTracks, distinctTracks } = usePlayStats();
   const toast = useToast();
   const [sheetVisible, setSheetVisible] = useState(false);
+  const [importing, setImporting] = useState(false);
 
   const confirmRemove = useCallback(
     async (playlist: SavedPlaylist) => {
@@ -209,6 +213,51 @@ function PlaylistsPane() {
     },
     [removePlaylist, toast],
   );
+
+  // Import rebuilds a playlist from a shared CSV (title, artist, album, id).
+  // Only the id column is needed — each id resolves back to a playable track
+  // on its source, and rows that don't resolve are skipped, not fatal.
+  const importCsv = useCallback(async () => {
+    if (importing) return;
+    let picked: DocumentPicker.DocumentPickerResult;
+    try {
+      picked = await DocumentPicker.getDocumentAsync({
+        // Accept '*/*': CSVs are filed under several mimes depending on the
+        // app that produced them, and a wrong pick is rejected by the parser.
+        type: '*/*',
+        multiple: false,
+        copyToCacheDirectory: true,
+        base64: false,
+      });
+    } catch {
+      return;
+    }
+    if (picked.canceled) return;
+    const asset = picked.assets[0];
+    setImporting(true);
+    try {
+      const text = await new File(asset.uri).text();
+      const { rows } = parsePlaylistCsv(text);
+      if (rows.length === 0) {
+        throw new Error('No songs found. Expected columns: title, artist, album, id.');
+      }
+      const { tracks, failed } = await resolveCsvRows(rows);
+      if (tracks.length === 0) {
+        throw new Error('None of the song ids could be resolved.');
+      }
+      const playlist = createPlaylist(csvPlaylistName(asset.name), tracks);
+      toast(
+        failed > 0
+          ? `Imported ${tracks.length} of ${rows.length} songs (${failed} skipped)`
+          : `Imported ${tracks.length} ${tracks.length === 1 ? 'song' : 'songs'}`,
+      );
+      openSavedPlaylist(playlist);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not import that file.', 'error');
+    } finally {
+      setImporting(false);
+    }
+  }, [createPlaylist, importing, toast]);
 
   const actions: LibraryQuickAction[] = [
     {
@@ -230,6 +279,16 @@ function PlaylistsPane() {
         const playlist = createPlaylist(`My Playlist ${customCount + 1}`);
         toast(`Created ${playlist.title}`);
         openSavedPlaylist(playlist);
+      },
+    },
+    {
+      key: 'import',
+      label: 'Import CSV',
+      hint: importing ? 'Importing…' : 'From a shared file',
+      icon: { ios: 'tray.and.arrow.down', android: 'upload_file', web: 'upload_file' },
+      tint: tc.gradients.midnight,
+      onPress: () => {
+        void importCsv();
       },
     },
   ];

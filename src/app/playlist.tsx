@@ -1,4 +1,6 @@
+import { File, Paths } from 'expo-file-system';
 import { router, useLocalSearchParams } from 'expo-router';
+import * as Sharing from 'expo-sharing';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -40,6 +42,7 @@ import { languageLabel, loadPreferences } from '@/state/preferences';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { confirm } from '@/utils/confirm';
 import { haptics } from '@/utils/haptics';
+import { buildPlaylistCsv, csvFileName } from '@/utils/playlist-csv';
 import { rowArtwork } from '@/utils/thumb-artwork';
 import { useArtworkReporter } from '@/utils/visible-artwork';
 
@@ -449,12 +452,34 @@ function TrackListScreen({
       : undefined);
   const artwork = paramArtwork ?? customPlaylist?.artwork ?? remoteMeta.artwork;
 
-  const sharePlaylist = () => {
-    const lines = (tracks ?? []).slice(0, 10).map((t) => `• ${t.title} — ${t.artist}`);
-    const body = lines.length > 0 ? `\n${lines.join('\n')}` : '';
-    Share.share({ message: `${title}${body}` }).catch(() => {
-      // share sheet unavailable — nothing to do
-    });
+  // Share exports the playlist as a CSV file (title, artist, album, id — in
+  // playlist order) so any other device can rebuild it via Library → Import
+  // CSV. The id is the raw source id, which is all the importer needs.
+  const sharePlaylist = async () => {
+    const list = tracks ?? [];
+    if (list.length === 0) {
+      toast('Add songs before sharing.');
+      return;
+    }
+    try {
+      const file = new File(Paths.cache, csvFileName(title));
+      file.create({ overwrite: true, intermediates: true });
+      file.write(buildPlaylistCsv(list));
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(file.uri, {
+          mimeType: 'text/csv',
+          dialogTitle: `Share ${title}`,
+          UTI: 'public.comma-separated-values-text',
+        });
+      } else {
+        // No system share target (web) — fall back to the text share sheet.
+        Share.share({ message: buildPlaylistCsv(list) }).catch(() => {
+          // share sheet unavailable — nothing to do
+        });
+      }
+    } catch {
+      toast('Could not share the playlist.');
+    }
   };
 
   const isPickLoading = trackKind === 'picks' && picks.status === 'loading';

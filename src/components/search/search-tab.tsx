@@ -14,6 +14,7 @@ import {
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { getAllTrendingSongs } from '@/api/jiosaavn';
+import { isMusicLinkQuery, resolveMusicLink } from '@/api/music-link';
 import type { Track } from '@/api/types';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { SkeletonRows } from '@/components/home/skeleton-shelf';
@@ -33,6 +34,12 @@ const SOURCE_OPTIONS: { key: SearchSource; label: string; hint: string }[] = [
   { key: 'jiosaavn', label: 'JioSaavn', hint: 'High-quality audio, ranked by language' },
   { key: 'youtube', label: 'YouTube', hint: 'Largest catalog, ranked by views' },
 ];
+
+type LinkState =
+  | { kind: 'busy' }
+  | { kind: 'playing'; title: string; subtitle: string }
+  | { kind: 'error'; message: string }
+  | null;
 
 /**
  * The search APIs surface raw fetch failures, so both platforms' wording —
@@ -62,6 +69,10 @@ export function SearchTab() {
   const toast = useToast();
   const searchArt = useArtworkReporter<Track>((item) => item.artwork);
 
+  // A pasted link resolves outside the search pipeline — this tracks its
+  // progress so the screen shows what happened instead of junk results.
+  const [linkState, setLinkState] = useState<LinkState>(null);
+
   const { addToQueue: queueTrack, playNext } = player;
   const handlePlayNext = useCallback(
     (target: Track) => {
@@ -74,6 +85,55 @@ export function SearchTab() {
       toast(queueTrack(target) ? 'Added to queue' : 'Already in queue');
     },
     [queueTrack, toast],
+  );
+
+  // Pasting a JioSaavn or YouTube link into the box and pressing search plays
+  // it directly — the song-title search APIs would return nothing useful for a
+  // URL. Everything else searches as usual.
+  const handleSubmit = useCallback(
+    async (value?: string) => {
+      const text = (value ?? search.query).trim();
+      if (!isMusicLinkQuery(text)) {
+        setLinkState(null);
+        search.submit(value);
+        return;
+      }
+      Keyboard.dismiss();
+      setLinkState({ kind: 'busy' });
+      try {
+        const resolved = await resolveMusicLink(text);
+        if (resolved.kind === 'track') {
+          const { track } = resolved;
+          // Same queue behavior as tapping a result: the song brings its own
+          // YouTube suggestions so the queue never dead-ends after one track.
+          player.playTrack(track, { forceYouTubeRelated: true });
+          toast(`Playing “${track.title}”`);
+          setLinkState({ kind: 'playing', title: track.title, subtitle: track.artist });
+        } else {
+          const { playlist } = resolved;
+          if (playlist.tracks.length === 0) {
+            throw new Error('That playlist has no playable songs.');
+          }
+          player.playFromList(playlist.tracks, 0);
+          toast(`Playing “${playlist.title}”`);
+          const songs = playlist.tracks.length;
+          setLinkState({
+            kind: 'playing',
+            title: playlist.title,
+            subtitle: `${songs} ${songs === 1 ? 'song' : 'songs'} playing`,
+          });
+        }
+        // Clear the box so the screen settles into idle — no junk search runs.
+        search.setQuery('');
+      } catch (error) {
+        setLinkState({
+          kind: 'error',
+          message: error instanceof Error ? error.message : 'Could not open that link.',
+        });
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the live query; `search` is rebuilt every render
+    [search.query, search.submit, search.setQuery, player, toast],
   );
 
   // Native tabs mount every route eagerly, so the field may not steal focus at
@@ -360,18 +420,23 @@ export function SearchTab() {
                 ref={inputRef}
                 style={styles.searchInput}
                 value={search.query}
-                onChangeText={search.setQuery}
+                onChangeText={(text) => {
+                  // Any edit invalidates the link result — it describes the
+                  // text that was submitted, not what's typed now.
+                  setLinkState(null);
+                  search.setQuery(text);
+                }}
                 placeholder="Search songs, albums..."
                 placeholderTextColor={tc.textSecondary}
                 accessibilityLabel="Search songs and albums"
                 returnKeyType="search"
-                onSubmitEditing={() => search.submit()}
+                onSubmitEditing={() => handleSubmit()}
                 onFocus={() => setSearchFocused(true)}
                 onBlur={() => setSearchFocused(false)}
               />
               {search.hasPending && (
                 <PressableScale
-                  onPress={() => search.submit()}
+                  onPress={() => handleSubmit()}
                   hitSlop={10}
                   style={styles.searchGo}
                   accessibilityRole="button"
@@ -385,7 +450,10 @@ export function SearchTab() {
               )}
               {search.query.length > 0 && (
                 <PressableScale
-                  onPress={() => search.setQuery('')}
+                  onPress={() => {
+                    setLinkState(null);
+                    search.setQuery('');
+                  }}
                   hitSlop={10}
                   accessibilityRole="button"
                   accessibilityLabel="Clear search text">
@@ -423,6 +491,39 @@ export function SearchTab() {
           </Animated.View>
         }>
         <View style={styles.body}>
+          {linkState && (
+            <View
+              style={[styles.linkBanner, linkState.kind === 'error' && styles.linkBannerError]}
+              accessibilityLiveRegion="polite">
+              {linkState.kind === 'busy' ? (
+                <ActivityIndicator size="small" color={tc.accent} />
+              ) : (
+                <SymbolView
+                  name={
+                    linkState.kind === 'error'
+                      ? { ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' }
+                      : { ios: 'play.circle.fill', android: 'play_circle', web: 'play_circle' }
+                  }
+                  size={20}
+                  tintColor={linkState.kind === 'error' ? tc.danger : tc.accent}
+                />
+              )}
+              <View style={styles.linkBannerText}>
+                <Text numberOfLines={1} style={styles.linkBannerTitle}>
+                  {linkState.kind === 'busy'
+                    ? 'Opening link…'
+                    : linkState.kind === 'error'
+                      ? "Couldn't open that link"
+                      : `Playing “${linkState.title}”`}
+                </Text>
+                {linkState.kind !== 'busy' && (
+                  <Text numberOfLines={1} style={styles.linkBannerSubtitle}>
+                    {linkState.kind === 'error' ? linkState.message : linkState.subtitle}
+                  </Text>
+                )}
+              </View>
+            </View>
+          )}
           {visibleSuggestions.length > 0 && (
             <ScrollView
               style={styles.suggestList}
@@ -499,6 +600,35 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: c.accent,
+  },
+  linkBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.lg,
+    backgroundColor: c.surface,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+    marginBottom: spacing.md,
+  },
+  linkBannerError: {
+    borderColor: c.danger,
+  },
+  linkBannerText: {
+    flex: 1,
+    gap: 2,
+  },
+  linkBannerTitle: {
+    color: c.text,
+    fontSize: 14,
+    fontFamily: fonts.body,
+  },
+  linkBannerSubtitle: {
+    color: c.textSecondary,
+    fontSize: 12,
+    fontFamily: fonts.body,
   },
   sourceRow: {
     flexDirection: 'row',
