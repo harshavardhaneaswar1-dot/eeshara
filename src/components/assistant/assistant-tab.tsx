@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import type { DocumentPickerAsset } from 'expo-document-picker';
-import * as DocumentPicker from 'expo-document-picker';
+import { File } from 'expo-file-system';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -230,6 +230,60 @@ function isSupportedUpload(asset: DocumentPickerAsset): boolean {
   const dot = name.lastIndexOf('.');
   const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
   return ext !== '' && UPLOAD_EXTENSIONS.has(ext);
+}
+
+/** SAF folder URI the chat picker opens in — the phone's Downloads folder. */
+const CHAT_PICKER_START_URI =
+  'content://com.android.externalstorage.documents/document/primary:Download';
+
+/**
+ * Mime types for the extension-based picker results. SAF content URIs carry
+ * no mime type, so it is derived from the extension — and these values are
+ * exactly what prepareChatAttachment accepts on send.
+ */
+const MIME_BY_EXT: Record<string, string> = {
+  txt: 'text/plain',
+  md: 'text/plain',
+  csv: 'text/csv',
+  log: 'text/plain',
+  json: 'application/json',
+  xml: 'application/xml',
+  js: 'application/javascript',
+  jsx: 'text/plain',
+  ts: 'text/plain',
+  tsx: 'text/plain',
+  yml: 'text/plain',
+  yaml: 'text/plain',
+  html: 'text/html',
+  css: 'text/css',
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  bmp: 'image/bmp',
+};
+
+/**
+ * Converts a picker-returned File into the asset shape the rest of the chat
+ * pipeline already consumes (tray chips, send preparation).
+ */
+function fileToChatAsset(file: File): DocumentPickerAsset {
+  const raw = decodeURIComponent(file.uri).split('?')[0];
+  const name = raw.slice(raw.lastIndexOf('/') + 1) || 'file';
+  const dot = name.lastIndexOf('.');
+  const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
+  return {
+    uri: file.uri,
+    name,
+    mimeType: ext !== '' ? MIME_BY_EXT[ext] : undefined,
+    size: typeof file.size === 'number' ? file.size : undefined,
+    // SAF picks carry no timestamp; nothing downstream reads this.
+    lastModified: 0,
+  };
 }
 
 /**
@@ -2086,22 +2140,24 @@ export function AssistantTab() {
   // and removed before Send — nothing reaches the log on pick alone.
   const handleChatUpload = async () => {
     try {
-      // MIUI's Documents UI frequently returns an empty sheet or nothing at
-      // all when opened with a specific mime list, so the picker opens
-      // permissive and the support rules are applied here instead — the same
-      // ones the send path enforces.
-      const result = await DocumentPicker.getDocumentAsync({
-        copyToCacheDirectory: true,
-        multiple: true,
-        type: '*/*',
+      // Opens directly inside the Downloads folder (SAF initialUri) with
+      // every file type visible. MIUI's "Recent" view hides ordinary
+      // Download files, so the picker starts where the user's files actually
+      // are; the drawer still reaches any other folder. Files are checked
+      // here afterwards — the same rules the send path enforces.
+      const result = await File.pickFileAsync({
+        initialUri: CHAT_PICKER_START_URI,
+        mimeTypes: '*/*',
+        multipleFiles: true,
       });
       if (result.canceled) return;
+      const picked = result.result.map(fileToChatAsset);
       const room = MAX_UPLOAD_FILES - pendingAttachments.length;
       if (room <= 0) {
         toast(`Up to ${MAX_UPLOAD_FILES} files at a time`);
         return;
       }
-      const supported = result.assets.filter(isSupportedUpload);
+      const supported = picked.filter(isSupportedUpload);
       const accepted = supported.slice(0, room);
       if (accepted.length > 0) {
         haptics.light();
@@ -2109,7 +2165,7 @@ export function AssistantTab() {
       }
       // One combined note instead of two stacked toasts: skipped types and
       // the per-pick cap are separate reasons and only the last toast shows.
-      const skipped = result.assets.length - supported.length;
+      const skipped = picked.length - supported.length;
       const overflow = supported.length - accepted.length;
       const notes: string[] = [];
       if (skipped > 0) {
