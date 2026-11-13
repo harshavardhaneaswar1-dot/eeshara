@@ -113,8 +113,12 @@ export default function SettingsScreen() {
   }, [toast]);
 
   // Language applies instantly, so only the name and region are pending edits.
+  // With no saved profile (baseline null) the filled form itself counts as a
+  // pending edit — otherwise a wiped profile could never be saved from here.
   const dirty =
-    baseline !== null && (name.trim() !== baseline.name || country !== baseline.country);
+    baseline === null
+      ? name.trim().length > 0 && country !== null
+      : name.trim() !== baseline.name || country !== baseline.country;
   const canSave = Boolean(language && country && name.trim().length > 0 && dirty);
 
   const confirmDiscard = useCallback(
