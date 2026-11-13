@@ -70,7 +70,10 @@ import { searchYouTube } from '@/api/youtube';
 import { AnimatedSheet } from '@/components/animated-sheet';
 import { FilePickSheet } from '@/components/files/file-pick-sheet';
 import { MarkdownText } from '@/components/markdown-text';
-import { ReplyImages } from '@/components/chat/image-block';
+import {
+  InlineReplyImages,
+  ReplyImages,
+} from '@/components/chat/image-block';
 import { ModelPicker } from '@/components/model-picker';
 import { NowPlayingBubble } from '@/components/now-playing-bubble';
 import { PressableScale } from '@/components/pressable-scale';
@@ -679,6 +682,7 @@ function SourceCards({
  */
 function markupToPlainText(text: string): string {
   return text
+    .replace(/(?:<|&lt;)\s*image\s*(?:>|&gt;)/gi, ' ')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|li|h[1-6]|blockquote)>/gi, '\n')
     .replace(/<\/?[a-zA-Z][^>]*>/g, '')
@@ -2485,7 +2489,10 @@ export function AssistantTab() {
                         </>
                       ) : (
                         <>
-                          <MarkdownText text={message.text} />
+                          <InlineReplyImages
+                            text={message.text}
+                            images={message.images ?? []}
+                          />
                           {showActions && (
                             <View style={styles.msgActions}>
                               <TranscriptAction
@@ -2521,6 +2528,7 @@ export function AssistantTab() {
                         </>
                       )}
                       {message.role === 'bot' &&
+                      message.kind === 'notes' &&
                       message.images &&
                       message.images.length > 0 ? (
                         <ReplyImages images={message.images} />

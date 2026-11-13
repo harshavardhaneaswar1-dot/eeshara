@@ -12,8 +12,19 @@ import { Linking, Modal, Pressable, StyleSheet, Text, View } from 'react-native'
 
 import type { ChatReplyImage } from '@/api/chat-ai';
 import { PressableScale } from '@/components/pressable-scale';
+import { MarkdownText } from '@/components/markdown-text';
 import { fonts, radius, spacing } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
+
+/**
+ * The marker the model writes on its own line to say "the picture goes here".
+ * Tolerates HTML-escaped forms and a bracketed variant smaller models emit.
+ */
+const IMAGE_MARKER = /(?:<|&lt;)\s*image\s*(?:>|&gt;)/gi;
+
+function stripImageMarkers(text: string): string {
+  return text.replace(IMAGE_MARKER, '').trim();
+}
 
 function ImageBlock({ image }: { image: ChatReplyImage }) {
   const tc = useThemedColors();
@@ -107,6 +118,43 @@ export function ReplyImages({ images }: { images: ChatReplyImage[] }) {
       {images.map((image) => (
         <ImageBlock key={image.url} image={image} />
       ))}
+    </View>
+  );
+}
+
+/**
+ * The ChatGPT-style placement: the model writes <image> on its own line where
+ * the picture belongs, and the reply splits there — text, picture, text. When
+ * the model never wrote a marker the picture still shows, under the text
+ * instead of stranded at the very end of the conversation.
+ */
+export function InlineReplyImages({
+  text,
+  images,
+}: {
+  text: string;
+  images: ChatReplyImage[];
+}) {
+  if (images.length === 0) {
+    return <MarkdownText text={stripImageMarkers(text)} />;
+  }
+  const marker = /(?:<|&lt;)\s*image\s*(?:>|&gt;)/i;
+  const cut = text.search(marker);
+  if (cut < 0) {
+    return (
+      <View>
+        <MarkdownText text={text} />
+        <ReplyImages images={images} />
+      </View>
+    );
+  }
+  const before = text.slice(0, cut).trim();
+  const after = stripImageMarkers(text.slice(cut));
+  return (
+    <View>
+      {before ? <MarkdownText text={before} /> : null}
+      <ReplyImages images={images} />
+      {after ? <MarkdownText text={after} /> : null}
     </View>
   );
 }

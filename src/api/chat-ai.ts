@@ -267,7 +267,9 @@ function buildToolSpecs(): ToolSpec[] {
         'actually returned (the search results include an "Images" list) — never invent, guess or ' +
         'reconstruct a URL. For study and technical diagrams, prefer images from geeksforgeeks.org. ' +
         'Only https image links render. Show at most one image per reply unless the user asks for more; ' +
-        'call this tool before writing the reply text, then reference the picture in your reply.',
+        'call this tool before writing the reply text, then place the picture by writing the ' +
+        'marker <image> on its own line exactly where it belongs. Never use markdown image ' +
+        'syntax and never paste image URLs into the reply text.',
       parameters: {
         type: 'object',
         properties: {
@@ -3629,8 +3631,10 @@ export async function requestChatReply(
             conversation.push({
               role: 'user',
               content:
-                '[Tool result — show_image] The image is queued and will appear inside your reply. ' +
-                'Mention it in one short line if it helps, then continue the answer.',
+                '[Tool result — show_image] The image will appear in your reply exactly where you ' +
+                'write the marker <image> on its own line — put it right after the line that ' +
+                'introduces the picture. Never write markdown image syntax and never paste the ' +
+                'image URL into the reply text; the app renders the picture itself.',
             });
             noteTool(
               'show_image',
