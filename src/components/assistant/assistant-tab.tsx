@@ -994,7 +994,7 @@ export function AssistantTab() {
     closeChatSheet();
   };
 
-  const openSidebarPage = (path: '/memory' | '/api-keys') => {
+  const openSidebarPage = (path: '/memory' | '/persona' | '/api-keys') => {
     haptics.light();
     closeChatSheet();
     router.push(path);
@@ -2274,7 +2274,7 @@ export function AssistantTab() {
                 style={styles.headerButton}
                 accessibilityRole="button"
                 accessibilityLabel="Open assistant menu"
-                accessibilityHint="Opens chat history, memory and API keys">
+                accessibilityHint="Opens chat history, memory, persona and API keys">
                 <SymbolView
                   name={{ ios: 'line.3.horizontal', android: 'menu', web: 'menu' }}
                   size={22}
@@ -2797,6 +2797,11 @@ export function AssistantTab() {
             label="Memory"
             icon={{ ios: 'brain', android: 'psychology', web: 'psychology' }}
             onPress={() => openSidebarPage('/memory')}
+          />
+          <SheetAction
+            label="Persona"
+            icon={{ ios: 'person.crop.circle', android: 'person', web: 'person' }}
+            onPress={() => openSidebarPage('/persona')}
           />
           <SheetAction
             label="API keys"

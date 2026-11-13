@@ -32,7 +32,6 @@ import { colors, control, radius, spacing, type } from '@/constants/tokens';
 import { DownloadsProvider } from '@/state/downloads';
 import { FavoritesProvider } from '@/state/favorites';
 import { FileGroupsProvider } from '@/state/file-groups';
-import { removeLegacyKeys } from '@/state/legacy-cleanup';
 import { PlayStatsProvider } from '@/state/play-stats';
 import { PlayerProvider } from '@/state/player';
 import { SavedPlaylistsProvider } from '@/state/playlists';
@@ -92,9 +91,6 @@ export default function RootLayout() {
   // blank them). Temp files stay so returning can reload with no network;
   // artwork-cache.ts wipes them only once the cleanup window has expired.
   useEffect(() => {
-    // Retired-feature storage (the removed persona system) leaves the device
-    // on the first launch after the update.
-    void removeLegacyKeys();
     // Delay the launch-time check so it cannot race the first Home images
     // loading from disk.
     const startupCleanup = setTimeout(() => {
@@ -253,6 +249,7 @@ function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
                   <Stack.Screen name="playlist" options={stacked()} />
                   <Stack.Screen name="charts" options={stacked()} />
                   <Stack.Screen name="api-keys" options={stacked()} />
+                  <Stack.Screen name="persona" options={stacked()} />
                   <Stack.Screen name="memory" options={stacked()} />
                   <Stack.Screen name="cache" options={stacked()} />
                   <Stack.Screen name="updates" options={stacked()} />

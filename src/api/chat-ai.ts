@@ -21,6 +21,7 @@ import {
   GEMINI_MODELS,
   type ChatModelId
 } from '@/state/model-choice';
+import { loadPersona } from '@/state/persona';
 import { getLanguage, LANGUAGES } from '@/state/preferences';
 import { formatCount } from '@/utils/format-count';
 
@@ -2605,8 +2606,8 @@ function playerContextLines(state: ChatMusicState): string[] {
 
 /**
  * The only automatic prompt context for a user turn: the language to recommend
- * songs in, date/time, and a compact player snapshot. Formatting and tool
- * rules are added separately.
+ * songs in, date/time, and a compact player snapshot. Persona, formatting and
+ * tool rules are added separately.
  */
 function appContext(options: ChatRequestOptions): string {
   const now = new Date();
@@ -2916,9 +2917,17 @@ export async function requestChatReply(
 
         let message: CompletionMessage;
         try {
-          // Formatting and tool rules are always present so replies stay
-          // readable and ordinary chat does not turn into a tool call.
-          const styleBlock = CHAT_FORMAT;
+          // Persona is optional; formatting and tool rules are always present
+          // so replies stay readable and ordinary chat does not turn into a
+          // tool call.
+          const persona = await loadPersona();
+          const personaName = persona.name.trim().slice(0, 50);
+          const personaDescription = persona.description.trim().slice(0, 2000);
+          const personaText =
+            personaName && personaDescription
+              ? `Your name is ${personaName}. ${personaDescription}`
+              : null;
+          const styleBlock = personaText ? `${personaText}\n\n${CHAT_FORMAT}` : CHAT_FORMAT;
           const depthBlock = notesRequest
             ? `${REPLY_DEPTH}\n\n${NOTES_TURN_RULE}`
             : REPLY_DEPTH;

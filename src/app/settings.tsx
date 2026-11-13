@@ -508,7 +508,14 @@ export default function SettingsScreen() {
             icon={{ ios: 'key.fill', android: 'key', web: 'key' }}
             onPress={() => router.push('/api-keys')}
           />
-          <Text style={styles.hint}>Keys stay on this device.</Text>
+          <SettingsRow
+            label="Assistant persona"
+            icon={{ ios: 'person.crop.circle', android: 'account_circle', web: 'account_circle' }}
+            onPress={() => router.push('/persona')}
+          />
+          <Text style={styles.hint}>
+            Keys stay on this device. Persona shapes how the assistant replies.
+          </Text>
         </SettingsGroup>
 
         <SettingsGroup title="Data">
