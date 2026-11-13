@@ -2,7 +2,6 @@ import * as Clipboard from 'expo-clipboard';
 import type { DocumentPickerAsset } from 'expo-document-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
-import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import * as WebBrowser from 'expo-web-browser';
@@ -64,7 +63,7 @@ import {
   type ChatSource,
   type ChatToolStatus,
 } from '@/api/chat-ai';
-import { prepareChatAttachment } from '@/api/chat-attachments';
+import { isAttachableMime, prepareChatAttachment } from '@/api/chat-attachments';
 import { resolveMusicLink } from '@/api/music-link';
 import type { Track } from '@/api/types';
 import { IS_WEB } from '@/api/web-proxy';
@@ -178,6 +177,59 @@ const MAX_UPLOAD_FILES = 7;
 function formatHost(url: string): string {
   const match = /^https?:\/\/([^/]+)/i.exec(url);
   return match ? match[1].replace(/^www\./i, '') : url;
+}
+
+/**
+ * Fallback line count for the composer height while the mirror Text has not
+ * reported (some Android builds skip onTextLayout lines). Assumes ~30
+ * characters per wrapped line at the field's width — erring taller rather
+ * than clipping the draft.
+ */
+function estimateDraftLines(text: string): number {
+  return text
+    .split('\n')
+    .reduce((total, segment) => total + Math.max(1, Math.ceil(segment.length / 30)), 0);
+}
+
+/** Extensions accepted as a fallback when a picker reports no mime type. */
+const UPLOAD_EXTENSIONS = new Set([
+  'txt',
+  'md',
+  'csv',
+  'log',
+  'json',
+  'xml',
+  'js',
+  'jsx',
+  'ts',
+  'tsx',
+  'yml',
+  'yaml',
+  'html',
+  'css',
+  'pdf',
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'heic',
+  'heif',
+  'bmp',
+]);
+
+/**
+ * Files the chat can actually send: text-like files, images and PDFs —
+ * mirroring the rules prepareChatAttachment enforces on send. MIUI pickers
+ * often report an empty mime, so the extension gets a final say.
+ */
+function isSupportedUpload(asset: DocumentPickerAsset): boolean {
+  const mime = (asset.mimeType ?? '').toLowerCase();
+  if (isAttachableMime(mime)) return true;
+  const name = asset.name ?? '';
+  const dot = name.lastIndexOf('.');
+  const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
+  return ext !== '' && UPLOAD_EXTENSIONS.has(ext);
 }
 
 /**
@@ -708,38 +760,30 @@ export function AssistantTab() {
   const [renameDraft, setRenameDraft] = useState('');
   const deferredHistoryQuery = useDeferredValue(historyQuery);
   const [draft, setDraft] = useState('');
-  // Glass composer focus ring + send-button breathing glow (translated from
-  // the 21st.dev liquid-glass PromptComposer).
+  // Focus is a plain border-colour state now. The animated glass glow and the
+  // breathing send halo were cut to keep the box simple — extra Reanimated
+  // layers that re-rendered on every keystroke and added nothing the colour
+  // change doesn't say.
   const [composerFocused, setComposerFocused] = useState(false);
   const composerMotion = useReducedMotion();
-  const focusGlow = useSharedValue(0);
-  const sendGlow = useSharedValue(0);
-  const focusGlowStyle = useAnimatedStyle(() => ({
-    opacity: focusGlow.value * 0.55,
-  }));
-  const sendGlowStyle = useAnimatedStyle(() => ({
-    opacity: sendGlow.value * 0.32,
-    transform: [{ scale: 1 + sendGlow.value * 0.1 }],
-  }));
 
-  const handleComposerFocus = () => {
-    setComposerFocused(true);
-    focusGlow.value = withTiming(1, { duration: 180 });
-  };
-  const handleComposerBlur = () => {
-    setComposerFocused(false);
-    focusGlow.value = withTiming(0, { duration: 240 });
-  };
+  const handleComposerFocus = () => setComposerFocused(true);
+  const handleComposerBlur = () => setComposerFocused(false);
   // Android (new architecture) never populates contentSizeHeight on
   // onContentSizeChange, and Yoga's own auto-measure collapses the multiline
   // field back to one line on every keystroke. So the draft is measured in
   // JS: an invisible mirror Text wraps exactly like the field, and its line
   // count sets the height (1..5 lines, then the field scrolls internally).
   const [composerLines, setComposerLines] = useState(1);
-  // A cleared draft unmounts the mirror, so the count is only read while a
-  // draft exists — the height collapses back to one line on send with no
-  // state reset needed.
-  const draftLines = draft.length === 0 ? 1 : composerLines;
+  // Some Android builds never populate onTextLayout lines; until the mirror
+  // proves it reports, the height falls back to a wrap estimate so a pasted
+  // paragraph opens the box instead of pinning it to one line.
+  const [mirrorSeen, setMirrorSeen] = useState(false);
+  const draftLines = useMemo(() => {
+    if (draft.length === 0) return 1;
+    if (mirrorSeen) return composerLines;
+    return Math.max(composerLines, estimateDraftLines(draft));
+  }, [composerLines, draft, mirrorSeen]);
   const composerHeightStyle = useMemo(() => {
     const height = Math.min(
       Math.max(draftLines * CHAT_INPUT_LINE_HEIGHT + 20, CHAT_INPUT_MIN_HEIGHT),
@@ -749,7 +793,10 @@ export function AssistantTab() {
   }, [draftLines]);
   const handleMirrorLines = (event: { nativeEvent: { lines?: unknown[] } }) => {
     const lines = event.nativeEvent.lines?.length ?? 0;
-    if (lines > 0) setComposerLines(lines);
+    if (lines > 0) {
+      setMirrorSeen(true);
+      setComposerLines(lines);
+    }
   };
   const [modelChoice, setModelChoice] = useState<ChatModelId>('auto');
   const [lastModel, setLastModel] = useState<ChatModelId | null>(null);
@@ -2039,10 +2086,14 @@ export function AssistantTab() {
   // and removed before Send — nothing reaches the log on pick alone.
   const handleChatUpload = async () => {
     try {
+      // MIUI's Documents UI frequently returns an empty sheet or nothing at
+      // all when opened with a specific mime list, so the picker opens
+      // permissive and the support rules are applied here instead — the same
+      // ones the send path enforces.
       const result = await DocumentPicker.getDocumentAsync({
         copyToCacheDirectory: true,
         multiple: true,
-        type: ['image/*', 'application/pdf', 'text/*', 'application/json'],
+        type: '*/*',
       });
       if (result.canceled) return;
       const room = MAX_UPLOAD_FILES - pendingAttachments.length;
@@ -2050,13 +2101,28 @@ export function AssistantTab() {
         toast(`Up to ${MAX_UPLOAD_FILES} files at a time`);
         return;
       }
-      const picked = result.assets.slice(0, room);
-      if (result.assets.length > room) {
-        toast(`Up to ${MAX_UPLOAD_FILES} files at a time`);
+      const supported = result.assets.filter(isSupportedUpload);
+      const accepted = supported.slice(0, room);
+      if (accepted.length > 0) {
+        haptics.light();
+        setPendingAttachments((previous) => [...previous, ...accepted]);
       }
-      if (picked.length === 0) return;
-      haptics.light();
-      setPendingAttachments((previous) => [...previous, ...picked]);
+      // One combined note instead of two stacked toasts: skipped types and
+      // the per-pick cap are separate reasons and only the last toast shows.
+      const skipped = result.assets.length - supported.length;
+      const overflow = supported.length - accepted.length;
+      const notes: string[] = [];
+      if (skipped > 0) {
+        notes.push(
+          `Skipped ${skipped} unsupported file${skipped === 1 ? '' : 's'} — images, PDFs and text only`,
+        );
+      }
+      if (overflow > 0) {
+        notes.push(`${overflow} more would exceed ${MAX_UPLOAD_FILES} files`);
+      }
+      if (notes.length > 0) {
+        toast(notes.join(' · '), accepted.length === 0 ? 'error' : 'warning');
+      }
     } catch {
       toast('The file picker could not be opened.', 'error');
     }
@@ -2074,23 +2140,6 @@ export function AssistantTab() {
     !voice.recording &&
     !voice.transcribing &&
     (draft.trim().length > 0 || pendingAttachments.length > 0);
-  // The send halo breathes only while there is something ready to send.
-  useEffect(() => {
-    if (composerMotion) {
-      sendGlow.value = 0;
-      return;
-    }
-    if (canSend) {
-      sendGlow.value = withRepeat(
-        withTiming(1, { duration: 1300, easing: Easing.inOut(Easing.quad) }),
-        -1,
-        true,
-      );
-    } else {
-      cancelAnimation(sendGlow);
-      sendGlow.value = withTiming(0, { duration: 180 });
-    }
-  }, [canSend, composerMotion, sendGlow]);
   const lastMessage = messages[messages.length - 1];
   const canRetryLast =
     !busy && lastMessage !== undefined && chatErrorDetail(lastMessage) !== null;
@@ -2661,13 +2710,16 @@ export function AssistantTab() {
             </View>
           )}
           <View style={styles.composer}>
-            <View style={styles.composerField}>
-              <Animated.View style={[styles.composerFocusGlow, focusGlowStyle]} />
+            <View
+              style={[
+                styles.composerField,
+                composerFocused && styles.composerFieldFocused,
+              ]}>
               <View style={styles.fieldTopLight} pointerEvents="none" />
               <PressableScale
                 onPress={handleChatUpload}
                 haptic={false}
-                hitSlop={8}
+                hitSlop={12}
                 accessibilityRole="button"
                 accessibilityLabel={
                   pendingAttachments.length > 0
@@ -2677,7 +2729,7 @@ export function AssistantTab() {
                 accessibilityHint="Images, PDFs, text and JSON files">
                 <SymbolView
                   name={{ ios: 'square.and.arrow.up', android: 'upload', web: 'upload' }}
-                  size={18}
+                  size={20}
                   tintColor={tc.textSecondary}
                 />
               </PressableScale>
@@ -2759,16 +2811,11 @@ export function AssistantTab() {
               accessibilityRole="button"
               accessibilityLabel={busy ? 'Assistant is replying' : 'Send message'}
               accessibilityState={{ disabled: !canSend, busy }}>
-              <Animated.View style={[styles.sendHalo, sendGlowStyle]} pointerEvents="none" />
               <View style={styles.composerSendFace}>
-                <LinearGradient
-                  colors={['rgba(255, 255, 255, 0.42)', 'rgba(255, 255, 255, 0.05)']}
-                  style={StyleSheet.absoluteFill}
-                />
                 <SymbolView
                   name={{ ios: 'arrow.up.circle.fill', android: 'send', web: 'send' }}
                   size={26}
-                  tintColor={canSend ? tc.accentInk : tc.textSecondary}
+                  tintColor={tc.accentInk}
                 />
               </View>
             </PressableScale>
@@ -3349,10 +3396,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     borderColor: c.hairlineSoft,
     ...shadow.bubble,
   },
-  composerFocusGlow: {
-    ...StyleSheet.absoluteFill,
-    borderRadius: radius.lg,
-    backgroundColor: c.accentSoft,
+  composerFieldFocused: {
+    borderColor: c.accentLine,
   },
   fieldTopLight: {
     position: 'absolute',
@@ -3422,15 +3467,6 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  sendHalo: {
-    position: 'absolute',
-    width: 62,
-    height: 62,
-    left: -9,
-    top: -9,
-    borderRadius: radius.pill,
-    backgroundColor: c.accent,
   },
   composerSendFace: {
     width: 44,

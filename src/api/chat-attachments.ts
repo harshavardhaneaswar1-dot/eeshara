@@ -25,6 +25,11 @@ function isTextMime(mime: string): boolean {
   );
 }
 
+/** Mime types the chat can actually send: text-like files, images and PDFs. */
+export function isAttachableMime(mime: string): boolean {
+  return isTextMime(mime) || mime.startsWith('image/') || mime === 'application/pdf';
+}
+
 export async function prepareChatAttachment(
   asset: DocumentPickerAsset,
 ): Promise<ChatAttachment> {
