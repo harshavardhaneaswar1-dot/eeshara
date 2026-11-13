@@ -1088,6 +1088,16 @@ function isRenderableImageUrl(url: string): boolean {
   return true;
 }
 
+/**
+ * Picks the image the reply shows when the model skipped show_image: the first
+ * GeeksforGeeks result (the user's preferred study source), else the first
+ * search image at all.
+ */
+function pickSearchImage(urls: string[]): string | null {
+  if (urls.length === 0) return null;
+  return urls.find((url) => /geeksforgeeks\.org/i.test(url)) ?? urls[0]!;
+}
+
 function readMusicUrl(call: ToolCall): string | null {
   const url = parseToolArguments(call.arguments).url;
   if (typeof url !== 'string') return null;
@@ -2718,7 +2728,7 @@ async function buildWebSearchReply(args: {
   limit: number;
   options: ChatRequestOptions;
   onSources?: (sources: ChatSource[]) => void;
-}): Promise<string> {
+}): Promise<{ content: string; images: string[] }> {
   const { query, limit, options, onSources } = args;
 
   options.onToolStatus?.({ kind: 'search', query });
@@ -2734,7 +2744,7 @@ async function buildWebSearchReply(args: {
   }
 
   if (outcome.results.length === 0) {
-    return formatSearchResults(outcome, null);
+    return { content: formatSearchResults(outcome, null), images: outcome.images ?? [] };
   }
 
   const top = outcome.results[0];
@@ -2758,7 +2768,10 @@ async function buildWebSearchReply(args: {
     }
   }
 
-  return formatSearchResults(outcome, firstPage);
+  return {
+    content: formatSearchResults(outcome, firstPage),
+    images: outcome.images ?? [],
+  };
 }
 
 /**
@@ -2835,6 +2848,13 @@ export async function requestChatReply(
   // every provider and retry agrees on the reply kind.
   const lastUserTurn = [...turns].reverse().find((turn) => turn.role === 'user');
   const notesRequest = isNotesRequest(lastUserTurn);
+  // When the user explicitly asked to see something visual, the reply should
+  // carry a picture even if the model never calls show_image — small models
+  // skip the tool too often, so the search's own image results back it up.
+  const visualRequest =
+    /\b(draw|diagram|diagrams|picture|photos?|photograph|image|figure|poster|show me)\b/i.test(
+      lastUserTurn?.content ?? '',
+    );
   // A picked model runs alone — its own failure is shown instead of being
   // silently answered by a different model. Auto keeps the fallback chain.
   const preferred =
@@ -3644,14 +3664,31 @@ export async function requestChatReply(
             );
           }
         } else {
-          const content = await buildWebSearchReply({
+          const search = await buildWebSearchReply({
             query: searchQuery,
             limit: webLimit,
             options,
             onSources: addSources,
           });
-          conversation.push({ role: 'user', content });
+          conversation.push({ role: 'user', content: search.content });
           noteTool('web_search', `Searched the web for “${searchQuery}”`, true);
+          // Deterministic assist for visual asks: when the user asked to see
+          // something and the model did not queue a picture itself, queue the
+          // best search image so the reply still carries one.
+          if (visualRequest && images.length === 0 && search.images.length > 0) {
+            const autoUrl = pickSearchImage(search.images);
+            if (autoUrl && isRenderableImageUrl(autoUrl)) {
+              images.push({ url: autoUrl });
+              conversation.push({
+                role: 'user',
+                content:
+                  '[Tool result — show_image] A matching image was already queued and will appear ' +
+                  'in your reply — at your <image> marker if you write one on its own line, ' +
+                  'otherwise right after your text. Do not show another and do not paste image URLs.',
+              });
+              noteTool('show_image', 'Showed an image from the search results', true);
+            }
+          }
         }
 
         tools = toolRounds < attempt.maxToolRounds;
