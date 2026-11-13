@@ -1,16 +1,22 @@
 /**
  * Inline picture card for assistant replies — the show_image tool queues an
- * image and this renders it inside the reply: a white card (study diagrams are
- * drawn light-on-white), the caption underneath, tap to open the full-screen
- * viewer. A dead or blocked link degrades to a tappable "Open image" row
- * instead of a broken frame, and the caption stays readable either way.
+ * image and this renders it inside the reply: a violet blurred-glass card with
+ * a gradient border, the caption underneath, tap to open the full-screen
+ * viewer, and a Save chip that stores the picture in the device's gallery.
+ * A dead or blocked link degrades to a tappable "Open image" row instead of a
+ * broken frame, and the caption stays readable either way.
  */
 import { useState } from 'react';
+import { BlurView } from 'expo-blur';
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
+import * as MediaLibrary from 'expo-media-library';
 import { SymbolView } from 'expo-symbols';
+import * as LegacyFileSystem from 'expo-file-system/legacy';
 import { Linking, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { ChatReplyImage } from '@/api/chat-ai';
+import { useToast } from '@/components/toast';
 import { PressableScale } from '@/components/pressable-scale';
 import { MarkdownText } from '@/components/markdown-text';
 import { fonts, radius, spacing } from '@/constants/tokens';
@@ -73,14 +79,46 @@ function findEmbeddedImage(text: string): EmbeddedImage | null {
   return null;
 }
 
+function imageExtension(url: string): string {
+  const path = url.split(/[?#]/)[0] ?? '';
+  const match = /\.(png|jpe?g|webp|avif|gif|bmp|svg)$/i.exec(path);
+  const ext = (match?.[1] ?? 'png').toLowerCase().replace('jpeg', 'jpg');
+  return ext;
+}
+
 function ImageBlock({ image }: { image: ChatReplyImage }) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
+  const toast = useToast();
   const [failed, setFailed] = useState(false);
   const [viewer, setViewer] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const openExternally = () => {
     void Linking.openURL(image.url).catch(() => undefined);
+  };
+
+  /** Downloads the picture and files it into the device's gallery. */
+  const saveImage = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const permission = await MediaLibrary.requestPermissionsAsync();
+      if (!permission.granted) {
+        toast('Allow photo access in Settings to save images.', 'warning');
+        return;
+      }
+      const name = `eeshara-${Date.now()}.${imageExtension(image.url)}`;
+      const target = `${LegacyFileSystem.cacheDirectory}${name}`;
+      const { uri, status } = await LegacyFileSystem.downloadAsync(image.url, target);
+      if (status !== 200) throw new Error(`Download failed (${status})`);
+      await MediaLibrary.saveToLibraryAsync(uri);
+      toast('Image saved to your gallery');
+    } catch {
+      toast('Could not save the image.', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -102,22 +140,46 @@ function ImageBlock({ image }: { image: ChatReplyImage }) {
           </Text>
         </PressableScale>
       ) : (
-        <PressableScale
-          style={styles.frame}
-          onPress={() => setViewer(true)}
-          haptic={false}
-          accessibilityRole="button"
-          accessibilityLabel={image.caption || 'View image full screen'}>
-          <Image
-            source={{ uri: image.url }}
-            style={styles.image}
-            contentFit="contain"
-            cachePolicy="memory-disk"
-            transition={150}
-            onError={() => setFailed(true)}
-            accessibilityLabel={image.caption ?? undefined}
-          />
-        </PressableScale>
+        <View>
+          {/* The frame is a thin accent→violet gradient ring around the glass. */}
+          <LinearGradient
+            colors={[tc.accent, tc.ambientViolet, tc.accentSoft]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.borderRing}>
+            <BlurView intensity={32} tint="dark" style={styles.glass}>
+              <View style={styles.violetWash} />
+              <Image
+                source={{ uri: image.url }}
+                style={styles.image}
+                contentFit="contain"
+                cachePolicy="memory-disk"
+                transition={150}
+                onError={() => setFailed(true)}
+                accessibilityLabel={image.caption ?? undefined}
+              />
+            </BlurView>
+          </LinearGradient>
+          <PressableScale
+            style={styles.saveChip}
+            onPress={() => void saveImage()}
+            haptic={false}
+            accessibilityRole="button"
+            accessibilityLabel={
+              saving ? 'Saving image to gallery' : 'Save image to your gallery'
+            }>
+            <SymbolView
+              name={{
+                ios: saving ? 'hourglass' : 'square.and.arrow.down',
+                android: saving ? 'hourglass_empty' : 'file_download',
+                web: saving ? 'hourglass_empty' : 'file_download',
+              }}
+              size={13}
+              tintColor="#FFFFFF"
+            />
+            <Text style={styles.saveChipText}>{saving ? 'Saving…' : 'Save'}</Text>
+          </PressableScale>
+        </View>
       )}
       {image.caption ? (
         <Text style={styles.caption} accessibilityRole="text">
@@ -239,16 +301,46 @@ const stylesFactory = (c: ThemeColors) =>
       gap: spacing.xs,
       marginTop: spacing.sm,
     },
-    // Study diagrams are light-on-white; a white "paper" card keeps them
-    // readable on the dark chat background.
-    frame: {
-      backgroundColor: '#FFFFFF',
+    // Thin accent→violet ring; the inner card sits 1.5dp inside it.
+    borderRing: {
+      borderRadius: radius.sm + 2,
+      padding: 1.5,
+    },
+    // Blurred violet glass: the blur picks up the ambient glows behind the
+    // chat, the violet wash tints it toward the theme.
+    glass: {
       borderRadius: radius.sm,
       height: 240,
       overflow: 'hidden',
+      backgroundColor: 'rgba(67, 56, 202, 0.28)',
+    },
+    violetWash: {
+      backgroundColor: 'rgba(67, 56, 202, 0.32)',
+      bottom: 0,
+      left: 0,
+      position: 'absolute',
+      right: 0,
+      top: 0,
     },
     image: {
       flex: 1,
+    },
+    saveChip: {
+      alignItems: 'center',
+      backgroundColor: 'rgba(15, 18, 34, 0.72)',
+      borderRadius: radius.xs + 4,
+      flexDirection: 'row',
+      gap: spacing.xs,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: spacing.xs + 1,
+      position: 'absolute',
+      right: spacing.sm,
+      top: spacing.sm,
+    },
+    saveChipText: {
+      color: '#FFFFFF',
+      fontFamily: fonts.bodyMedium,
+      fontSize: 12,
     },
     fallback: {
       alignItems: 'center',
