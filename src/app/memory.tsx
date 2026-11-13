@@ -191,8 +191,8 @@ const styles = useThemedStyles(stylesFactory);
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}>
           <Text style={styles.note}>
-            Notes here are sent with your chat messages so the assistant can remember preferences,
-            people, or plans. They are user notes — not a hidden persona.
+            Notes here describe what the assistant should remember about you — preferences,
+            people, or plans. They are user notes you control.
           </Text>
 
           <View style={styles.composer}>
