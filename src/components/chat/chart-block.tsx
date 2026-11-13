@@ -605,26 +605,30 @@ export function ChartBlock({ source, fallback }: { source: string; fallback: Rea
 }
 
 const MIND_PADDING = 24;
-/** Vertical spacing between stacked branches on the horizontal axis. */
-const MIND_ROW_STEP = 56;
-/** Horizontal spacing between levels and between stacked vertical branches. */
-const MIND_COL_STEP = 176;
 /**
- * The root-to-first-ring lead. Longer than the per-level step so the centre
- * breathes and the eye reads the hub before the branches, instead of the
- * first pills crowding the root pill.
+ * Pills are measured from their wrapped label, not hard-coded: short labels
+ * get compact pills, long ones widen (capped) instead of cramming text over
+ * the neighbours. The spacing steps are per-layout too — they grow with the
+ * largest pill actually present, so every map breathes in proportion to its
+ * own content while a small map stays compact.
  */
-const MIND_ROOT_STEP = 250;
-/** Vertical spacing between levels on the up/down axis. */
-const MIND_LEVEL_STEP = 74;
-/** Pill size — labels wrap onto two lines inside instead of being sliced. */
-const MIND_NODE_W = 136;
-const MIND_NODE_H = 40;
+const MIND_NODE_MIN_W = 132;
+const MIND_NODE_MAX_W = 224;
+const MIND_NODE_MIN_H = 40;
+/** Estimated width of one label character relative to its font size. */
+const MIND_CHAR_RATIO = 0.65;
+const MIND_TEXT_PAD_X = 32;
+const MIND_TEXT_PAD_Y = 18;
 /** Breathing room enforced between any two pills. */
-const MIND_NODE_GAP = 8;
-/** Characters that fit on one pill line at the label size. */
-const MIND_LINE_CHARS = 18;
+const MIND_NODE_GAP = 10;
+/** Characters that fit on one pill line before the next wraps. */
+const MIND_LINE_CHARS = 24;
 const MIND_MAX_LINES = 2;
+/** Spacing steps fall back to these when the map holds one tiny node. */
+const MIND_ROW_STEP_MIN = 56;
+const MIND_COL_STEP_MIN = 176;
+const MIND_LEVEL_STEP_MIN = 76;
+const MIND_ROOT_STEP_MIN = 250;
 
 type PlacedMindNode = {
   node: MindNode;
@@ -638,6 +642,9 @@ type PlacedMindNode = {
   parentIndex: number | null;
   /** The label pre-wrapped to the pill's line budget. */
   lines: string[];
+  /** Measured pill size for this node's wrapped label. */
+  w: number;
+  h: number;
 };
 
 function isHorizontalDirection(direction: MindDirection): boolean {
@@ -679,6 +686,49 @@ function wrapMindLabel(label: string): string[] {
     );
 }
 
+/**
+ * Sizes a pill from its wrapped label. The estimate is deliberately generous
+ * (the grotesk body font runs wider than a plain sans) so text never pokes
+ * past the rounded rect, while the cap keeps an extreme label from dominating
+ * the canvas.
+ */
+function measureMindNode(
+  label: string,
+  isRoot: boolean,
+): { lines: string[]; w: number; h: number } {
+  const lines = wrapMindLabel(label);
+  const fontSize = isRoot ? 12 : 11;
+  const lineHeight = isRoot ? 14 : 13;
+  const longest = lines.reduce((max, line) => Math.max(max, line.length), 0);
+  const w = Math.min(
+    MIND_NODE_MAX_W,
+    Math.max(MIND_NODE_MIN_W, Math.ceil(longest * fontSize * MIND_CHAR_RATIO) + MIND_TEXT_PAD_X),
+  );
+  const h = Math.max(MIND_NODE_MIN_H, lines.length * lineHeight + MIND_TEXT_PAD_Y);
+  return { lines, w, h };
+}
+
+/** Per-layout spacing, grown from the largest pill the map actually contains. */
+type MindSteps = { row: number; col: number; root: number; level: number };
+
+/** Wraps and sizes every node once, reporting the widest and tallest pill. */
+function measureMindTree(
+  node: MindNode,
+  isRoot: boolean,
+  sizes: Map<MindNode, { lines: string[]; w: number; h: number }>,
+): { maxW: number; maxH: number } {
+  const size = measureMindNode(node.label, isRoot);
+  sizes.set(node, size);
+  let maxW = size.w;
+  let maxH = size.h;
+  for (const child of node.children) {
+    const branch = measureMindTree(child, false, sizes);
+    maxW = Math.max(maxW, branch.maxW);
+    maxH = Math.max(maxH, branch.maxH);
+  }
+  return { maxW, maxH };
+}
+
 /** Rows (or columns) a branch needs so its descendants do not overlap. */
 function branchSpan(node: MindNode, direction: MindDirection): number {
   const followers = node.children.filter(
@@ -710,8 +760,11 @@ function layoutBranch(
   direction: MindDirection | null,
   parentIndex: number | null,
   out: PlacedMindNode[],
+  sizes: Map<MindNode, { lines: string[]; w: number; h: number }>,
+  steps: MindSteps,
 ) {
   const index = out.length;
+  const size = sizes.get(node) ?? measureMindNode(node.label, depth === 0);
   out.push({
     node,
     x,
@@ -719,7 +772,9 @@ function layoutBranch(
     depth,
     direction,
     parentIndex,
-    lines: wrapMindLabel(node.label),
+    lines: size.lines,
+    w: size.w,
+    h: size.h,
   });
   if (node.children.length === 0) return;
 
@@ -738,23 +793,23 @@ function layoutBranch(
 
     if (isHorizontalDirection(groupDir)) {
       // The root's first ring gets the longer lead; deeper levels stay tight.
-      const step = depth === 0 ? MIND_ROOT_STEP : MIND_COL_STEP;
-      let cursor = y - (total * MIND_ROW_STEP) / 2;
+      const step = depth === 0 ? steps.root : steps.col;
+      let cursor = y - (total * steps.row) / 2;
       children.forEach((child, childIndex) => {
         const span = spans[childIndex];
-        const childY = cursor + (span * MIND_ROW_STEP) / 2;
+        const childY = cursor + (span * steps.row) / 2;
         const childX = x + (groupDir === 'right' ? 1 : -1) * step;
-        cursor += span * MIND_ROW_STEP;
-        layoutBranch(child, childX, childY, depth + 1, groupDir, index, out);
+        cursor += span * steps.row;
+        layoutBranch(child, childX, childY, depth + 1, groupDir, index, out, sizes, steps);
       });
     } else {
-      let cursor = x - (total * MIND_COL_STEP) / 2;
+      let cursor = x - (total * steps.col) / 2;
       children.forEach((child, childIndex) => {
         const span = spans[childIndex];
-        const childX = cursor + (span * MIND_COL_STEP) / 2;
-        const childY = y + (groupDir === 'down' ? 1 : -1) * MIND_LEVEL_STEP;
-        cursor += span * MIND_COL_STEP;
-        layoutBranch(child, childX, childY, depth + 1, groupDir, index, out);
+        const childX = cursor + (span * steps.col) / 2;
+        const childY = y + (groupDir === 'down' ? 1 : -1) * steps.level;
+        cursor += span * steps.col;
+        layoutBranch(child, childX, childY, depth + 1, groupDir, index, out, sizes, steps);
       });
     }
   }
@@ -765,8 +820,10 @@ function layoutBranch(
  * different parents can land on the same spot (a left branch's downward
  * children stacking onto the root's downward children, for example — the two
  * labels then print over each other). This pass pushes the later pill — and
- * the whole branch it carries — away along that branch's own stacking axis
- * until every pair clears with a gap.
+ * the whole branch it carries — along whichever axis has the smaller
+ * penetration, by exactly the overlap plus the gap. Resolving the tightest
+ * axis can never re-collide on the other one, so pairs converge instead of
+ * oscillating between passes.
  */
 function resolveMindCollisions(placed: PlacedMindNode[]) {
   const childrenOf = new Map<number, number[]>();
@@ -786,26 +843,23 @@ function resolveMindCollisions(placed: PlacedMindNode[]) {
     }
   };
 
-  const overlaps = (a: PlacedMindNode, b: PlacedMindNode) =>
-    Math.abs(a.x - b.x) < MIND_NODE_W + MIND_NODE_GAP &&
-    Math.abs(a.y - b.y) < MIND_NODE_H + MIND_NODE_GAP;
-
-  for (let pass = 0; pass < 3; pass += 1) {
+  for (let pass = 0; pass < 8; pass += 1) {
     let moved = false;
     for (let i = 0; i < placed.length; i += 1) {
       for (let j = i + 1; j < placed.length; j += 1) {
         const anchor = placed[i];
         const mover = placed[j];
-        if (!overlaps(anchor, mover)) continue;
+        // Overlap depth on each axis; a pair only collides when both are positive.
+        const needX = MIND_NODE_GAP + (anchor.w + mover.w) / 2 - Math.abs(mover.x - anchor.x);
+        const needY = MIND_NODE_GAP + (anchor.h + mover.h) / 2 - Math.abs(mover.y - anchor.y);
+        if (needX <= 0 || needY <= 0) continue;
         moved = true;
-        // Horizontal branches stack vertically and vertical branches stack
-        // horizontally — push the mover along the axis it stacks on.
-        if (mover.direction !== null && isHorizontalDirection(mover.direction)) {
-          const step = MIND_NODE_H + MIND_NODE_GAP;
-          shiftBranch(j, 0, mover.y >= anchor.y ? step : -step);
+        // The +0.5 lands the pair clearly past the gap so the next pass sees
+        // a settled pair instead of nudging it again on float rounding.
+        if (needX <= needY) {
+          shiftBranch(j, (mover.x >= anchor.x ? 1 : -1) * (needX + 0.5), 0);
         } else {
-          const step = MIND_NODE_W + MIND_NODE_GAP;
-          shiftBranch(j, mover.x >= anchor.x ? step : -step, 0);
+          shiftBranch(j, 0, (mover.y >= anchor.y ? 1 : -1) * (needY + 0.5));
         }
       }
     }
@@ -815,8 +869,19 @@ function resolveMindCollisions(placed: PlacedMindNode[]) {
 
 /** Lay the tree out around a centred root and size the canvas symmetrically. */
 function buildMindMapLayout(map: MindMap) {
+  // Measure first: pill sizes and the spacing steps both follow the map's own
+  // longest labels, so a compact map stays compact and a wordy one breathes.
+  const sizes = new Map<MindNode, { lines: string[]; w: number; h: number }>();
+  const reach = measureMindTree(map.root, true, sizes);
+  const steps: MindSteps = {
+    row: Math.max(MIND_ROW_STEP_MIN, reach.maxH + 20),
+    col: Math.max(MIND_COL_STEP_MIN, reach.maxW + 28),
+    root: Math.max(MIND_ROOT_STEP_MIN, reach.maxW + 72),
+    level: Math.max(MIND_LEVEL_STEP_MIN, reach.maxH + 44),
+  };
+
   const placed: PlacedMindNode[] = [];
-  layoutBranch(map.root, 0, 0, 0, null, null, placed);
+  layoutBranch(map.root, 0, 0, 0, null, null, placed, sizes, steps);
   // Independent branches may collide — clear every overlap before the canvas
   // is measured so connectors and centring follow the final positions.
   resolveMindCollisions(placed);
@@ -824,8 +889,8 @@ function buildMindMapLayout(map: MindMap) {
   let reachX = 0;
   let reachY = 0;
   for (const entry of placed) {
-    reachX = Math.max(reachX, Math.abs(entry.x) + MIND_NODE_W / 2);
-    reachY = Math.max(reachY, Math.abs(entry.y) + MIND_NODE_H / 2);
+    reachX = Math.max(reachX, Math.abs(entry.x) + entry.w / 2);
+    reachY = Math.max(reachY, Math.abs(entry.y) + entry.h / 2);
   }
 
   const halfWidth = reachX + MIND_PADDING;
@@ -854,26 +919,26 @@ function connectorPath(
 
   switch (entry.direction) {
     case 'right': {
-      const x1 = px + MIND_NODE_W / 2;
-      const x2 = cx - MIND_NODE_W / 2;
+      const x1 = px + parent.w / 2;
+      const x2 = cx - entry.w / 2;
       const mid = (x1 + x2) / 2;
       return `M ${x1} ${py} C ${mid} ${py}, ${mid} ${cy}, ${x2} ${cy}`;
     }
     case 'left': {
-      const x1 = px - MIND_NODE_W / 2;
-      const x2 = cx + MIND_NODE_W / 2;
+      const x1 = px - parent.w / 2;
+      const x2 = cx + entry.w / 2;
       const mid = (x1 + x2) / 2;
       return `M ${x1} ${py} C ${mid} ${py}, ${mid} ${cy}, ${x2} ${cy}`;
     }
     case 'down': {
-      const y1 = py + MIND_NODE_H / 2;
-      const y2 = cy - MIND_NODE_H / 2;
+      const y1 = py + parent.h / 2;
+      const y2 = cy - entry.h / 2;
       const mid = (y1 + y2) / 2;
       return `M ${px} ${y1} C ${px} ${mid}, ${cx} ${mid}, ${cx} ${y2}`;
     }
     case 'up': {
-      const y1 = py - MIND_NODE_H / 2;
-      const y2 = cy + MIND_NODE_H / 2;
+      const y1 = py - parent.h / 2;
+      const y2 = cy + entry.h / 2;
       const mid = (y1 + y2) / 2;
       return `M ${px} ${y1} C ${px} ${mid}, ${cx} ${mid}, ${cx} ${y2}`;
     }
@@ -928,6 +993,13 @@ function MindMapCanvas({ map }: { map: MindMap }) {
         nestedScrollEnabled
         showsHorizontalScrollIndicator={false}
         style={styles.scroll}
+        contentContainerStyle={{
+          // Maps narrower than the frame centre themselves instead of hugging
+          // the left edge; wider ones keep their natural scrolling width.
+          width: Math.max(viewportWidth, layout.width),
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
         onLayout={(event) => {
           const next = event.nativeEvent.layout.width;
           if (next > 0 && Math.abs(next - viewportWidth) > 1) setViewportWidth(next);
@@ -958,11 +1030,11 @@ function MindMapCanvas({ map }: { map: MindMap }) {
             return (
               <G key={`node-${index}`}>
                 <Rect
-                  x={cx - MIND_NODE_W / 2}
-                  y={cy - MIND_NODE_H / 2}
-                  width={MIND_NODE_W}
-                  height={MIND_NODE_H}
-                  rx={MIND_NODE_H / 2}
+                  x={cx - entry.w / 2}
+                  y={cy - entry.h / 2}
+                  width={entry.w}
+                  height={entry.h}
+                  rx={entry.h / 2}
                   fill={color}
                   opacity={isRoot ? 1 : 0.15}
                   stroke={color}
