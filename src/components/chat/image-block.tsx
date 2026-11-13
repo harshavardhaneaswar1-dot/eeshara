@@ -10,7 +10,6 @@ import { useState } from 'react';
 import { BlurView } from 'expo-blur';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import * as MediaLibrary from 'expo-media-library';
 import { SymbolView } from 'expo-symbols';
 import * as LegacyFileSystem from 'expo-file-system/legacy';
 import { Linking, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -21,6 +20,29 @@ import { PressableScale } from '@/components/pressable-scale';
 import { MarkdownText } from '@/components/markdown-text';
 import { fonts, radius, spacing } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
+
+// Gallery saving uses the classic media-library API: Expo Go bundles only
+// this native side, and the newer ExpoMediaLibraryNext module needs a
+// development build.
+type MediaLibraryModule = typeof import('expo-media-library/legacy');
+
+// The native side ships with the app build and Expo Go but never inside an
+// OTA bundle, so it resolves defensively — an update cannot crash the chat
+// where the module is missing.
+let MediaLibrary: MediaLibraryModule | null = null;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  MediaLibrary = require('expo-media-library/legacy') as MediaLibraryModule;
+} catch {
+  MediaLibrary = null;
+}
+
+/** Expo Go cannot grant Android's granular media permissions, so saving to
+ * the gallery works only in the app's own build — the same check the module
+ * itself uses to warn. */
+const IN_EXPO_GO =
+  (globalThis as { expo?: { modules?: { ExpoGo?: unknown } } }).expo?.modules
+    ?.ExpoGo != null;
 
 /**
  * The marker the model writes on its own line to say "the picture goes here".
@@ -103,7 +125,15 @@ function ImageBlock({ image }: { image: ChatReplyImage }) {
     if (saving) return;
     setSaving(true);
     try {
-      const permission = await MediaLibrary.requestPermissionsAsync();
+      const media = MediaLibrary;
+      if (!media) {
+        toast(
+          'Image saving is not in this app version yet — update the app.',
+          'warning',
+        );
+        return;
+      }
+      const permission = await media.requestPermissionsAsync();
       if (!permission.granted) {
         toast('Allow photo access in Settings to save images.', 'warning');
         return;
@@ -112,10 +142,16 @@ function ImageBlock({ image }: { image: ChatReplyImage }) {
       const target = `${LegacyFileSystem.cacheDirectory}${name}`;
       const { uri, status } = await LegacyFileSystem.downloadAsync(image.url, target);
       if (status !== 200) throw new Error(`Download failed (${status})`);
-      await MediaLibrary.saveToLibraryAsync(uri);
+      await media.saveToLibraryAsync(uri);
       toast('Image saved to your gallery');
-    } catch {
-      toast('Could not save the image.', 'error');
+    } catch (error) {
+      console.warn('Saving the chat image failed', error);
+      toast(
+        IN_EXPO_GO
+          ? 'Saving needs the app build — Expo Go cannot grant photo access.'
+          : 'Could not save the image.',
+        'error',
+      );
     } finally {
       setSaving(false);
     }
