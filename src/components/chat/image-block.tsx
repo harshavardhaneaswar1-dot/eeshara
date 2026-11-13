@@ -26,6 +26,53 @@ function stripImageMarkers(text: string): string {
   return text.replace(IMAGE_MARKER, '').trim();
 }
 
+/** A text URL that points straight at an image file, ready to render. */
+const FILE_IMAGE_URL =
+  /https?:\/\/[^\s<>"')]+\.(?:png|jpe?g|webp|avif|gif|bmp|svg)(?:\?[^\s<>"')]*)?/i;
+
+/** Markdown image syntax: ![caption](url). */
+const MARKDOWN_IMAGE = /!\[([^\]\n]{0,120})\]\((https?:\/\/[^\s)]+)\)/i;
+
+/** Markdown link whose href is a direct image file: [caption](url). */
+const MARKDOWN_LINK =
+  /(?:^|[(\s])\[([^\]\n]{1,120})\]\((https?:\/\/[^\s)]+\.(?:png|jpe?g|webp|avif|gif|bmp|svg)(?:\?[^\s)]*)?)\)/i;
+
+type EmbeddedImage = { url: string; caption?: string; start: number; end: number };
+
+/**
+ * Finds the first image the model pasted into its own reply text — markdown
+ * image syntax, a markdown link to an image file, or a bare image URL.
+ * Small models often skip the tool and paste the link; the reply still gets
+ * the real picture at the exact spot the model chose.
+ */
+function findEmbeddedImage(text: string): EmbeddedImage | null {
+  const markdown = MARKDOWN_IMAGE.exec(text);
+  if (markdown && /^https?:\/\//i.test(markdown[2] ?? '')) {
+    const caption = (markdown[1] ?? '').trim();
+    return {
+      url: markdown[2]!,
+      ...(caption ? { caption } : {}),
+      start: markdown.index,
+      end: markdown.index + markdown[0].length,
+    };
+  }
+  const link = MARKDOWN_LINK.exec(text);
+  if (link) {
+    const caption = (link[1] ?? '').trim();
+    return {
+      url: link[2]!,
+      ...(caption ? { caption } : {}),
+      start: link.index,
+      end: link.index + link[0].length,
+    };
+  }
+  const bare = FILE_IMAGE_URL.exec(text);
+  if (bare) {
+    return { url: bare[0], start: bare.index, end: bare.index + bare[0].length };
+  }
+  return null;
+}
+
 function ImageBlock({ image }: { image: ChatReplyImage }) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
@@ -123,10 +170,13 @@ export function ReplyImages({ images }: { images: ChatReplyImage[] }) {
 }
 
 /**
- * The ChatGPT-style placement: the model writes <image> on its own line where
- * the picture belongs, and the reply splits there — text, picture, text. When
- * the model never wrote a marker the picture still shows, under the text
- * instead of stranded at the very end of the conversation.
+ * The ChatGPT-style placement, in priority order:
+ * 1. The model queued an image via show_image and wrote the <image> marker —
+ *    the reply splits there: text, picture, text.
+ * 2. The model pasted an image URL into its own text (bare, markdown link or
+ *    markdown image) — that URL becomes the picture at that exact spot.
+ * 3. No marker and no pasted URL — the queued picture still shows, under the
+ *    text instead of stranded at the very end of the conversation.
  */
 export function InlineReplyImages({
   text,
@@ -135,12 +185,44 @@ export function InlineReplyImages({
   text: string;
   images: ChatReplyImage[];
 }) {
-  if (images.length === 0) {
-    return <MarkdownText text={stripImageMarkers(text)} />;
+  if (images.length > 0) {
+    const marker = /(?:<|&lt;)\s*image\s*(?:>|&gt;)/i;
+    const cut = text.search(marker);
+    if (cut >= 0) {
+      const before = text.slice(0, cut).trim();
+      const after = stripImageMarkers(text.slice(cut));
+      return (
+        <View>
+          {before ? <MarkdownText text={before} /> : null}
+          <ReplyImages images={images} />
+          {after ? <MarkdownText text={after} /> : null}
+        </View>
+      );
+    }
   }
-  const marker = /(?:<|&lt;)\s*image\s*(?:>|&gt;)/i;
-  const cut = text.search(marker);
-  if (cut < 0) {
+
+  const embedded = findEmbeddedImage(text);
+  if (embedded) {
+    // A queued picture with the same URL is consumed here so it never shows twice.
+    const queued = images.find((image) => image.url === embedded.url);
+    const image: ChatReplyImage = {
+      url: embedded.url,
+      ...(queued?.caption ?? embedded.caption
+        ? { caption: queued?.caption ?? embedded.caption }
+        : {}),
+    };
+    const before = text.slice(0, embedded.start).trim();
+    const after = stripImageMarkers(text.slice(embedded.end)).trim();
+    return (
+      <View>
+        {before ? <MarkdownText text={before} /> : null}
+        <ReplyImages images={[image]} />
+        {after ? <MarkdownText text={after} /> : null}
+      </View>
+    );
+  }
+
+  if (images.length > 0) {
     return (
       <View>
         <MarkdownText text={text} />
@@ -148,15 +230,7 @@ export function InlineReplyImages({
       </View>
     );
   }
-  const before = text.slice(0, cut).trim();
-  const after = stripImageMarkers(text.slice(cut));
-  return (
-    <View>
-      {before ? <MarkdownText text={before} /> : null}
-      <ReplyImages images={images} />
-      {after ? <MarkdownText text={after} /> : null}
-    </View>
-  );
+  return <MarkdownText text={stripImageMarkers(text)} />;
 }
 
 const stylesFactory = (c: ThemeColors) =>

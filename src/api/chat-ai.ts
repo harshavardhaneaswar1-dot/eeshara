@@ -1923,7 +1923,8 @@ function formatSearchResults(
   const imageBlock =
     imageLines.length > 0
       ? `\n\nImages found with these results (direct, https, ready to show):\n${imageLines.join('\n')}` +
-        '\nIf a picture would genuinely help the user, call show_image with one of these URLs before replying.'
+        '\nIf the user asked to see, show or draw something visual, call show_image with one of these URLs before replying. ' +
+        'Never paste an image URL into the reply text.'
       : '';
 
   const pageBlock = page
