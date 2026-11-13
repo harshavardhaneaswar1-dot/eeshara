@@ -286,6 +286,32 @@ export async function listRecentFiles(limit = 1000): Promise<RecentFile[]> {
   return merged.filter((file) => isDocumentFile(file.name, file.mimeType));
 }
 
+/**
+ * Chat picker feed: documents AND images, since the chat can attach both.
+ * Same feeds and dedupe as listRecentFiles, but the filter is widened —
+ * audio and video stay out because the AI cannot read them anyway.
+ */
+export async function listChatAttachableFiles(limit = 1000): Promise<RecentFile[]> {
+  if (!nativeModule) return [];
+  const [files, whatsapp] = await Promise.all([
+    nativeModule.listRecentFiles([], limit),
+    scanWhatsAppDocuments(limit),
+  ]);
+  const seen = new Set<string>();
+  const merged: RecentFile[] = [];
+  for (const file of [...files, ...whatsapp]) {
+    const key = `${file.name.toLowerCase()}|${file.size}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(file);
+  }
+  return merged.filter(
+    (file) =>
+      isDocumentFile(file.name, file.mimeType) ||
+      fileKind(file.name, file.mimeType) === 'image',
+  );
+}
+
 export function fileExtension(name: string): string {
   const dot = name.lastIndexOf('.');
   return dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
