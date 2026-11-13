@@ -70,6 +70,7 @@ import { searchYouTube } from '@/api/youtube';
 import { AnimatedSheet } from '@/components/animated-sheet';
 import { FilePickSheet } from '@/components/files/file-pick-sheet';
 import { MarkdownText } from '@/components/markdown-text';
+import { ReplyImages } from '@/components/chat/image-block';
 import { ModelPicker } from '@/components/model-picker';
 import { NowPlayingBubble } from '@/components/now-playing-bubble';
 import { PressableScale } from '@/components/pressable-scale';
@@ -1950,6 +1951,7 @@ export function AssistantTab() {
           kind: reply.kind,
           tools: reply.tools,
           sources: reply.sources,
+          images: reply.images,
         },
       ]);
       setLastModel(reply.model);
@@ -2518,6 +2520,11 @@ export function AssistantTab() {
                           )}
                         </>
                       )}
+                      {message.role === 'bot' &&
+                      message.images &&
+                      message.images.length > 0 ? (
+                        <ReplyImages images={message.images} />
+                      ) : null}
                       {message.role === 'bot' &&
                       message.sources &&
                       message.sources.length > 0 ? (

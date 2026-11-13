@@ -20,6 +20,8 @@ export type WebSearchOutcome = {
   results: WebSearchResult[];
   engine: string | null;
   directAnswer?: string | null;
+  /** Direct image URLs Tavily surfaced with the results, best first. */
+  images?: string[];
 };
 
 export type WebSearchOptions = {
@@ -134,6 +136,8 @@ type TavilySearchResponse = {
     content?: string;
     score?: number;
   }[];
+  // Tavily returns plain URLs, but older shapes used { url } objects — both accepted.
+  images?: unknown[];
 };
 
 type TavilyExtractResponse = {
@@ -146,9 +150,50 @@ type TavilyExtractResponse = {
 type TavilySearchResult = {
   ok: boolean;
   results?: WebSearchResult[];
+  images?: string[];
   directAnswer?: string | null;
   status?: number;
 };
+
+/** Largest count of image URLs kept per search; the model only needs a few picks. */
+const MAX_SEARCH_IMAGES = 8;
+
+/**
+ * Accepts one entry of Tavily's `images` array — a plain URL string or a
+ * `{ url }` object — and returns the URL when it looks like a direct image
+ * link a chat reply can actually render.
+ */
+function normalizeTavilyImage(entry: unknown): string | null {
+  let candidate: unknown = entry;
+  if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+    candidate = (candidate as { url?: unknown }).url;
+  }
+  if (typeof candidate !== 'string') return null;
+  const url = candidate.trim();
+  if (!/^https:\/\//i.test(url)) return null;
+  // Strip query strings only for the extension check; the URL itself stays as-is.
+  const path = url.split('?')[0] ?? '';
+  if (/\.(png|jpe?g|webp|gif|avif)$/i.test(path) || /\/og?image|\/image\//i.test(url)) {
+    return url;
+  }
+  // Extension-less CDN URLs are still renderable; keep them but only after
+  // extensioned ones (callers sort by this later if needed).
+  return url;
+}
+
+function collectTavilyImages(data: TavilySearchResponse): string[] {
+  const entries = Array.isArray(data.images) ? data.images : [];
+  const seen = new Set<string>();
+  const images: string[] = [];
+  for (const entry of entries) {
+    const url = normalizeTavilyImage(entry);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    images.push(url);
+    if (images.length >= MAX_SEARCH_IMAGES) break;
+  }
+  return images;
+}
 
 async function searchTavily(
   query: string,
@@ -175,6 +220,7 @@ async function searchTavily(
         max_results: maxResults,
         include_answer: true,
         include_raw_content: false,
+        include_images: true,
       }),
     });
     if (!response.ok) {
@@ -196,6 +242,7 @@ async function searchTavily(
     return {
       ok: true,
       results,
+      images: collectTavilyImages(data),
       directAnswer: typeof data?.answer === 'string' && data.answer.trim() ? data.answer.trim() : null,
     };
   } catch {
@@ -278,6 +325,7 @@ export async function searchWeb(
           results: outcome.results.slice(0, maxResults),
           engine: 'Tavily',
           directAnswer: outcome.directAnswer,
+          ...(outcome.images && outcome.images.length > 0 ? { images: outcome.images } : {}),
         };
         if (!options.signal?.aborted) cacheSet(searchCache, cacheKey, result);
         return result;

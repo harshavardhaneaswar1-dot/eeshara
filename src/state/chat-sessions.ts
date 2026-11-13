@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import type { ChatSource, ChatToolTrace } from '@/api/chat-ai';
+import type { ChatReplyImage, ChatSource, ChatToolTrace } from '@/api/chat-ai';
 
 export type ChatRole = 'user' | 'bot';
 
@@ -22,6 +22,8 @@ export type ChatSessionMessage = {
   sources?: ChatSource[];
   /** Files/images the user attached — rendered inside the same bubble. */
   attachments?: ChatSessionAttachment[];
+  /** Pictures the assistant showed inline — rendered under the reply text. */
+  images?: ChatReplyImage[];
 };
 
 export type ChatSession = {
@@ -66,6 +68,16 @@ function isMessageAttachment(value: unknown): boolean {
   return typeof attachment.uri === 'string' && typeof attachment.name === 'string';
 }
 
+function isReplyImage(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const image = value as Partial<ChatReplyImage>;
+  return (
+    typeof image.url === 'string' &&
+    image.url.length > 0 &&
+    (image.caption === undefined || typeof image.caption === 'string')
+  );
+}
+
 function isMessage(value: unknown): value is ChatSessionMessage {
   if (!value || typeof value !== 'object') return false;
   const message = value as Partial<ChatSessionMessage>;
@@ -78,7 +90,9 @@ function isMessage(value: unknown): value is ChatSessionMessage {
     (message.sources === undefined ||
       (Array.isArray(message.sources) && message.sources.every(isSource))) &&
     (message.attachments === undefined ||
-      (Array.isArray(message.attachments) && message.attachments.every(isMessageAttachment)))
+      (Array.isArray(message.attachments) && message.attachments.every(isMessageAttachment))) &&
+    (message.images === undefined ||
+      (Array.isArray(message.images) && message.images.every(isReplyImage)))
   );
 }
 
