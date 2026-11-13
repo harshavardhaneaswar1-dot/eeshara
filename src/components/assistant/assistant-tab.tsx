@@ -1,6 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
 import type { DocumentPickerAsset } from 'expo-document-picker';
-import { File } from 'expo-file-system';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -63,12 +62,13 @@ import {
   type ChatSource,
   type ChatToolStatus,
 } from '@/api/chat-ai';
-import { isAttachableMime, prepareChatAttachment } from '@/api/chat-attachments';
+import { isSupportedUpload, prepareChatAttachment } from '@/api/chat-attachments';
 import { resolveMusicLink } from '@/api/music-link';
 import type { Track } from '@/api/types';
 import { IS_WEB } from '@/api/web-proxy';
 import { searchYouTube } from '@/api/youtube';
 import { AnimatedSheet } from '@/components/animated-sheet';
+import { FilePickSheet } from '@/components/files/file-pick-sheet';
 import { MarkdownText } from '@/components/markdown-text';
 import { ModelPicker } from '@/components/model-picker';
 import { NowPlayingBubble } from '@/components/now-playing-bubble';
@@ -116,7 +116,6 @@ import {
 import { usePlayStats } from '@/state/play-stats';
 import { usePlayerActions } from '@/state/player';
 import { useSavedPlaylists, type SavedPlaylist } from '@/state/playlists';
-import { fileExtension, fileKind, listChatAttachableFiles, type RecentFile } from '@/state/recent-files';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 import { normalizeText } from '@/utils/track-text';
@@ -190,162 +189,6 @@ function estimateDraftLines(text: string): number {
   return text
     .split('\n')
     .reduce((total, segment) => total + Math.max(1, Math.ceil(segment.length / 30)), 0);
-}
-
-/** Extensions accepted as a fallback when a picker reports no mime type. */
-const UPLOAD_EXTENSIONS = new Set([
-  'txt',
-  'md',
-  'csv',
-  'log',
-  'json',
-  'xml',
-  'js',
-  'jsx',
-  'ts',
-  'tsx',
-  'yml',
-  'yaml',
-  'html',
-  'css',
-  'pdf',
-  'png',
-  'jpg',
-  'jpeg',
-  'gif',
-  'webp',
-  'heic',
-  'heif',
-  'bmp',
-]);
-
-/**
- * Files the chat can actually send: text-like files, images and PDFs —
- * mirroring the rules prepareChatAttachment enforces on send. MIUI pickers
- * often report an empty mime, so the extension gets a final say.
- */
-function isSupportedUpload(asset: DocumentPickerAsset): boolean {
-  const mime = (asset.mimeType ?? '').toLowerCase();
-  if (isAttachableMime(mime)) return true;
-  const name = asset.name ?? '';
-  const dot = name.lastIndexOf('.');
-  const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
-  return ext !== '' && UPLOAD_EXTENSIONS.has(ext);
-}
-
-/** SAF folder URI the chat picker opens in — the phone's Downloads folder. */
-const CHAT_PICKER_START_URI =
-  'content://com.android.externalstorage.documents/document/primary:Download';
-
-/**
- * Mime types for the extension-based picker results. SAF content URIs carry
- * no mime type, so it is derived from the extension — and these values are
- * exactly what prepareChatAttachment accepts on send.
- */
-const MIME_BY_EXT: Record<string, string> = {
-  txt: 'text/plain',
-  md: 'text/plain',
-  csv: 'text/csv',
-  log: 'text/plain',
-  json: 'application/json',
-  xml: 'application/xml',
-  js: 'application/javascript',
-  jsx: 'text/plain',
-  ts: 'text/plain',
-  tsx: 'text/plain',
-  yml: 'text/plain',
-  yaml: 'text/plain',
-  html: 'text/html',
-  css: 'text/css',
-  pdf: 'application/pdf',
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  heic: 'image/heic',
-  heif: 'image/heif',
-  bmp: 'image/bmp',
-};
-
-/**
- * Converts a picker-returned File into the asset shape the rest of the chat
- * pipeline already consumes (tray chips, send preparation).
- */
-function fileToChatAsset(file: File): DocumentPickerAsset {
-  const raw = decodeURIComponent(file.uri).split('?')[0];
-  const name = raw.slice(raw.lastIndexOf('/') + 1) || 'file';
-  const dot = name.lastIndexOf('.');
-  const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
-  return {
-    uri: file.uri,
-    name,
-    mimeType: ext !== '' ? MIME_BY_EXT[ext] : undefined,
-    size: typeof file.size === 'number' ? file.size : undefined,
-    // SAF picks carry no timestamp; nothing downstream reads this.
-    lastModified: 0,
-  };
-}
-
-/** The chat's in-app attach sheet shows files grouped under these chips. */
-type AttachKindFilter = 'all' | 'pdf' | 'doc' | 'sheet' | 'text' | 'image';
-const ATTACH_KIND_LABEL: Record<AttachKindFilter, string> = {
-  all: 'All',
-  pdf: 'PDF',
-  doc: 'Docs',
-  sheet: 'Sheets',
-  text: 'Text',
-  image: 'Images',
-};
-const ATTACH_KINDS = Object.keys(ATTACH_KIND_LABEL) as AttachKindFilter[];
-
-function attachMatchesKind(file: RecentFile, filter: AttachKindFilter): boolean {
-  const kind = fileKind(file.name, file.mimeType);
-  if (filter === 'all') return true;
-  if (filter === 'doc') return kind === 'word' || kind === 'slides';
-  return kind === filter;
-}
-
-/** Short badge text for a file row, e.g. "PDF" or "DOC". */
-function attachBadgeText(name: string): string {
-  const ext = fileExtension(name);
-  if (ext === 'pdf') return 'PDF';
-  if (['doc', 'docx', 'odt', 'rtf'].includes(ext)) return 'DOC';
-  if (['ppt', 'pptx', 'odp'].includes(ext)) return 'SLIDE';
-  if (['xls', 'xlsx', 'csv', 'ods'].includes(ext)) return 'XLS';
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif', 'bmp'].includes(ext)) return 'IMG';
-  if (ext !== '') return ext.slice(0, 4).toUpperCase();
-  return 'FILE';
-}
-
-function formatBytesSize(bytes: number): string {
-  if (!bytes || bytes <= 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-/**
- * The mime a scanned file should travel with. MediaStore often reports a
- * blank or octet-stream mime for documents, and the extension map knows
- * better — these values are exactly what the send path validates against.
- */
-function chatAssetMime(file: RecentFile): string | undefined {
-  const raw = (file.mimeType ?? '').toLowerCase();
-  if (raw && raw !== 'application/octet-stream') return raw;
-  const ext = fileExtension(file.name);
-  return ext !== '' ? MIME_BY_EXT[ext] : undefined;
-}
-
-/** Scanned file → the asset shape the chat pipeline consumes. */
-function recentFileToAsset(file: RecentFile): DocumentPickerAsset {
-  return {
-    uri: file.uri,
-    name: file.name,
-    mimeType: chatAssetMime(file),
-    size: file.size,
-    lastModified: file.modifiedAt,
-  };
 }
 
 /**
@@ -918,22 +761,9 @@ export function AssistantTab() {
   const [lastModel, setLastModel] = useState<ChatModelId | null>(null);
   const [apiKeys, setApiKeys] = useState<ProviderKeys | null>(null);
   const [pendingAttachments, setPendingAttachments] = useState<DocumentPickerAsset[]>([]);
-  // In-app attach sheet: the phone's own file scan instead of the system
-  // picker, whose MIUI "Recent" view hides most files.
+  // Attach sheet: the phone's own file scan instead of the system picker,
+  // whose MIUI "Recent" view hides most files.
   const [attachSheetVisible, setAttachSheetVisible] = useState(false);
-  const [attachFiles, setAttachFiles] = useState<RecentFile[]>([]);
-  const [attachLoading, setAttachLoading] = useState(false);
-  const [attachQuery, setAttachQuery] = useState('');
-  const [attachKind, setAttachKind] = useState<AttachKindFilter>('all');
-  const [attachPicked, setAttachPicked] = useState<Set<string>>(new Set());
-  const attachFiltered = useMemo(() => {
-    const query = attachQuery.trim().toLowerCase();
-    return attachFiles.filter(
-      (file) =>
-        attachMatchesKind(file, attachKind) &&
-        (query === '' || file.name.toLowerCase().includes(query)),
-    );
-  }, [attachFiles, attachQuery, attachKind]);
   const [sheetVisible, setSheetVisible] = useState(false);
   const [needsKey, setNeedsKey] = useState(false);
   const logRef = useRef<ScrollView | null>(null);
@@ -2216,100 +2046,36 @@ export function AssistantTab() {
 
   // Upload tray: picked files are held in the composer so they can be reviewed
   // and removed before Send — nothing reaches the log on pick alone.
-  // Attach sheet: opens the phone's scanned file list (WhatsApp, Downloads,
-  // everywhere the Files tab looks) — tap files to queue them, Attach to move
-  // them into the composer tray. Nothing reaches the log here either.
-  const openAttachSheet = async () => {
-    setAttachSheetVisible(true);
-    setAttachPicked(new Set());
-    setAttachLoading(true);
-    try {
-      const files = await listChatAttachableFiles(1000);
-      files.sort((a, b) => b.modifiedAt - a.modifiedAt);
-      setAttachFiles(files);
-    } catch {
-      setAttachFiles([]);
-    } finally {
-      setAttachLoading(false);
-    }
-  };
-
-  const toggleAttachFile = (file: RecentFile) => {
-    if (!isSupportedUpload(recentFileToAsset(file))) return;
-    const room = MAX_UPLOAD_FILES - pendingAttachments.length - attachPicked.size;
-    if (room <= 0 && !attachPicked.has(file.uri)) {
+  // Attach sheet result: the sheet hands over raw picks (its scan and its
+  // system-picker fallback both funnel here). Unusable types are filtered
+  // with the same rules the send path enforces, and skips get one combined
+  // note instead of two stacked toasts.
+  const confirmAttachFiles = (picked: DocumentPickerAsset[]) => {
+    if (picked.length === 0) return;
+    const room = MAX_UPLOAD_FILES - pendingAttachments.length;
+    if (room <= 0) {
       toast(`Up to ${MAX_UPLOAD_FILES} files at a time`);
       return;
     }
-    setAttachPicked((previous) => {
-      const next = new Set(previous);
-      if (next.has(file.uri)) next.delete(file.uri);
-      else next.add(file.uri);
-      return next;
-    });
-  };
-
-  const confirmAttachFiles = () => {
-    const chosen = attachFiles.filter((file) => attachPicked.has(file.uri));
-    const supported = chosen
-      .map(recentFileToAsset)
-      .filter(isSupportedUpload);
-    const room = MAX_UPLOAD_FILES - pendingAttachments.length;
+    const supported = picked.filter(isSupportedUpload);
     const accepted = supported.slice(0, room);
     if (accepted.length > 0) {
       haptics.light();
       setPendingAttachments((previous) => [...previous, ...accepted]);
     }
-    setAttachPicked(new Set());
-    setAttachSheetVisible(false);
-  };
-
-  // Escape hatch for files the scan missed (Drive, freshly copied files):
-  // the system document picker, which also starts in Downloads.
-  const handleSystemPickerUpload = async () => {
-    setAttachSheetVisible(false);
-    try {
-      // Opens directly inside the Downloads folder (SAF initialUri) with
-      // every file type visible. MIUI's "Recent" view hides ordinary
-      // Download files, so the picker starts where the user's files actually
-      // are; the drawer still reaches any other folder. Files are checked
-      // here afterwards — the same rules the send path enforces.
-      const result = await File.pickFileAsync({
-        initialUri: CHAT_PICKER_START_URI,
-        mimeTypes: '*/*',
-        multipleFiles: true,
-      });
-      if (result.canceled) return;
-      const picked = result.result.map(fileToChatAsset);
-      const room = MAX_UPLOAD_FILES - pendingAttachments.length;
-      if (room <= 0) {
-        toast(`Up to ${MAX_UPLOAD_FILES} files at a time`);
-        return;
-      }
-      const supported = picked.filter(isSupportedUpload);
-      const accepted = supported.slice(0, room);
-      if (accepted.length > 0) {
-        haptics.light();
-        setPendingAttachments((previous) => [...previous, ...accepted]);
-      }
-      // One combined note instead of two stacked toasts: skipped types and
-      // the per-pick cap are separate reasons and only the last toast shows.
-      const skipped = picked.length - supported.length;
-      const overflow = supported.length - accepted.length;
-      const notes: string[] = [];
-      if (skipped > 0) {
-        notes.push(
-          `Skipped ${skipped} unsupported file${skipped === 1 ? '' : 's'} — images, PDFs and text only`,
-        );
-      }
-      if (overflow > 0) {
-        notes.push(`${overflow} more would exceed ${MAX_UPLOAD_FILES} files`);
-      }
-      if (notes.length > 0) {
-        toast(notes.join(' · '), accepted.length === 0 ? 'error' : 'warning');
-      }
-    } catch {
-      toast('The file picker could not be opened.', 'error');
+    const skipped = picked.length - supported.length;
+    const overflow = supported.length - accepted.length;
+    const notes: string[] = [];
+    if (skipped > 0) {
+      notes.push(
+        `Skipped ${skipped} unsupported file${skipped === 1 ? '' : 's'} — images, PDFs and text only`,
+      );
+    }
+    if (overflow > 0) {
+      notes.push(`${overflow} more would exceed ${MAX_UPLOAD_FILES} files`);
+    }
+    if (notes.length > 0) {
+      toast(notes.join(' · '), accepted.length === 0 ? 'error' : 'warning');
     }
   };
 
@@ -2902,7 +2668,7 @@ export function AssistantTab() {
               ]}>
               <View style={styles.fieldTopLight} pointerEvents="none" />
               <PressableScale
-                onPress={openAttachSheet}
+                onPress={() => setAttachSheetVisible(true)}
                 haptic={false}
                 hitSlop={12}
                 accessibilityRole="button"
@@ -3133,117 +2899,13 @@ export function AssistantTab() {
         )}
       </AnimatedSheet>
 
-      <AnimatedSheet
+      <FilePickSheet
         visible={attachSheetVisible}
         onClose={() => setAttachSheetVisible(false)}
-        maxHeight="80%">
-        <View style={styles.attachHead}>
-          <Text style={styles.sheetTitle} accessibilityRole="header">
-            Attach files
-          </Text>
-          <Text style={styles.sheetCaption}>
-            {attachLoading
-              ? 'Scanning your phone…'
-              : `${attachFiltered.length} ${attachFiltered.length === 1 ? 'file' : 'files'} on your phone`}
-          </Text>
-        </View>
-        <TextInput
-          style={styles.attachSearch}
-          value={attachQuery}
-          onChangeText={setAttachQuery}
-          placeholder="Search files…"
-          placeholderTextColor={tc.textSecondary}
-          autoCorrect={false}
-          autoCapitalize="none"
-          accessibilityLabel="Search files to attach"
-        />
-        <View style={styles.attachChips}>
-          {ATTACH_KINDS.map((kind) => (
-            <PressableScale
-              key={kind}
-              onPress={() => setAttachKind(kind)}
-              style={[styles.attachChip, attachKind === kind && styles.attachChipOn]}
-              accessibilityRole="button"
-              accessibilityLabel={`Show ${ATTACH_KIND_LABEL[kind].toLowerCase()} files`}>
-              <Text
-                style={[styles.attachChipText, attachKind === kind && styles.attachChipTextOn]}>
-                {ATTACH_KIND_LABEL[kind]}
-              </Text>
-            </PressableScale>
-          ))}
-        </View>
-        <ScrollView
-          style={styles.attachList}
-          contentContainerStyle={styles.attachListContent}
-          nestedScrollEnabled
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}>
-          {attachLoading && <Text style={styles.attachEmpty}>Scanning your files…</Text>}
-          {!attachLoading && attachFiltered.length === 0 && (
-            <Text style={styles.attachEmpty}>No files match.</Text>
-          )}
-          {attachFiltered.map((file) => {
-            const supported = isSupportedUpload(recentFileToAsset(file));
-            const picked = attachPicked.has(file.uri);
-            const sizeLabel = formatBytesSize(file.size);
-            return (
-              <PressableScale
-                key={file.uri}
-                onPress={() => toggleAttachFile(file)}
-                disabled={!supported}
-                haptic={false}
-                style={[styles.attachRow, picked && styles.attachRowOn]}
-                accessibilityRole="button"
-                accessibilityLabel={`${file.name} in ${file.folder || 'phone storage'}`}
-                accessibilityHint={
-                  supported ? 'Tap to include in the attachment tray' : 'Not supported for chat'
-                }
-                accessibilityState={{ selected: picked, disabled: !supported }}>
-                <View style={styles.attachBadge}>
-                  <Text style={styles.attachBadgeText}>{attachBadgeText(file.name)}</Text>
-                </View>
-                <View style={styles.attachRowMain}>
-                  <Text numberOfLines={1} style={styles.attachRowName}>
-                    {file.name}
-                  </Text>
-                  <Text numberOfLines={1} style={styles.attachRowMeta}>
-                    {(file.folder || 'Phone') + (sizeLabel ? ` · ${sizeLabel}` : '')}
-                    {!supported ? ' · can\'t attach' : ''}
-                  </Text>
-                </View>
-                {picked && (
-                  <SymbolView
-                    name={{ ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }}
-                    size={20}
-                    tintColor={tc.accent}
-                  />
-                )}
-              </PressableScale>
-            );
-          })}
-        </ScrollView>
-        <View style={styles.attachFooter}>
-          <PressableScale
-            onPress={handleSystemPickerUpload}
-            style={styles.attachBrowse}
-            accessibilityRole="button"
-            accessibilityLabel="Browse other folders with the system picker">
-            <Text style={styles.attachBrowseText}>Browse other folders…</Text>
-          </PressableScale>
-          <PressableScale
-            onPress={confirmAttachFiles}
-            disabled={attachPicked.size === 0}
-            haptic={false}
-            style={[styles.attachConfirm, attachPicked.size === 0 && styles.attachConfirmOff]}
-            accessibilityRole="button"
-            accessibilityLabel={`Attach ${attachPicked.size} selected files`}
-            accessibilityState={{ disabled: attachPicked.size === 0 }}>
-            <Text style={styles.attachConfirmText}>
-              {attachPicked.size > 0 ? `Attach ${attachPicked.size}` : 'Attach'}
-            </Text>
-          </PressableScale>
-        </View>
-      </AnimatedSheet>
+        multiple
+        confirmLabel="Attach"
+        onConfirm={confirmAttachFiles}
+      />
     </>
   );
 }
@@ -3797,137 +3459,6 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     ...type.micro,
     color: c.textSecondary,
     flexShrink: 1,
-  },
-  attachHead: {
-    gap: 2,
-    marginBottom: spacing.sm,
-  },
-  attachSearch: {
-    minHeight: 44,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
-    backgroundColor: c.surface,
-    color: c.text,
-    fontSize: 16,
-    fontFamily: fonts.body,
-    marginBottom: spacing.sm,
-  },
-  attachChips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xs,
-    marginBottom: spacing.sm,
-  },
-  attachChip: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 6,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
-    backgroundColor: c.surface,
-  },
-  attachChipOn: {
-    borderColor: c.accent,
-    backgroundColor: c.accentFaint,
-  },
-  attachChipText: {
-    ...type.bodySm,
-    color: c.textSecondary,
-  },
-  attachChipTextOn: {
-    ...type.bodySm,
-    color: c.accent,
-  },
-  attachList: {
-    flexGrow: 0,
-    maxHeight: 420,
-  },
-  attachListContent: {
-    gap: spacing.xs,
-    paddingBottom: spacing.sm,
-  },
-  attachEmpty: {
-    ...type.bodySm,
-    color: c.textSecondary,
-    textAlign: 'center',
-    paddingVertical: spacing.xl,
-  },
-  attachRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    padding: spacing.sm,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
-    backgroundColor: c.surface,
-  },
-  attachRowOn: {
-    borderColor: c.accent,
-    backgroundColor: c.accentFaint,
-  },
-  attachBadge: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.md,
-    backgroundColor: c.glassStrong,
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  attachBadgeText: {
-    ...type.micro,
-    color: c.textSecondary,
-  },
-  attachRowMain: {
-    flex: 1,
-    gap: 2,
-  },
-  attachRowName: {
-    ...type.bodyMedium,
-    color: c.text,
-  },
-  attachRowMeta: {
-    ...type.bodySm,
-    color: c.textSecondary,
-  },
-  attachFooter: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    paddingTop: spacing.sm,
-  },
-  attachBrowse: {
-    flex: 1,
-    minHeight: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
-  },
-  attachBrowseText: {
-    ...type.bodyMedium,
-    color: c.textSecondary,
-  },
-  attachConfirm: {
-    flex: 1,
-    minHeight: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: c.accent,
-  },
-  attachConfirmOff: {
-    opacity: 0.45,
-  },
-  attachConfirmText: {
-    ...type.bodyMedium,
-    color: c.accentInk,
   },
   sheetHead: {
     gap: 2,

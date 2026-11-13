@@ -2,6 +2,7 @@ import CryptoJS from 'crypto-js';
 import type { DocumentPickerAsset } from 'expo-document-picker';
 import { File } from 'expo-file-system';
 
+import { fileExtension, type RecentFile } from '../state/recent-files';
 import type { ChatAttachment } from './chat-ai';
 
 /**
@@ -28,6 +29,119 @@ function isTextMime(mime: string): boolean {
 /** Mime types the chat can actually send: text-like files, images and PDFs. */
 export function isAttachableMime(mime: string): boolean {
   return isTextMime(mime) || mime.startsWith('image/') || mime === 'application/pdf';
+}
+
+/** Extensions accepted as a fallback when a picker reports no usable mime. */
+const UPLOAD_EXTENSIONS = new Set([
+  'txt',
+  'md',
+  'csv',
+  'log',
+  'json',
+  'xml',
+  'js',
+  'jsx',
+  'ts',
+  'tsx',
+  'yml',
+  'yaml',
+  'html',
+  'css',
+  'pdf',
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'heic',
+  'heif',
+  'bmp',
+]);
+
+/**
+ * Mime types for extension-derived picks. SAF content URIs and MediaStore
+ * rows often carry no usable mime, so it comes from the extension — and
+ * these values are exactly what prepareChatAttachment accepts on send.
+ */
+export const MIME_BY_EXT: Record<string, string> = {
+  txt: 'text/plain',
+  md: 'text/plain',
+  csv: 'text/csv',
+  log: 'text/plain',
+  json: 'application/json',
+  xml: 'application/xml',
+  js: 'application/javascript',
+  jsx: 'text/plain',
+  ts: 'text/plain',
+  tsx: 'text/plain',
+  yml: 'text/plain',
+  yaml: 'text/plain',
+  html: 'text/html',
+  css: 'text/css',
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  bmp: 'image/bmp',
+};
+
+/**
+ * Files the chat can actually send: text-like files, images and PDFs —
+ * mirroring the rules prepareChatAttachment enforces below. Pickers and
+ * scans often report an empty or octet-stream mime, so the extension gets
+ * a final say.
+ */
+export function isSupportedUpload(asset: DocumentPickerAsset): boolean {
+  const mime = (asset.mimeType ?? '').toLowerCase();
+  if (isAttachableMime(mime)) return true;
+  const name = asset.name ?? '';
+  const ext = fileExtension(name);
+  return ext !== '' && UPLOAD_EXTENSIONS.has(ext);
+}
+
+/**
+ * The mime a scanned file should travel with. MediaStore often reports a
+ * blank or octet-stream mime for documents it knows how to preview, and the
+ * extension map knows better.
+ */
+function chatAssetMime(file: RecentFile): string | undefined {
+  const raw = (file.mimeType ?? '').toLowerCase();
+  if (raw && raw !== 'application/octet-stream') return raw;
+  const ext = fileExtension(file.name);
+  return ext !== '' ? MIME_BY_EXT[ext] : undefined;
+}
+
+/** Scanned file → the asset shape the chat pipeline consumes. */
+export function recentFileToAsset(file: RecentFile): DocumentPickerAsset {
+  return {
+    uri: file.uri,
+    name: file.name,
+    mimeType: chatAssetMime(file),
+    size: file.size,
+    lastModified: file.modifiedAt,
+  };
+}
+
+/**
+ * Converts a picker-returned File into the asset shape the chat pipeline
+ * consumes (tray chips, send preparation).
+ */
+export function fileToChatAsset(file: File): DocumentPickerAsset {
+  const raw = decodeURIComponent(file.uri).split('?')[0];
+  const name = raw.slice(raw.lastIndexOf('/') + 1) || 'file';
+  const ext = fileExtension(name);
+  return {
+    uri: file.uri,
+    name,
+    mimeType: ext !== '' ? MIME_BY_EXT[ext] : undefined,
+    size: typeof file.size === 'number' ? file.size : undefined,
+    // SAF picks carry no timestamp; nothing downstream reads this.
+    lastModified: 0,
+  };
 }
 
 export async function prepareChatAttachment(
