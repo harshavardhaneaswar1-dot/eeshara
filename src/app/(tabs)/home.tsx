@@ -82,12 +82,12 @@ export default function HomeRoute() {
             </View>
             <View style={styles.actions}>
               <PressableScale
-                onPress={() => router.push('/charts')}
+                onPress={() => router.push('/connections')}
                 style={styles.headerButton}
                 accessibilityRole="button"
-                accessibilityLabel="Open top charts">
+                accessibilityLabel="Open connections">
                 <SymbolView
-                  name={{ ios: 'chart.bar.fill', android: 'bar_chart', web: 'bar_chart' }}
+                  name={{ ios: 'link', android: 'link', web: 'link' }}
                   size={20}
                   tintColor={tc.textSecondary}
                 />

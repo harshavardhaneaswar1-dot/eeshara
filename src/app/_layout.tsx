@@ -248,6 +248,7 @@ function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
                   <Stack.Screen name="artist" options={stacked()} />
                   <Stack.Screen name="playlist" options={stacked()} />
                   <Stack.Screen name="charts" options={stacked()} />
+                  <Stack.Screen name="connections" options={stacked()} />
                   <Stack.Screen name="api-keys" options={stacked()} />
                   <Stack.Screen name="persona" options={stacked()} />
                   <Stack.Screen name="memory" options={stacked()} />
