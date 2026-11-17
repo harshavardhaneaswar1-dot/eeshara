@@ -1,6 +1,6 @@
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { Fragment, useRef, useState } from 'react';
-import { Dimensions, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Dimensions, Modal, Pressable, StyleSheet, Text, View, type ViewInstance } from 'react-native';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
 
 import { fonts, motion, radius, shadow, spacing, type } from '@/constants/tokens';
@@ -111,7 +111,7 @@ export function TrackMenuButton({
 }: TrackMenuButtonProps) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
-  const anchorRef = useRef<View>(null);
+  const anchorRef = useRef<ViewInstance>(null);
   const [position, setPosition] = useState<{ left: number; top: number; openedBelow: boolean } | null>(
     null,
   );

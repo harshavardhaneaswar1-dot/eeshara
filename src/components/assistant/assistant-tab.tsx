@@ -14,7 +14,7 @@ import {
   useState,
   type ComponentProps,
 } from 'react';
-import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
+import type { NativeScrollEvent, NativeSyntheticEvent, ScrollViewInstance } from 'react-native';
 import {
   AccessibilityInfo,
   Dimensions,
@@ -771,7 +771,7 @@ export function AssistantTab() {
   const [attachSheetVisible, setAttachSheetVisible] = useState(false);
   const [sheetVisible, setSheetVisible] = useState(false);
   const [needsKey, setNeedsKey] = useState(false);
-  const logRef = useRef<ScrollView | null>(null);
+  const logRef = useRef<ScrollViewInstance | null>(null);
   // Auto-follow: new content sticks to the bottom only while the reader is
   // already there. Scrolling up pauses follow and surfaces the jump button.
   const atBottomRef = useRef(true);

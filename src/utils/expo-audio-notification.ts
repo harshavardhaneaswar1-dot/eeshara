@@ -1,12 +1,15 @@
 /**
  * Typed bridge to the expo-audio additions applied by
- * `patches/expo-audio+57.0.5.patch`.
+ * `patches/expo-audio+58.0.12.patch`.
  *
- * The patch adds track-skip buttons to the media notification, mirrors
- * shuffle/repeat into the media session, and reports the real duration so the
- * notification stops showing 00:00. None of it is upstream yet
- * (expo/expo#43538), and `AudioMetadata` / `AudioEvents` are exported as type
- * aliases, which cannot be merge-augmented — hence these casts.
+ * SDK 58 shipped most of the old 57.0.5 patch upstream (skip-button options,
+ * the session callback plumbing, the metadata-update path), but upstream still
+ * gates track skipping behind a native `AudioPlaylist`. This app's queue lives
+ * in JS on a bare `AudioPlayer`, so the port makes `AudioPlayer` delegate skip
+ * requests to JS, mirrors shuffle/repeat into the session, and reports the real
+ * duration so the notification stops showing 00:00. `AudioMetadata` /
+ * `AudioEvents` are exported as type aliases, which cannot be merge-augmented —
+ * hence these casts.
  *
  * Every helper degrades to a no-op when the patch is absent, so the app keeps
  * working either way; it just loses the extra notification buttons.

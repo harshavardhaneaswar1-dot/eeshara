@@ -609,7 +609,7 @@ export function FilesTab({
               onAction={() => setActiveFilter('all')}
             />
           </View>
-        ) : null
+        ) : undefined
       }
     />
   );

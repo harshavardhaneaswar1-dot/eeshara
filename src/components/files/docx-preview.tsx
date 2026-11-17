@@ -75,6 +75,9 @@ function inkOnFill(fill: string, colors: ThemeColors): string {
  * Native renderer for a parsed `.docx`. Blocks are virtualised because real
  * documents (class notes, syllabi) commonly run to hundreds of paragraphs.
  */
+/** RN 0.88 style types are readonly; these builders mutate a local, then hand it over as `TextStyle`. */
+type WritableTextStyle = { -readonly [K in keyof TextStyle]: TextStyle[K] };
+
 export function DocxPreview({ doc }: { doc: DocxDocument }) {
   const colors = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
@@ -86,7 +89,7 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
   const contentWidth = Math.max(200, width - spacing.lg * 2);
 
   const runStyle = (run: DocxRun, allowSize: boolean, bgLuminance?: number): TextStyle => {
-    const style: TextStyle = {};
+    const style: WritableTextStyle = {};
 
     if (run.bold) style.fontFamily = fonts.bodyBold;
     else if (run.italic) style.fontFamily = fonts.bodyItalic;
@@ -138,7 +141,7 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
     const marginBottom =
       block.spaceAfter ?? (level ? 8 * scale : block.marker ? 6 * scale : 10 * scale);
 
-    const textStyle: TextStyle = level
+    const textStyle: WritableTextStyle = level
       ? {
           fontFamily: fonts.bodyBold,
           color: colors.text,
@@ -324,7 +327,7 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
           </Text>
         ) : null}
       </View>
-    ) : null;
+    ) : undefined;
 
   return (
     <FlatList

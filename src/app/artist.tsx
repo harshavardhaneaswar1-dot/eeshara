@@ -172,7 +172,7 @@ export default function ArtistScreen() {
       .toUpperCase() || '?';
 
   const listHeader =
-    catalog === null ? null : (
+    catalog === null ? undefined : (
       <View style={styles.heroWrap}>
         <View style={styles.hero}>
           <LinearGradient
@@ -258,7 +258,7 @@ export default function ArtistScreen() {
         </PressableScale>
       );
     }
-    return null;
+    return undefined;
   })();
 
   return (

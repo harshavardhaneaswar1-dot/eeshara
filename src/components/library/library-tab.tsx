@@ -453,7 +453,7 @@ function DownloadsPane() {
                 ) : null
               }
             />
-          ) : null
+          ) : undefined
         }
         ListEmptyComponent={
           <View style={styles.emptyWrap}>
@@ -501,7 +501,7 @@ function FavoritesPane() {
         ListHeaderComponent={
           favorites.length > 0 ? (
             <SectionHead title="Liked songs" count={favorites.length} />
-          ) : null
+          ) : undefined
         }
         ListEmptyComponent={
           <View style={styles.emptyWrap}>
@@ -577,7 +577,7 @@ function HistoryPane() {
                 </PressableScale>
               }
             />
-          ) : null
+          ) : undefined
         }
         ListEmptyComponent={
           <View style={styles.emptyWrap}>

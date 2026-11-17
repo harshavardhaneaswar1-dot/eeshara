@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { useCallback, useEffect, useRef } from 'react';
-import type { ViewToken } from 'react-native';
+import type { ListViewToken } from 'react-native';
 
 /**
  * Screen-links pool: only artwork URLs currently on screen are registered.
@@ -66,7 +66,7 @@ export function useArtworkReporter<Item>(
   artworkOf: (item: Item) => string | undefined,
 ): {
   viewabilityConfig: { itemVisiblePercentThreshold: number; minimumViewTime: number };
-  onViewableItemsChanged: (info: { viewableItems: ViewToken[] }) => void;
+  onViewableItemsChanged: (info: { viewableItems: ListViewToken[] }) => void;
 } {
   // FlatList refuses a new onViewableItemsChanged identity mid-life
   // ("Changing onViewableItemsChanged on the fly is not supported") — and
@@ -80,7 +80,7 @@ export function useArtworkReporter<Item>(
   }, [artworkOf]);
 
   const onViewableItemsChanged = useCallback(
-    ({ viewableItems }: { viewableItems: ViewToken[] }) => {
+    ({ viewableItems }: { viewableItems: ListViewToken[] }) => {
       const getArtwork = artworkRef.current;
       const urls: string[] = [];
       for (const entry of viewableItems) {

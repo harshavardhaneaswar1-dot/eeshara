@@ -810,7 +810,7 @@ function TrackListScreen({
           </View>
         }
         ListEmptyComponent={
-          activeDownloadCount > 0 ? null : (
+          activeDownloadCount > 0 ? undefined : (
             <EmptyBlock
               icon={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
               title="No tracks here yet"

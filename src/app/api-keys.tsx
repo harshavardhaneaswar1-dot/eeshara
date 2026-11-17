@@ -16,6 +16,8 @@ import {
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
+  type ScrollViewInstance,
+  type ViewInstance,
 } from 'react-native';
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -125,7 +127,7 @@ const SAVE_DELAY_MS = 700;
 export default function ApiKeysScreen() {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
-  const blurTargetRef = useRef<View | null>(null);
+  const blurTargetRef = useRef<ViewInstance | null>(null);
   const bottomInset = useMiniPlayerInset();
   const [keys, setKeys] = useState<ProviderValues>(EMPTY_VALUES);
   const [saved, setSaved] = useState<ProviderFlags>(EMPTY_FLAGS);
@@ -138,8 +140,8 @@ export default function ApiKeysScreen() {
   const [tallestCard, setTallestCard] = useState(0);
   const [carouselHeight, setCarouselHeight] = useState(0);
   const { width: windowWidth } = useWindowDimensions();
-  const carouselRef = useRef<ScrollView | null>(null);
-  const pageScrollRef = useRef<ScrollView | null>(null);
+  const carouselRef = useRef<ScrollViewInstance | null>(null);
+  const pageScrollRef = useRef<ScrollViewInstance | null>(null);
   const previousWindowWidth = useRef(windowWidth);
   const cardHeightsRef = useRef<Partial<Record<ProviderId, number>>>({});
   // One card fills the screen, centered, with even side margins. The 600 cap

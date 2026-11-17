@@ -18,6 +18,7 @@ import {
   TextInput,
   View,
   useWindowDimensions,
+  type ScrollViewInstance,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as XLSX from 'xlsx';
@@ -148,7 +149,7 @@ function SheetTable({ sheet }: { sheet: SheetPreview }) {
   const scale = Math.min(Math.max(fontScale, 1), 1.8);
   const cellWidth = Math.round(CELL_WIDTH * scale);
   const rowNumberWidth = Math.round(ROW_NUMBER_WIDTH * scale);
-  const headerRef = useRef<ScrollView>(null);
+  const headerRef = useRef<ScrollViewInstance>(null);
   const [atEnd, setAtEnd] = useState(false);
 
   const tableWidth = rowNumberWidth + cellWidth * sheet.columns;

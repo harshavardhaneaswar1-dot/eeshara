@@ -8,6 +8,7 @@ import {
   Text,
   View,
   type LayoutChangeEvent,
+  type ScrollViewInstance,
 } from 'react-native';
 import Animated, {
   Easing,
@@ -213,7 +214,7 @@ function SyncedLines({
   const [measured, setMeasured] = useState(false);
   const [offsetOpen, setOffsetOpen] = useState(false);
   const [viewportHeight, setViewportHeight] = useState(0);
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const lineOffsets = useRef<number[]>([]);
 
   const offsetLabel = `${offsetMs > 0 ? '+' : ''}${(offsetMs / 1000).toFixed(1)}s`;

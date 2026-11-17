@@ -10,6 +10,7 @@ import {
   Text,
   TextInput,
   View,
+  type TextInputInstance,
 } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
@@ -61,7 +62,7 @@ export function SearchTab() {
   const [searchFocused, setSearchFocused] = useState(false);
   const [pickerTrack, setPickerTrack] = useState<Track | null>(null);
   const [trendingTerms, setTrendingTerms] = useState<string[]>([]);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const focusedOnce = useRef(false);
 
   const search = useTrackSearch();
@@ -396,7 +397,7 @@ export function SearchTab() {
                 </Text>
                 <Text style={styles.moreFooterAction}>Tap to retry</Text>
               </PressableScale>
-            ) : null
+            ) : undefined
           }
         />
       </View>

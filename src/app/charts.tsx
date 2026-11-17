@@ -157,7 +157,7 @@ export default function ChartsScreen() {
                       {charts.length} {charts.length === 1 ? 'chart' : 'charts'}
                     </Text>
                   </View>
-                ) : null
+                ) : undefined
               }
               refreshControl={
                 <RefreshControl

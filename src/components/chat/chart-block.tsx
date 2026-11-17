@@ -19,7 +19,7 @@
  *   }
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ScrollView, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type ScrollViewInstance } from 'react-native';
 import Svg, {
   Circle,
   G,
@@ -955,8 +955,8 @@ function MindMapCanvas({ map }: { map: MindMap }) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const PALETTE = seriesPalette(tc);
-  const hScrollRef = useRef<ScrollView>(null);
-  const vScrollRef = useRef<ScrollView>(null);
+  const hScrollRef = useRef<ScrollViewInstance>(null);
+  const vScrollRef = useRef<ScrollViewInstance>(null);
   const centeredRef = useRef(false);
   const [viewportWidth, setViewportWidth] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
