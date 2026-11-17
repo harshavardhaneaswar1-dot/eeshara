@@ -2125,7 +2125,7 @@ const GEMINI_ATTEMPTS: readonly Attempt[] = GEMINI_MODELS.flatMap(
         name: option.label,
         supportsTools: true,
         supportsAttachments: true,
-        maxToolRounds: 3,
+        maxToolRounds: 7,
         call: (key, request) =>
           askGemini(key, request, apiModel, option.label),
       },
@@ -2145,7 +2145,7 @@ const NVIDIA_ATTEMPTS: readonly Attempt[] = CHAT_MODELS.flatMap(
         name: option.label,
         supportsTools: true,
         supportsAttachments: false,
-        maxToolRounds: 3,
+        maxToolRounds: 7,
         call: (key, request) =>
           askNvidia(key, request, apiModel, option.label),
       },
