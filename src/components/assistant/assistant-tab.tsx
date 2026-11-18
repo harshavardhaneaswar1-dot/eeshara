@@ -17,7 +17,6 @@ import {
 import type { NativeScrollEvent, NativeSyntheticEvent, ScrollViewInstance } from 'react-native';
 import {
   AccessibilityInfo,
-  Dimensions,
   Keyboard,
   ScrollView,
   Share,
@@ -38,7 +37,6 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   NoApiKeysError,
@@ -82,7 +80,6 @@ import { useToast } from '@/components/toast';
 import { TrackMenuButton } from '@/components/track-menu-button';
 import {
     fonts,
-    layout,
     motion,
     opacity,
     radius,
@@ -697,7 +694,6 @@ function markupToPlainText(text: string): string {
 export function AssistantTab() {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
-  const insets = useSafeAreaInsets();
   const [messages, setMessages] = useState<ChatMessage[]>([CHAT_WELCOME]);
   // True while a provider request is in flight — drives the typing row and
   // blocks a second send until the reply lands.
@@ -870,35 +866,13 @@ export function AssistantTab() {
     AccessibilityInfo.announceForAccessibility(toolStatusText(toolStatus));
   }, [busy, toolStatus]);
 
-  // The app ships edge-to-edge, so the window never resizes for the IME.
-  // The screen already ends above the native tab bar; subtract that plus the
-  // system inset so the composer lands exactly on the keyboard's top edge.
-  const [kbHeight, setKbHeight] = useState(0);
-  useEffect(() => {
-    const applyMetrics = (event: {
-      endCoordinates?: { height?: number; screenY?: number };
-    }) => {
-      const height = event.endCoordinates?.height ?? 0;
-      const screenY = event.endCoordinates?.screenY;
-      const derived =
-        height > 0
-          ? height
-          : screenY != null
-            ? Math.max(0, Dimensions.get('window').height - screenY)
-            : 0;
-      setKbHeight(derived);
-    };
-    const show = Keyboard.addListener('keyboardDidShow', applyMetrics);
-    const willShow = Keyboard.addListener('keyboardWillShow', applyMetrics);
-    const hide = Keyboard.addListener('keyboardDidHide', () => setKbHeight(0));
-    const willHide = Keyboard.addListener('keyboardWillHide', () => setKbHeight(0));
-    return () => {
-      show.remove();
-      willShow.remove();
-      hide.remove();
-      willHide.remove();
-    };
-  }, []);
+  // Keyboard lift removed for SDK 58: Android's edge-to-edge IME handling now
+  // pushes the app chrome (tab bar included) above the keyboard by itself.
+  // The old manual compensation — needed on SDK 57 when the keyboard simply
+  // overlayed the composer — double-counts on the new behavior and floats the
+  // composer mid-screen. If a surface ever stops resizing for the IME again,
+  // reintroduce a lift measured from the real window shrink, not from the
+  // reported keyboard height.
 
   // Load saved conversations once so the sheet has history on first open.
   useEffect(() => {
@@ -2100,11 +2074,6 @@ export function AssistantTab() {
   const lastMessage = messages[messages.length - 1];
   const canRetryLast =
     !busy && lastMessage !== undefined && chatErrorDetail(lastMessage) !== null;
-  const keyboardLift =
-    kbHeight > 0
-      ? Math.max(0, kbHeight - (layout.tabBar + insets.bottom))
-      : 0;
-
   // History search is local: at most 30 sessions are ever persisted, so a
   // case-insensitive sweep of titles and message text is cheap. Deferring the
   // query keeps typing responsive while the list re-filters.
@@ -2300,7 +2269,7 @@ export function AssistantTab() {
             />
           </View>
         }>
-        <View style={[styles.chatWrap, keyboardLift > 0 && { paddingBottom: keyboardLift }]}>
+        <View style={styles.chatWrap}>
           <View style={styles.chatLogWrap}>
             <ScrollView
               ref={logRef}
@@ -2727,6 +2696,21 @@ export function AssistantTab() {
                   <TypingPlaceholder prompts={COMPOSER_PROMPTS} accent={tc.accent} />
                 )}
               </View>
+              {!IS_WEB && (
+                <PressableScale
+                  onPress={() => router.push('/live')}
+                  haptic={false}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open live voice talk"
+                  accessibilityHint="Talk with the assistant by voice, in real time">
+                  <SymbolView
+                    name={{ ios: 'waveform.badge.mic', android: 'graphic_eq', web: 'graphic_eq' }}
+                    size={18}
+                    tintColor={tc.textSecondary}
+                  />
+                </PressableScale>
+              )}
               {!IS_WEB && (
                 <PressableScale
                   onPress={() => void handleVoicePress()}
