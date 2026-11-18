@@ -23,13 +23,25 @@
       "intentFilters": [
         {
           "action": "VIEW",
-          "data": [{ "mimeType": "application/pdf" }],
-          "category": ["DEFAULT"]
+          "data": [
+            {
+              "mimeType": "application/pdf"
+            }
+          ],
+          "category": [
+            "DEFAULT"
+          ]
         },
         {
           "action": "SEND",
-          "data": [{ "mimeType": "application/pdf" }],
-          "category": ["DEFAULT"]
+          "data": [
+            {
+              "mimeType": "application/pdf"
+            }
+          ],
+          "category": [
+            "DEFAULT"
+          ]
         }
       ]
     },
@@ -59,7 +71,8 @@
       "expo-localization",
       "expo-secure-store",
       "expo-sharing",
-      "./plugins/with-pdf-intent-filters"
+      "./plugins/with-pdf-intent-filters",
+      "react-native-audio-api"
     ],
     "experiments": {
       "typedRoutes": true,
