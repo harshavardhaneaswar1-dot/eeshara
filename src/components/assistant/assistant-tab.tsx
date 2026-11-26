@@ -2358,8 +2358,14 @@ export function AssistantTab() {
               </Text>
             </View>
           )}
-          {/* Single chat surface: GiftedChat supplies the transcript and composer. */}
-          <ChatPanel />
+          <ChatPanel
+            messages={messages}
+            onSend={(text) => void submitChat(text, pendingAttachments)}
+            loading={busy}
+            greeting="Ask me anything. I'm ready to help."
+            onAttach={() => setAttachSheetVisible(true)}
+            disabled={busy || voice.recording || voice.transcribing}
+          />
         </View>
       </TabScreen>
 
