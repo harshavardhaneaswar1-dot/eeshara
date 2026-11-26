@@ -46,6 +46,8 @@ export function IconButton({
       accessibilityLabel={label}
       accessibilityHint={accessibilityHint}
       accessibilityState={{ disabled, selected: active }}
+      haptic={false}
+      pressedOpacity={true}
       style={[
         styles.base,
         { width: size, height: size, borderRadius: size / 2 },

@@ -5,15 +5,15 @@ import * as WebBrowser from 'expo-web-browser';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
 import {
-    BackHandler,
-    Platform,
-    ScrollView,
-    Share,
-    StyleSheet,
-    Switch,
-    Text,
-    TextInput,
-    View,
+  BackHandler,
+  Platform,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -24,11 +24,11 @@ import { StorageSettingsRow } from '@/components/storage/storage-settings-row';
 import { useToast } from '@/components/toast';
 import { SettingsGroup, SettingsRow } from '@/components/ui';
 import {
-    control,
-    opacity,
-    radius,
-    spacing,
-    type,
+  control,
+  opacity,
+  radius,
+  spacing,
+  type,
 } from '@/constants/tokens';
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import { useNow } from '@/hooks/use-now';

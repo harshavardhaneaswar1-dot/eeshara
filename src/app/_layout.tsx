@@ -178,7 +178,13 @@ function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
   // (`presentation: 'modal'`) — one sheet laid on another. Its dismissal is
   // the same motion reversed, so entering and leaving share one gesture.
   // `+not-found` joins the system with a cross-fade arrival instead of a lift.
-  const stacked = (fadeOnly = false) =>
+  // Standard push for hierarchy pages (settings, artist, playlist, etc.)
+  // Uses platform default: iOS push, Android fade/slide, web push
+  const pushOptions = () => ({} as const);
+
+  // Modal sheet for genuine ephemeral surfaces (player, queue, lyrics, file-viewer)
+  // Rises from bottom with gesture dismissal
+  const sheetOptions = (fadeOnly = false) =>
     ({
       presentation: 'modal',
       animation: motion(fadeOnly ? 'fade' : 'slide_from_bottom'),
@@ -233,29 +239,26 @@ function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
                   <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
                   <Stack.Screen name="index" options={{ animation: 'none' }} />
                   <Stack.Screen name="setup" options={{ animation: 'none' }} />
-                  {/* The player itself joins the same system: the bubble is a
-                      launch surface, the navigator owns the transition — a
-                      plain card lift the user can drag back down. */}
-                  <Stack.Screen name="player" options={stacked()} />
-                  <Stack.Screen name="queue" options={stacked()} />
-                  <Stack.Screen name="lyrics" options={stacked()} />
-                  {/* The document reader lifts too — one system, one habit. */}
-                  <Stack.Screen name="file-viewer" options={stacked()} />
-                  {/* Every hierarchy page: a card over the current page. */}
-                  <Stack.Screen name="settings" options={stacked()} />
-                  <Stack.Screen name="appearance" options={stacked()} />
-                  <Stack.Screen name="stats" options={stacked()} />
-                  <Stack.Screen name="artist" options={stacked()} />
-                  <Stack.Screen name="playlist" options={stacked()} />
-                  <Stack.Screen name="charts" options={stacked()} />
-                  <Stack.Screen name="connections" options={stacked()} />
-                  <Stack.Screen name="api-keys" options={stacked()} />
-                  <Stack.Screen name="persona" options={stacked()} />
-                  <Stack.Screen name="memory" options={stacked()} />
-                  <Stack.Screen name="cache" options={stacked()} />
-                  <Stack.Screen name="updates" options={stacked()} />
+                  {/* Sheets: ephemeral surfaces with gesture dismissal */}
+                  <Stack.Screen name="player" options={sheetOptions()} />
+                  <Stack.Screen name="queue" options={sheetOptions()} />
+                  <Stack.Screen name="lyrics" options={sheetOptions()} />
+                  <Stack.Screen name="file-viewer" options={sheetOptions()} />
+                  {/* Pushes: hierarchy pages with platform back navigation */}
+                  <Stack.Screen name="settings" options={pushOptions()} />
+                  <Stack.Screen name="appearance" options={pushOptions()} />
+                  <Stack.Screen name="stats" options={pushOptions()} />
+                  <Stack.Screen name="artist" options={pushOptions()} />
+                  <Stack.Screen name="playlist" options={pushOptions()} />
+                  <Stack.Screen name="charts" options={pushOptions()} />
+                  <Stack.Screen name="connections" options={pushOptions()} />
+                  <Stack.Screen name="api-keys" options={pushOptions()} />
+                  <Stack.Screen name="persona" options={pushOptions()} />
+                  <Stack.Screen name="memory" options={pushOptions()} />
+                  <Stack.Screen name="cache" options={pushOptions()} />
+                  <Stack.Screen name="updates" options={pushOptions()} />
                   {/* Only ever reached via a bad link: overlay crossfade. */}
-                  <Stack.Screen name="+not-found" options={stacked(true)} />
+                  <Stack.Screen name="+not-found" options={sheetOptions(true)} />
                 </Stack>
                 {/* Floating mini-player for every non-home screen, anchored
                     to the screen bottom; zero-height host so the bubble's own

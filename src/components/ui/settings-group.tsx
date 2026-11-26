@@ -45,19 +45,27 @@ export function SettingsRow({
 }: SettingsRowProps) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
+  const disabled = !onPress;
   return (
     <PressableScale
       onPress={onPress}
-      style={[styles.row, tone === 'danger' && styles.rowDanger]}
+      disabled={disabled}
+      style={[styles.row, tone === 'danger' && styles.rowDanger, disabled && styles.rowDisabled]}
       accessibilityRole={role}
       accessibilityLabel={label}
-      accessibilityState={role === 'switch' ? { checked } : undefined}>
+      accessibilityState={{
+        checked: role === 'switch' ? checked : undefined,
+        selected: role !== 'switch' ? checked : undefined,
+        disabled,
+      }}
+      haptic={false}
+      pressedOpacity={true}>
       <SymbolView
         name={icon}
         size={iconSize.sm}
         tintColor={tone === 'danger' ? tc.danger : tc.accent}
       />
-      <Text style={[styles.rowLabel, tone === 'danger' && styles.rowLabelDanger]}>{label}</Text>
+      <Text style={[styles.rowLabel, tone === 'danger' && styles.rowLabelDanger, disabled && styles.rowLabelDisabled]}>{label}</Text>
       {trailing ?? (
         <SymbolView
           name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
@@ -99,6 +107,9 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     backgroundColor: c.dangerSoft,
     borderColor: c.dangerBorder,
   },
+  rowDisabled: {
+    opacity: 0.5,
+  },
   rowLabel: {
     ...type.bodyMedium,
     color: c.text,
@@ -106,5 +117,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   rowLabelDanger: {
     color: c.danger,
+  },
+  rowLabelDisabled: {
+    color: c.textSecondary,
   },
 });

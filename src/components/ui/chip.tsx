@@ -26,7 +26,9 @@ export function Chip({ label, selected = false, onPress, trailing }: ChipProps) 
       hitSlop={TOUCH_INSET}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ selected }}
+      accessibilityState={{ selected, disabled: !onPress }}
+      haptic={false}
+      pressedOpacity={true}
       style={[styles.base, selected && styles.selected]}>
       <AppText
         variant="caption"

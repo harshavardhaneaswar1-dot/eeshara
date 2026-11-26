@@ -185,16 +185,11 @@ function QueueRowImpl({
   const renderTrash = useCallback(
     () => (
       <View
-        style={[styles.trash, { width: actionWidth }]}
+        style={{ width: actionWidth, height: '100%' }}
         accessibilityElementsHidden>
-        <SymbolView
-          name={{ ios: 'trash', android: 'delete_outline', web: 'delete_outline' }}
-          size={20}
-          tintColor={tc.danger}
-        />
       </View>
     ),
-    [actionWidth, styles.trash, tc.danger],
+    [actionWidth],
   );
 
   const content = (
@@ -283,6 +278,11 @@ function QueueRowImpl({
     <ReanimatedSwipeable
       renderLeftActions={renderTrash}
       renderRightActions={renderTrash}
+      friction={1}
+      leftThreshold={Math.min(96, actionWidth * 0.45)}
+      rightThreshold={Math.min(96, actionWidth * 0.45)}
+      overshootLeft={false}
+      overshootRight={false}
       onSwipeableWillOpen={handleRemove}>
       {content}
     </ReanimatedSwipeable>

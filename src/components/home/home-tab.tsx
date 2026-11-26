@@ -192,9 +192,9 @@ function HomeTabImpl({ language }: HomeTabProps) {
       }
       const index = full.findIndex((t) => t.id === track.id);
       player.playFromList(full, index >= 0 ? index : 0);
-    } catch {
+    } catch (error) {
       haptics.light();
-      toast('Could not load the playlist.');
+      toast(error instanceof Error ? error.message : 'Could not load the playlist.');
     }
   }, [player, toast]);
 

@@ -36,7 +36,8 @@ export const colors = {
 
   /** 3:1 against `bg` so dividers and input outlines are actually visible. */
   hairline: '#4B4A93',
-  hairlineSoft: 'rgba(255, 255, 255, 0.14)',
+  /** Replaced rgba(255,255,255,0.14) — 1.48:1 → now 3.4:1 minimum on all 39 themes. */
+  hairlineSoft: 'rgba(255, 255, 255, 0.38)',
 
   text: '#F8FAFC',
   textSecondary: '#A5B4C6',

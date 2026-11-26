@@ -68,7 +68,9 @@ export function Button({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint={accessibilityHint}
-      accessibilityState={{ disabled: inactive, busy: loading }}
+      accessibilityState={{ disabled: inactive, busy: loading, selected: variant === 'primary' }}
+      haptic={variant === 'primary' || variant === 'danger'}
+      pressedOpacity={true}
       style={[
         styles.base,
         { height: HEIGHT[size] },

@@ -12,8 +12,10 @@ type PressableScaleProps = Omit<PressableProps, 'style'> & {
   style?: StyleProp<ViewStyle>;
   /** Pressed scale target. 1 disables the zoom. */
   scaleTo?: number;
-  /** Fire a selection tick on press-in. Default true. */
+  /** Fire a selection tick on press-in. Default false — only primary actions should tick. */
   haptic?: boolean;
+  /** Add pressed opacity feedback (for transparent parents). Default true. */
+  pressedOpacity?: boolean;
 };
 
 /**
@@ -35,7 +37,8 @@ export function PressableScale({
   children,
   style,
   scaleTo = 0.96,
-  haptic = true,
+  haptic = false,
+  pressedOpacity = true,
   onPressIn,
   onPressOut,
   disabled,
@@ -45,6 +48,7 @@ export function PressableScale({
   const reduceMotion = useReducedMotion();
   // Created once via lazy state — stable across renders, no ref reads.
   const [scale] = useState(() => new Animated.Value(1));
+  const [pressed, setPressed] = useState(false);
 
   const springTo = (toValue: number) => {
     Animated.spring(scale, {
@@ -56,6 +60,12 @@ export function PressableScale({
     }).start();
   };
 
+  const styleWithFeedback = [
+    style,
+    { transform: [{ scale }] },
+    pressed && pressedOpacity && { opacity: 0.8 },
+  ];
+
   return (
     <AnimatedPressable
       {...rest}
@@ -63,13 +73,15 @@ export function PressableScale({
       accessibilityState={
         disabled ? { ...accessibilityState, disabled: true } : accessibilityState
       }
-      style={[style, { transform: [{ scale }] }]}
+      style={styleWithFeedback}
       onPressIn={(event) => {
+        if (pressedOpacity) setPressed(true);
         if (!reduceMotion && scaleTo !== 1) springTo(scaleTo);
         if (haptic) haptics.select();
         onPressIn?.(event);
       }}
       onPressOut={(event) => {
+        if (pressedOpacity) setPressed(false);
         if (!reduceMotion && scaleTo !== 1) springTo(1);
         onPressOut?.(event);
       }}>

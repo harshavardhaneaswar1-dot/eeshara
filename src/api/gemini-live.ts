@@ -21,8 +21,8 @@ const LIVE_WS_URL =
 
 /** Models known to work with the Live endpoint; the list is overridable per call. */
 export const LIVE_MODELS = [
-  'gemini-2.0-flash-live-001',
-  'gemini-live-2.5-flash-preview',
+  'gemini-3.8-live',
+  'gemini-3.1-flash-live-preview',
   'gemini-2.5-flash-native-audio-preview-12-2025',
 ] as const;
 

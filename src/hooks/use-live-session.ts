@@ -340,7 +340,7 @@ export function useLiveSession(options: UseLiveSessionOptions) {
 
       const session = await connectLiveSession({
         apiKey: apiKey.trim(),
-        model: options.model ?? 'gemini-2.0-flash-live-001',
+        model: options.model ?? 'gemini-3.8-live',
         voice: options.voice ?? null,
         systemInstruction: options.systemInstruction ?? VOICE_SYSTEM_PROMPT,
         onOpen: () => pushEvent('socket open'),
