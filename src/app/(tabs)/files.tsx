@@ -1,4 +1,5 @@
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
+import { router } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -591,6 +592,24 @@ export default function FilesRoute() {
               );
             })}
           </View>
+
+          <PressableScale
+            onPress={() => {
+              setMenuVisible(false);
+              router.push('/sample-files');
+            }}
+            style={styles.sampleRow}
+            accessibilityRole="button"
+            accessibilityLabel="Open sample files">
+            <View style={styles.actionIcon}>
+              <SymbolView name={{ ios: 'doc.text.magnifyingglass', android: 'manage_search', web: 'manage_search' }} size={16} tintColor={tc.accent} />
+            </View>
+            <View style={styles.rowText}>
+              <Text style={styles.groupName}>Sample files</Text>
+              <Text style={styles.groupMeta}>Test custom viewers in Expo Go</Text>
+            </View>
+            <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} size={16} tintColor={tc.textSecondary} />
+          </PressableScale>
 
           {groups.length > 0 ? (
             <View style={styles.groupSection}>
@@ -1213,6 +1232,16 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.sm,
+  },
+  sampleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: c.surface,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
   },
   sortTile: {
     flexGrow: 1,

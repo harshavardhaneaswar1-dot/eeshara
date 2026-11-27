@@ -1,5 +1,5 @@
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
-import { useMemo } from 'react';
+import { StyleSheet, useWindowDimensions, View, type ViewStyle } from 'react-native';
+import { useMemo, type ReactElement } from 'react';
 import ReorderableList from 'react-native-reorderable-list';
 
 import type { Track } from '@/api/types';
@@ -15,6 +15,9 @@ type QueuePageProps = {
   onPlay: (track: Track) => void;
   onRemove: (track: Track) => void;
   onReorder: (from: number, to: number) => void;
+  ListHeaderComponent?: ReactElement;
+  ListFooterComponent?: ReactElement;
+  contentContainerStyle?: ViewStyle;
 };
 
 /**
@@ -29,6 +32,9 @@ export function QueuePage({
   onPlay,
   onRemove,
   onReorder,
+  ListHeaderComponent,
+  ListFooterComponent,
+  contentContainerStyle,
 }: QueuePageProps) {
   const styles = useThemedStyles(stylesFactory);
   const { width: windowWidth } = useWindowDimensions();
@@ -38,7 +44,7 @@ export function QueuePage({
     () =>
       function renderQueueRow({ item, index }: { item: Track; index: number }) {
         return (
-          <View style={styles.slot} key={item.id}>
+          <View style={styles.slot}>
             <QueueRow
               track={item}
               position={index}
@@ -64,7 +70,11 @@ export function QueuePage({
       keyExtractor={(item) => item.id}
       renderItem={renderRow}
       onReorder={(event) => onReorder(event.from, event.to)}
-      scrollEnabled
+      // Handle-only drag; the grip calls useReorderableDrag().
+      panActivateAfterLongPress={10_000_000}
+      ListHeaderComponent={ListHeaderComponent}
+      ListFooterComponent={ListFooterComponent}
+      contentContainerStyle={contentContainerStyle}
       showsVerticalScrollIndicator={false}
     />
   );

@@ -3,13 +3,14 @@ import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { memo, useCallback, useMemo } from 'react';
 import {
+  Pressable,
   StyleSheet,
   Text,
   View,
   type AccessibilityActionEvent,
 } from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import Sortable from 'react-native-sortables';
+import { useReorderableDrag } from 'react-native-reorderable-list';
 
 import { formatTime } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
@@ -86,6 +87,7 @@ function QueueRowImpl({
   }, [onRemove, track]);
   const canMoveUp = displayIndex > 1;
   const canMoveDown = displayIndex < total;
+  const drag = useReorderableDrag();
 
   // Rows are a control surface: the overflow menu mirrors the swipe (remove)
   // and the drag (move) while adding the two jumps a song usually wants.
@@ -253,15 +255,19 @@ function QueueRowImpl({
         accessibilityLabel={`More options for ${track.title}`}
       />
 
-      {/* Drag handle on the right. `customHandle` on Sortable.Flex means this
-          is the only place a drag can start, so tap-to-play stays untouched. */}
-      <Sortable.Handle style={styles.grip}>
+      {/* Drag handle - starts reorder drag via react-native-reorderable-list. */}
+      <Pressable
+        onPressIn={drag}
+        style={styles.grip}
+        accessibilityRole="button"
+        accessibilityLabel={`Reorder ${track.title}`}
+        accessibilityHint="Press and drag to reorder this song">
         <SymbolView
           name={{ ios: 'line.3.horizontal', android: 'drag_handle', web: 'drag_handle' }}
           size={16}
           tintColor={isCurrent ? tc.accent : tc.textSecondary}
         />
-      </Sortable.Handle>
+      </Pressable>
     </View>
   );
 

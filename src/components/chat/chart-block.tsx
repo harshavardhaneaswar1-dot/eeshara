@@ -18,8 +18,10 @@
  *     "series": [{ "name": "…", "data": [{ "label": "Jan", "value": 12 }] }]
  *   }
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type ScrollViewInstance } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type ScrollViewInstance } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, {
   Circle,
   G,
@@ -620,15 +622,15 @@ const MIND_CHAR_RATIO = 0.65;
 const MIND_TEXT_PAD_X = 32;
 const MIND_TEXT_PAD_Y = 18;
 /** Breathing room enforced between any two pills. */
-const MIND_NODE_GAP = 10;
+const MIND_NODE_GAP = 18;
 /** Characters that fit on one pill line before the next wraps. */
 const MIND_LINE_CHARS = 24;
 const MIND_MAX_LINES = 2;
 /** Spacing steps fall back to these when the map holds one tiny node. */
-const MIND_ROW_STEP_MIN = 56;
-const MIND_COL_STEP_MIN = 176;
-const MIND_LEVEL_STEP_MIN = 76;
-const MIND_ROOT_STEP_MIN = 250;
+const MIND_ROW_STEP_MIN = 68;
+const MIND_COL_STEP_MIN = 196;
+const MIND_LEVEL_STEP_MIN = 90;
+const MIND_ROOT_STEP_MIN = 280;
 
 type PlacedMindNode = {
   node: MindNode;
@@ -843,7 +845,7 @@ function resolveMindCollisions(placed: PlacedMindNode[]) {
     }
   };
 
-  for (let pass = 0; pass < 8; pass += 1) {
+  for (let pass = 0; pass < 14; pass += 1) {
     let moved = false;
     for (let i = 0; i < placed.length; i += 1) {
       for (let j = i + 1; j < placed.length; j += 1) {
@@ -949,115 +951,164 @@ function connectorPath(
  * The root sits at the centre of the canvas; branches grow left, right, up or
  * down according to the model's direction tags, with untagged children
  * inheriting their parent's side. Wide maps open centred on the root, and tall
- * maps scroll vertically inside a capped frame instead of stretching the reply.
+ * maps stay inside a capped frame instead of stretching the reply.
  */
 function MindMapCanvas({ map }: { map: MindMap }) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const PALETTE = seriesPalette(tc);
-  const hScrollRef = useRef<ScrollViewInstance>(null);
-  const vScrollRef = useRef<ScrollViewInstance>(null);
-  const centeredRef = useRef(false);
   const [viewportWidth, setViewportWidth] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
+  const [scaleLabel, setScaleLabel] = useState(100);
   const layout = useMemo(() => buildMindMapLayout(map), [map]);
-  const scrollable = viewportHeight > 0 && layout.height > viewportHeight + 1;
+
+  const tx = useSharedValue(0);
+  const ty = useSharedValue(0);
+  const sc = useSharedValue(1);
+  const startTx = useSharedValue(0);
+  const startTy = useSharedValue(0);
+  const startSc = useSharedValue(1);
+  const centeredRef = useRef(false);
+
+  const updateLabel = useCallback((s: number) => setScaleLabel(Math.round(s * 100)), []);
 
   useEffect(() => {
     if (centeredRef.current || viewportWidth <= 0 || viewportHeight <= 0) return;
     centeredRef.current = true;
-    hScrollRef.current?.scrollTo({
-      x: Math.max(0, (layout.width - viewportWidth) / 2),
-      animated: false,
-    });
-    vScrollRef.current?.scrollTo({
-      y: Math.max(0, (layout.height - viewportHeight) / 2),
-      animated: false,
-    });
-  }, [viewportWidth, viewportHeight, layout.width, layout.height]);
+    tx.value = (viewportWidth - layout.width) / 2;
+    ty.value = (viewportHeight - layout.height) / 2;
+  }, [viewportWidth, viewportHeight, layout.width, layout.height, tx, ty]);
+
+  const clampScale = (s: number) => Math.min(2.5, Math.max(0.5, s));
+
+  const panGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .onStart(() => {
+          startTx.value = tx.value;
+          startTy.value = ty.value;
+        })
+        .onUpdate((e) => {
+          tx.value = startTx.value + e.translationX;
+          ty.value = startTy.value + e.translationY;
+        }),
+    [tx, ty, startTx, startTy],
+  );
+
+  const pinchGesture = useMemo(
+    () =>
+      Gesture.Pinch()
+        .onStart(() => {
+          startSc.value = sc.value;
+        })
+        .onUpdate((e) => {
+          const next = clampScale(startSc.value * e.scale);
+          sc.value = next;
+          runOnJS(updateLabel)(next);
+        }),
+    [sc, startSc, updateLabel],
+  );
+
+  const composed = useMemo(() => Gesture.Simultaneous(panGesture, pinchGesture), [panGesture, pinchGesture]);
+
+  const canvasStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: tx.value }, { translateY: ty.value }, { scale: sc.value }],
+  }));
+
+  const zoomIn = useCallback(() => {
+    const next = clampScale(sc.value + 0.2);
+    sc.value = withTiming(next);
+    setScaleLabel(Math.round(next * 100));
+  }, [sc]);
+  const zoomOut = useCallback(() => {
+    const next = clampScale(sc.value - 0.2);
+    sc.value = withTiming(next);
+    setScaleLabel(Math.round(next * 100));
+  }, [sc]);
+  const zoomReset = useCallback(() => {
+    sc.value = withTiming(1);
+    tx.value = withTiming((viewportWidth - layout.width) / 2);
+    ty.value = withTiming((viewportHeight - layout.height) / 2);
+    setScaleLabel(100);
+  }, [sc, tx, ty, viewportWidth, viewportHeight, layout.width, layout.height]);
 
   return (
-    <ScrollView
-      ref={vScrollRef}
-      nestedScrollEnabled
-      scrollEnabled={scrollable}
-      showsVerticalScrollIndicator={scrollable}
-      style={styles.mindFrame}
-      onLayout={(event) => {
-        const next = event.nativeEvent.layout.height;
-        if (next > 0 && Math.abs(next - viewportHeight) > 1) setViewportHeight(next);
-      }}>
-      <ScrollView
-        ref={hScrollRef}
-        horizontal
-        nestedScrollEnabled
-        showsHorizontalScrollIndicator={false}
-        style={styles.scroll}
-        contentContainerStyle={{
-          // Maps narrower than the frame centre themselves instead of hugging
-          // the left edge; wider ones keep their natural scrolling width.
-          width: Math.max(viewportWidth, layout.width),
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
+    <View style={styles.mindFrame}>
+      <View style={styles.zoomRow}>
+        <Pressable onPress={zoomOut} style={styles.zoomBtn} accessibilityRole="button" accessibilityLabel="Zoom out">
+          <Text style={styles.zoomBtnText}>−</Text>
+        </Pressable>
+        <Pressable onPress={zoomReset} style={styles.zoomBtn} accessibilityRole="button" accessibilityLabel="Reset zoom">
+          <Text style={styles.zoomBtnText}>{scaleLabel}%</Text>
+        </Pressable>
+        <Pressable onPress={zoomIn} style={styles.zoomBtn} accessibilityRole="button" accessibilityLabel="Zoom in">
+          <Text style={styles.zoomBtnText}>+</Text>
+        </Pressable>
+      </View>
+      <View
+        style={styles.mindCanvas}
         onLayout={(event) => {
-          const next = event.nativeEvent.layout.width;
-          if (next > 0 && Math.abs(next - viewportWidth) > 1) setViewportWidth(next);
+          const { width, height } = event.nativeEvent.layout;
+          if (width > 0 && Math.abs(width - viewportWidth) > 1) setViewportWidth(width);
+          if (height > 0 && Math.abs(height - viewportHeight) > 1) setViewportHeight(height);
         }}>
-        <Svg width={layout.width} height={layout.height} style={styles.svg}>
-          {/* Connectors first so they sit behind the node pills */}
-          {layout.placed.map((entry, index) => {
-            if (entry.parentIndex === null || !entry.direction) return null;
-            return (
-              <Path
-                key={`edge-${index}`}
-                d={connectorPath(entry, layout.placed, layout.offsetX, layout.offsetY)}
-                stroke={PALETTE[entry.depth % PALETTE.length]}
-                strokeWidth={2}
-                fill="none"
-                opacity={0.55}
-              />
-            );
-          })}
+        <GestureDetector gesture={composed}>
+          <Animated.View style={[{ width: layout.width, height: layout.height }, canvasStyle]}>
+            <Svg width={layout.width} height={layout.height} style={styles.svg}>
+              {layout.placed.map((entry, index) => {
+                if (entry.parentIndex === null || !entry.direction) return null;
+                return (
+                  <Path
+                    key={`edge-${index}`}
+                    d={connectorPath(entry, layout.placed, layout.offsetX, layout.offsetY)}
+                    stroke={PALETTE[entry.depth % PALETTE.length]}
+                    strokeWidth={2}
+                    fill="none"
+                    opacity={0.55}
+                  />
+                );
+              })}
 
-          {layout.placed.map((entry, index) => {
-            const color = PALETTE[entry.depth % PALETTE.length];
-            const cx = entry.x + layout.offsetX;
-            const cy = entry.y + layout.offsetY;
-            const isRoot = entry.depth === 0;
-            const lineHeight = isRoot ? 14 : 13;
-            const baseline = cy + (isRoot ? 4.5 : 4);
-            return (
-              <G key={`node-${index}`}>
-                <Rect
-                  x={cx - entry.w / 2}
-                  y={cy - entry.h / 2}
-                  width={entry.w}
-                  height={entry.h}
-                  rx={entry.h / 2}
-                  fill={color}
-                  opacity={isRoot ? 1 : 0.15}
-                  stroke={color}
-                  strokeWidth={isRoot ? 0 : 1.5}
-                />
-                {entry.lines.map((line, lineIndex) => (
-                  <SvgText
-                    key={lineIndex}
-                    x={cx}
-                    y={baseline + (lineIndex - (entry.lines.length - 1) / 2) * lineHeight}
-                    fontSize={isRoot ? 12 : 11}
-                    fontFamily={isRoot ? fonts.bodySemiBold : fonts.body}
-                    fill={isRoot ? tc.onAccent : tc.text}
-                    textAnchor="middle">
-                    {line}
-                  </SvgText>
-                ))}
-              </G>
-            );
-          })}
-        </Svg>
-      </ScrollView>
-    </ScrollView>
+              {layout.placed.map((entry, index) => {
+                const color = PALETTE[entry.depth % PALETTE.length];
+                const cx = entry.x + layout.offsetX;
+                const cy = entry.y + layout.offsetY;
+                const isRoot = entry.depth === 0;
+                const lineHeight = isRoot ? 14 : 13;
+                const baseline = cy + (isRoot ? 4.5 : 4);
+                return (
+                  <G key={`node-${index}`}>
+                    <Rect
+                      x={cx - entry.w / 2}
+                      y={cy - entry.h / 2}
+                      width={entry.w}
+                      height={entry.h}
+                      rx={entry.h / 2}
+                      fill={color}
+                      opacity={isRoot ? 1 : 0.15}
+                      stroke={color}
+                      strokeWidth={isRoot ? 0 : 1.5}
+                    />
+                    {entry.lines.map((line, lineIndex) => (
+                      <SvgText
+                        key={lineIndex}
+                        x={cx}
+                        y={baseline + (lineIndex - (entry.lines.length - 1) / 2) * lineHeight}
+                        fontSize={isRoot ? 12 : 11}
+                        fontFamily={isRoot ? fonts.bodySemiBold : fonts.body}
+                        fill={isRoot ? tc.onAccent : tc.text}
+                        textAnchor="middle">
+                        {line}
+                      </SvgText>
+                    ))}
+                  </G>
+                );
+              })}
+            </Svg>
+          </Animated.View>
+        </GestureDetector>
+      </View>
+    </View>
   );
 }
 
@@ -1088,7 +1139,34 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   mindFrame: {
     width: '100%',
-    maxHeight: BLOCK_MAX_HEIGHT,
+    maxHeight: 340,
+  },
+  mindCanvas: {
+    width: '100%',
+    height: 240,
+    overflow: 'hidden',
+  },
+  zoomRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: spacing.xs,
+    marginBottom: spacing.xs,
+  },
+  zoomBtn: {
+    minWidth: 36,
+    height: 32,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.pill,
+    backgroundColor: c.surface,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zoomBtnText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 12,
+    color: c.text,
   },
   scroll: {
     width: '100%',

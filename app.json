@@ -72,7 +72,9 @@
       "expo-secure-store",
       "expo-sharing",
       "./plugins/with-pdf-intent-filters",
-      "react-native-audio-api"
+      "react-native-audio-api",
+      "expo-image",
+      "react-native-blob-util"
     ],
     "experiments": {
       "typedRoutes": true,

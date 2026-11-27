@@ -102,9 +102,9 @@ const CHAT_FORMAT =
   'top-level branches across different sides so the map grows in every ' +
   'direction, and tag a deeper node only when its branch should turn. The app ' +
   'draws the tree, so never describe the hierarchy as nested bullets in prose.\n' +
-  '- When the reply shows a picture through show_image, prefer images from ' +
-  'geeksforgeeks.org for study and technical diagrams, and let the picture ' +
-  'carry the visual — a short caption line, not a full re-description.\n' +
+  '- When showing images, call `show_image` with direct https image URLs from web_search/open_page results (never invent URLs). ' +
+  'For multiple images, pass them in one `show_image` call via `images:[{url,caption}]` and place `<image>` on its own line for each image in the same order. ' +
+  'For study/technical diagrams, prefer geeksforgeeks.org when available. Do not use markdown image syntax or paste image URLs.\n' +
   '- Write all mathematical expressions, equations, variables, and formulas using LaTeX wrapped in $…$ for inline math or $$…$$ on its own line for display math (e.g. $m$, $c$, $\bar{x}$, $\bar{y}$, $\hat{y}$, $\frac{a}{b}$, $\sum_{i=1}^n x_i$). Always wrap math variables and formulas in $...$ and remember to use double backslashes where needed; never write raw LaTeX commands like bar{x} or frac{}{} without backslashes or outside dollar signs. The app renders them.\n' +
   'Read the mood and the moment, then pick the style that fits: a quick play ' +
   'stays one line, a mood or a shortlist opens up with a heading and bullets, ' +
@@ -221,11 +221,10 @@ function buildToolSpecs(): ToolSpec[] {
       description:
         'Search the web via Tavily for current or factual information: news, recent releases, prices, ' +
         'sports, people, weather, or anything that may have changed since your training. ' +
-        `Today is ${today}; include the current year in queries about recent events, and ` +
-        'write specific queries (e.g. "new movie releases October 2026" rather than "new movie"). ' +
-        'Returns titles, URLs, snippets, and compact page content. If the result does not contain the answer, ' +
-        'open another URL with open_page before replying. Never use this for songs — use movie_songs ' +
-        'for a film soundtrack, or search_music/search_youtube first.',
+        `Today is ${today}; include the current year in queries about recent events, and write specific queries. ` +
+        'You may issue up to 10 web_search calls in the same turn for parallel/faster research; they are executed in parallel and results are returned per query. ' +
+        'Returns titles, URLs, snippets, and compact page content. If results are insufficient, open a promising URL with open_page. ' +
+        'Never use this for songs — use movie_songs for a film soundtrack, or search_music/search_youtube first.',
       parameters: {
         type: 'object',
         properties: {
@@ -261,28 +260,46 @@ function buildToolSpecs(): ToolSpec[] {
     {
       name: 'show_image',
       description:
-        'Show one picture inline in your reply, ChatGPT-style. Use it when the user asks to see, ' +
-        'show or draw something visual — a diagram, circuit, figure, map, chart, anatomy, or any ' +
-        'picture a link cannot convey. The URL must be one the web_search results or an opened page ' +
-        'actually returned (the search results include an "Images" list) — never invent, guess or ' +
-        'reconstruct a URL. For study and technical diagrams, prefer images from geeksforgeeks.org. ' +
-        'Only https image links render. Show at most one image per reply unless the user asks for more; ' +
-        'call this tool before writing the reply text, then place the picture by writing the ' +
-        'marker <image> on its own line exactly where it belongs. Never use markdown image ' +
-        'syntax and never paste image URLs into the reply text.',
+        'Show one or more images inline in the reply. Use this when the user asks to see, show, draw, ' +
+        'compare, or understand something visual - diagrams, circuits, figures, maps, charts, anatomy, photos, etc. ' +
+        'Pass direct https image URLs that came from web_search results or an opened page; never invent, guess, or reconstruct URLs. ' +
+        'For study/technical diagrams, prefer geeksforgeeks.org when available. ' +
+        'You may include multiple images in one call (up to 6 total per reply). ' +
+        'After calling show_image, place each image in the reply by writing `<image>` on its own line at the exact position where it should appear, in the same order as the images array. ' +
+        'Do not use markdown image syntax and do not paste image URLs in reply text.',
       parameters: {
         type: 'object',
         properties: {
+          images: {
+            type: 'array',
+            description:
+              'Images to display, in order. Prefer this for one or multiple images.',
+            items: {
+              type: 'object',
+              properties: {
+                url: {
+                  type: 'string',
+                  description:
+                    'Direct https image URL from web_search results or an opened page.',
+                },
+                caption: {
+                  type: 'string',
+                  description: 'Short caption, e.g. "Wheatstone bridge circuit".',
+                },
+              },
+              required: ['url'],
+            },
+          },
           url: {
             type: 'string',
-            description: 'Direct https image URL taken from web_search results or an opened page.',
+            description:
+              'Legacy single-image URL. Prefer the images array instead.',
           },
           caption: {
             type: 'string',
-            description: 'One short line naming the picture, e.g. "Wheatstone bridge circuit".',
+            description: 'Legacy single-image caption.',
           },
         },
-        required: ['url'],
       },
     },
     {
@@ -1063,15 +1080,41 @@ function readPageUrl(call: ToolCall): string | null {
   return /^https?:\/\//i.test(trimmed) ? trimmed : null;
 }
 
-/** Parses show_image arguments; validity is checked later so the model can retry. */
-function readShowImageArgs(call: ToolCall): { url: string | null; caption: string | null } {
+type ShowImageRequest = { url: string | null; caption: string | null };
+
+/** Parses show_image arguments. Supports images array and legacy url/caption. */
+function readShowImageRequests(call: ToolCall): ShowImageRequest[] {
   const args = parseToolArguments(call.arguments);
-  const raw = typeof args.url === 'string' ? args.url.trim() : '';
-  const rawCaption = typeof args.caption === 'string' ? args.caption.trim() : '';
-  return {
-    url: /^https?:\/\//i.test(raw) ? raw.slice(0, 2048) : null,
-    caption: rawCaption ? rawCaption.slice(0, 120) : null,
-  };
+  const requests: ShowImageRequest[] = [];
+
+  const rawImages = Array.isArray(args.images) ? args.images : [];
+  for (const item of rawImages) {
+    if (!item || typeof item !== 'object') {
+      requests.push({ url: null, caption: null });
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const raw = typeof record.url === 'string' ? record.url.trim() : '';
+    const rawCaption = typeof record.caption === 'string' ? record.caption.trim() : '';
+    requests.push({
+      url: /^https?:\/\//i.test(raw) ? raw.slice(0, 2048) : null,
+      caption: rawCaption ? rawCaption.slice(0, 160) : null,
+    });
+  }
+
+  // Legacy single-image shape.
+  if (requests.length === 0) {
+    const raw = typeof args.url === 'string' ? args.url.trim() : '';
+    const rawCaption = typeof args.caption === 'string' ? args.caption.trim() : '';
+    if (raw || rawCaption || Object.keys(args).length === 0) {
+      requests.push({
+        url: /^https?:\/\//i.test(raw) ? raw.slice(0, 2048) : null,
+        caption: rawCaption ? rawCaption.slice(0, 160) : null,
+      });
+    }
+  }
+
+  return requests;
 }
 
 /**
@@ -1933,8 +1976,8 @@ function formatSearchResults(
   const imageBlock =
     imageLines.length > 0
       ? `\n\nImages found with these results (direct, https, ready to show):\n${imageLines.join('\n')}` +
-        '\nIf the user asked to see, show or draw something visual, call show_image with one of these URLs before replying. ' +
-        'Never paste an image URL into the reply text.'
+        '\nIf the user asked to see/show/compare something visual, call `show_image` with `images:[{url,caption}]` using these URLs before replying. ' +
+        'Then place one `<image>` marker per image on its own line in reply text. Never paste image URLs or markdown images.'
       : '';
 
   const pageBlock = page
@@ -3147,9 +3190,19 @@ export async function requestChatReply(
               item.name === 'update_library' ||
               item.name === 'set_sleep_timer',
           ) ?? message.toolCalls[0];
-        const searchQuery =
-          call.name === 'web_search' ? readSearchQuery(call, turns) : '';
-        const webLimit = call.name === 'web_search' ? readSearchLimit(call, 6, 8) : 6;
+        const webSearchCalls =
+          call.name === 'web_search'
+            ? message.toolCalls.filter((item) => item.name === 'web_search').slice(0, 10)
+            : [];
+        const ignoredWebSearchCalls =
+          call.name === 'web_search'
+            ? Math.max(0, message.toolCalls.filter((item) => item.name === 'web_search').length - webSearchCalls.length)
+            : 0;
+        const webSearchBatch = webSearchCalls.map((item) => ({
+          call: item,
+          query: readSearchQuery(item, turns),
+          limit: readSearchLimit(item, 6, 8),
+        }));
         const catalogQuery =
           call.name === 'search_music' ? readSearchQuery(call, turns) : '';
         const catalogLimit = call.name === 'search_music' ? readSearchLimit(call) : 6;
@@ -3160,7 +3213,6 @@ export async function requestChatReply(
         const movieLimit = call.name === 'movie_songs' ? readSearchLimit(call, 15, 30) : 15;
         const pageUrl = call.name === 'open_page' ? readPageUrl(call) : null;
         const showImageRequest = call.name === 'show_image';
-        const showImageArgs = showImageRequest ? readShowImageArgs(call) : null;
         const playUrl = call.name === 'play_music' ? readMusicUrl(call) : null;
         const playlistPlayQuery =
           call.name === 'play_playlist' ? readPlaylistPlayQuery(call) : null;
@@ -3187,7 +3239,7 @@ export async function requestChatReply(
         const sleepAction =
           call.name === 'set_sleep_timer' ? readSleepTimerAction(call) : null;
         const runnable =
-          searchQuery.length > 0 ||
+          webSearchBatch.length > 0 ||
           catalogQuery.length > 0 ||
           youtubeQuery.length > 0 ||
           movieQuery.length > 0 ||
@@ -3620,75 +3672,154 @@ export async function requestChatReply(
           conversation.push({ role: 'user', content: page.content });
           noteTool('open_page', `Read ${hostLabel(pageUrl)}`, page.ok);
         } else if (showImageRequest) {
-          const url = showImageArgs?.url ?? null;
-          const caption = showImageArgs?.caption ?? null;
-          if (url === null) {
+          const imageCalls = message.toolCalls.filter((item) => item.name === 'show_image');
+          for (const imageCall of imageCalls) {
+            const requests = readShowImageRequests(imageCall);
+            if (requests.length === 0) {
+              conversation.push({
+                role: 'user',
+                content:
+                  '[Tool result - show_image] No images provided. Pass {"images":[{"url":"https://...","caption":"..."}]} using direct https image URLs from web_search/open_page results.',
+              });
+              noteTool('show_image', 'Image call had no images', false);
+              continue;
+            }
+
+            const accepted: ChatReplyImage[] = [];
+            const issues: string[] = [];
+            for (const req of requests) {
+              const url = req.url;
+              const caption = req.caption;
+              if (url === null) {
+                issues.push('Missing or invalid https image URL.');
+                continue;
+              }
+              if (!isRenderableImageUrl(url)) {
+                issues.push(`Not a direct image URL: ${url}`);
+                continue;
+              }
+              if (images.length + accepted.length >= 6) {
+                issues.push('Image limit reached (6 per reply).');
+                continue;
+              }
+              if (
+                images.some((img) => img.url === url) ||
+                accepted.some((img) => img.url === url)
+              ) {
+                issues.push(`Duplicate image skipped: ${url}`);
+                continue;
+              }
+              accepted.push({ url, ...(caption ? { caption } : {}) });
+            }
+
+            if (accepted.length > 0) {
+              images.push(...accepted);
+              const markerHint =
+                '[Tool result - show_image] Queued ' +
+                `${accepted.length} image${accepted.length === 1 ? '' : 's'} for this reply. ` +
+                `Total queued: ${images.length}. ` +
+                'Place each image by writing `<image>` on its own line where it should appear, in the same order images were queued. ' +
+                'Use one `<image>` marker per image. Do not use markdown image syntax and do not paste image URLs in reply text.';
+              const issueHint = issues.length > 0 ? `\nIssues:\n- ${issues.join('\n- ')}` : '';
+              conversation.push({ role: 'user', content: markerHint + issueHint });
+              noteTool(
+                'show_image',
+                accepted.length === 1
+                  ? accepted[0].caption
+                    ? `Queued image: ${accepted[0].caption}`
+                    : 'Queued image'
+                  : `Queued ${accepted.length} images`,
+                true,
+              );
+            } else {
+              conversation.push({
+                role: 'user',
+                content:
+                  '[Tool result - show_image] No valid images were queued.\nIssues:\n- ' +
+                  (issues.length > 0 ? issues.join('\n- ') : 'Unknown error.'),
+              });
+              noteTool('show_image', 'No valid images queued', false);
+            }
+          }
+        } else if (call.name === 'web_search') {
+          if (ignoredWebSearchCalls > 0) {
             conversation.push({
               role: 'user',
               content:
-                '[Tool result — show_image] Missing or invalid "url". Pass a direct https image ' +
-                'link taken from the web_search results (they include an Images list) or an ' +
-                'opened page. Never invent a URL. Call show_image again with a real link.',
+                `[Tool result - web_search] Max 10 web searches at a time. Ignored ${ignoredWebSearchCalls} extra call${ignoredWebSearchCalls === 1 ? '' : 's'}.`,
             });
-            noteTool('show_image', 'Image call needed a valid URL', false);
-          } else if (!isRenderableImageUrl(url)) {
-            conversation.push({
-              role: 'user',
-              content:
-                `[Tool result — show_image] ${url} is a web page, not a direct image link. ` +
-                'Call show_image again with the direct image URL from the results.',
-            });
-            noteTool('show_image', 'That link was not an image', false);
-          } else if (images.length > 0) {
-            conversation.push({
-              role: 'user',
-              content:
-                '[Tool result — show_image] One image is already shown in this reply. Do not show ' +
-                'another unless the user explicitly asked for more; finish the answer instead.',
-            });
-            noteTool('show_image', 'Skipped a second image', true);
-          } else {
-            images.push({ url, ...(caption ? { caption } : {}) });
-            conversation.push({
-              role: 'user',
-              content:
-                '[Tool result — show_image] The image will appear in your reply exactly where you ' +
-                'write the marker <image> on its own line — put it right after the line that ' +
-                'introduces the picture. Never write markdown image syntax and never paste the ' +
-                'image URL into the reply text; the app renders the picture itself.',
-            });
+            noteTool('web_search', `Ignored ${ignoredWebSearchCalls} extra web search call(s)`, false);
+          }
+
+          const settled = await Promise.all(
+            webSearchBatch.map(async (entry) => {
+              if (!entry.query) {
+                return {
+                  query: entry.query,
+                  content:
+                    '[Tool result - web_search] Missing or invalid "query". Call web_search again with a concise, specific query.',
+                  ok: false,
+                  images: [] as string[],
+                };
+              }
+              try {
+                const search = await buildWebSearchReply({
+                  query: entry.query,
+                  limit: entry.limit,
+                  options,
+                  onSources: addSources,
+                });
+                return {
+                  query: entry.query,
+                  content: search.content,
+                  ok: true,
+                  images: search.images ?? [],
+                };
+              } catch (error) {
+                return {
+                  query: entry.query,
+                  content:
+                    `[Tool result - web_search] Search failed for "${entry.query}": ${
+                      error instanceof Error ? error.message : 'unknown error'
+                    }`,
+                  ok: false,
+                  images: [] as string[],
+                };
+              }
+            }),
+          );
+
+          for (const result of settled) {
+            conversation.push({ role: 'user', content: result.content });
             noteTool(
-              'show_image',
-              caption ? `Showed an image: ${caption}` : 'Showed an image',
-              true,
+              'web_search',
+              result.query ? `Searched the web for “${result.query}”` : 'Web search call had no query',
+              result.ok,
             );
           }
-        } else {
-          const search = await buildWebSearchReply({
-            query: searchQuery,
-            limit: webLimit,
-            options,
-            onSources: addSources,
-          });
-          conversation.push({ role: 'user', content: search.content });
-          noteTool('web_search', `Searched the web for “${searchQuery}”`, true);
-          // Deterministic assist for visual asks: when the user asked to see
-          // something and the model did not queue a picture itself, queue the
-          // best search image so the reply still carries one.
-          if (visualRequest && images.length === 0 && search.images.length > 0) {
-            const autoUrl = pickSearchImage(search.images);
+
+          if (visualRequest && images.length === 0) {
+            const allImages = settled.flatMap((result) => result.images);
+            const autoUrl = pickSearchImage(allImages);
             if (autoUrl && isRenderableImageUrl(autoUrl)) {
               images.push({ url: autoUrl });
               conversation.push({
                 role: 'user',
                 content:
-                  '[Tool result — show_image] A matching image was already queued and will appear ' +
-                  'in your reply — at your <image> marker if you write one on its own line, ' +
-                  'otherwise right after your text. Do not show another and do not paste image URLs.',
+                  '[Tool result - show_image] A matching image was already queued and will appear ' +
+                  'in your reply - at your <image> marker if you write one on its own line, ' +
+                  'otherwise right after your text. You may add more images if needed, but do not paste image URLs.',
               });
               noteTool('show_image', 'Showed an image from the search results', true);
             }
           }
+        } else {
+          conversation.push({
+            role: 'user',
+            content:
+              `[Tool result - ${call.name}] This tool call is not supported in this turn. Use a supported tool or answer directly.`,
+          });
+          noteTool(call.name, `Unsupported tool call: ${call.name}`, false);
         }
 
         tools = toolRounds < attempt.maxToolRounds;

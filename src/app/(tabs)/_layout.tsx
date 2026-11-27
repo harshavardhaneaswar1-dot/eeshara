@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+import { Keyboard, Platform } from 'react-native';
 import { NativeTabs } from 'expo-router/unstable-native-tabs';
 
 import { usePalette } from '@/theme';
@@ -5,19 +7,32 @@ import { usePalette } from '@/theme';
 /**
  * Five permanent destinations, owned by the platform's own tab bar.
  *
- * The bar is opaque and never minimizes: the floating mini-player is anchored
- * to a measured offset above it, so a bar that slides away mid-scroll would
- * leave the bubble hovering over content. Scroll surfaces add their own
- * clearance for the bubble (`layout.miniPlayer`); the native host supplies
- * the tab-bar inset itself.
+ * The bar stays visible while browsing, but hides when the keyboard opens so
+ * the composer gets full room. Scroll surfaces add their own clearance for the
+ * floating mini-player (`layout.miniPlayer`); the native host supplies the
+ * tab-bar inset itself.
  *
  * All colours come from the active theme palette (web ignores the root
  * `backgroundColor`, a known NativeTabs-on-web limitation).
  */
 export default function TabsLayout() {
   const { colors } = usePalette();
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const show = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+
   return (
     <NativeTabs
+      hidden={keyboardVisible}
       tintColor={colors.accent}
       iconColor={{ default: colors.textSecondary, selected: colors.accent }}
       labelStyle={{

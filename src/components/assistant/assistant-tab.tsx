@@ -2018,7 +2018,9 @@ export function AssistantTab() {
     if (busy) return;
     speech.stop();
     const last = messages[messages.length - 1];
-    if (!last || !chatErrorDetail(last)) return;
+    if (!last || last.role !== 'bot') return;
+    // Drop the last bot response (error or normal) and regenerate from the same
+    // user turn.
     haptics.light();
     const trimmed = messages.slice(0, -1);
     setMessages(trimmed);
@@ -2074,7 +2076,10 @@ export function AssistantTab() {
     (draft.trim().length > 0 || pendingAttachments.length > 0);
   const lastMessage = messages[messages.length - 1];
   const canRetryLast =
-    !busy && lastMessage !== undefined && chatErrorDetail(lastMessage) !== null;
+    !busy &&
+    lastMessage !== undefined &&
+    lastMessage.role === 'bot' &&
+    lastMessage.text !== CHAT_WELCOME.text;
   // History search is local: at most 30 sessions are ever persisted, so a
   // case-insensitive sweep of titles and message text is cheap. Deferring the
   // query keeps typing responsive while the list re-filters.
@@ -2237,6 +2242,7 @@ export function AssistantTab() {
     <>
       <TabScreen
         showMiniPlayer={false}
+        contentStyle={{ paddingHorizontal: 0 }}
         header={
           <View style={styles.headerRow}>
             <View style={styles.headerLeft}>
@@ -2271,7 +2277,6 @@ export function AssistantTab() {
           </View>
         }>
         <View style={styles.chatWrap}>
-          <NowPlayingBubble inline />
           {pendingAttachments.length > 0 && (
             <ScrollView
               horizontal
@@ -2364,7 +2369,14 @@ export function AssistantTab() {
             loading={busy}
             greeting="Ask me anything. I'm ready to help."
             onAttach={() => setAttachSheetVisible(true)}
+            onMicPress={() => void handleVoicePress()}
+            micActive={voice.starting || voice.recording || voice.transcribing}
+            onLivePress={() => router.push('/live')}
+            onCopyMessage={copyMessage}
+            onRetryLast={retryLastTurn}
+            canRetryLast={canRetryLast}
             disabled={busy || voice.recording || voice.transcribing}
+            footerTop={<NowPlayingBubble inline />}
           />
         </View>
       </TabScreen>

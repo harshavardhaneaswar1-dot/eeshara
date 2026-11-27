@@ -13,7 +13,7 @@ import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { InlineReplyImages, ReplyImages } from '@/components/chat/image-block';
+import { InlineReplyImages } from '@/components/chat/image-block';
 import { PressableScale } from '@/components/pressable-scale';
 import { fonts, radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
@@ -41,6 +41,14 @@ type ChatPanelProps = {
   greeting?: string;
   /** Optional attachment button handler; when omitted, no attach button is shown. */
   onAttach?: () => void;
+  /** Voice dictation mic button. */
+  onMicPress?: () => void;
+  micActive?: boolean;
+  /** Gemini Live talk button. */
+  onLivePress?: () => void;
+  onCopyMessage?: (text: string) => void | Promise<void>;
+  onRetryLast?: () => void;
+  canRetryLast?: boolean;
   /** Disable send while voice/other flows are busy. */
   disabled?: boolean;
   placeholder?: string;
@@ -54,10 +62,18 @@ function messageKey(message: ChatPanelMessage, index: number) {
 
 function Bubble({
   message,
+  isLast,
+  canRetryLast,
+  onCopyMessage,
+  onRetryLast,
   tc,
   styles,
 }: {
   message: ChatPanelMessage;
+  isLast: boolean;
+  canRetryLast?: boolean;
+  onCopyMessage?: (text: string) => void | Promise<void>;
+  onRetryLast?: () => void;
   tc: ThemeColors;
   styles: ReturnType<typeof stylesFactory>;
 }) {
@@ -70,7 +86,7 @@ function Bubble({
   );
 
   return (
-    <View style={[styles.msgRow, isUser && styles.msgRowUser]}>
+    <View style={[styles.msgRow, isUser ? styles.msgRowUser : styles.msgRowBot]}>
       <View style={[styles.bubble, isUser ? styles.bubbleUser : styles.bubbleBot]}>
         {isUser ? (
           <View style={styles.userContent}>
@@ -107,11 +123,34 @@ function Bubble({
         ) : (
           <View style={styles.botContent}>
             <InlineReplyImages text={message.text} images={message.images ?? []} />
-            {message.kind === 'notes' && message.images && message.images.length > 0 ? (
-              <ReplyImages images={message.images} />
-            ) : null}
             {!message.text && (message.images?.length ?? 0) === 0 ? (
               <Text style={styles.msgText}> </Text>
+            ) : null}
+            {(onCopyMessage || (isLast && canRetryLast && onRetryLast)) && message.text ? (
+              <View style={styles.msgActions}>
+                {onCopyMessage ? (
+                  <PressableScale
+                    onPress={() => void onCopyMessage(message.text)}
+                    haptic={false}
+                    style={styles.msgActionBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel="Copy message">
+                    <SymbolView name={{ ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' }} size={14} tintColor={tc.textSecondary} />
+                    <Text style={styles.msgActionText}>Copy</Text>
+                  </PressableScale>
+                ) : null}
+                {isLast && canRetryLast && onRetryLast ? (
+                  <PressableScale
+                    onPress={onRetryLast}
+                    haptic={false}
+                    style={styles.msgActionBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry">
+                    <SymbolView name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }} size={14} tintColor={tc.textSecondary} />
+                    <Text style={styles.msgActionText}>Retry</Text>
+                  </PressableScale>
+                ) : null}
+              </View>
             ) : null}
           </View>
         )}
@@ -126,6 +165,12 @@ export function ChatPanel({
   loading = false,
   greeting,
   onAttach,
+  onMicPress,
+  micActive = false,
+  onLivePress,
+  onCopyMessage,
+  onRetryLast,
+  canRetryLast = false,
   disabled = false,
   placeholder = "Tell me what you'd like to hear…",
   footerTop,
@@ -168,12 +213,27 @@ export function ChatPanel({
 
   const renderItem = useCallback(
     ({ item, index }: ListRenderItemInfo<ChatPanelMessage>) => (
-      <Bubble message={item} tc={tc} styles={styles} />
+      <Bubble
+        message={item}
+        isLast={index === data.length - 1}
+        canRetryLast={canRetryLast}
+        onCopyMessage={onCopyMessage}
+        onRetryLast={onRetryLast}
+        tc={tc}
+        styles={styles}
+      />
     ),
-    [tc, styles],
+    [tc, styles, data.length, canRetryLast, onCopyMessage, onRetryLast],
   );
 
-  const composerBottomPad = keyboardHeight > 0 ? keyboardHeight : Math.max(insets.bottom, 8);
+  // On Android the window/soft input mode already handles keyboard inset;
+  // adding keyboardHeight again pushes the composer to the top.
+  const composerBottomPad =
+    Platform.OS === 'ios'
+      ? keyboardHeight > 0
+        ? keyboardHeight
+        : Math.max(insets.bottom, 8)
+      : Math.max(insets.bottom, 8);
 
   return (
     <View style={styles.root}>
@@ -208,12 +268,12 @@ export function ChatPanel({
       {footerTop}
 
       <View style={[styles.composerWrap, { paddingBottom: composerBottomPad }]}>
-        <View style={styles.composerRow}>
+        <View style={styles.composerBox}>
           {onAttach ? (
             <PressableScale
               onPress={onAttach}
               haptic={false}
-              style={styles.iconBtn}
+              style={styles.innerBtn}
               accessibilityRole="button"
               accessibilityLabel="Attach file">
               <SymbolView
@@ -236,19 +296,52 @@ export function ChatPanel({
             editable={!disabled}
             accessibilityLabel="Message input"
           />
-          <PressableScale
-            onPress={handleSend}
-            haptic={false}
-            disabled={!draft.trim() || loading || disabled}
-            style={[styles.sendBtn, (!draft.trim() || loading || disabled) && styles.sendBtnOff]}
-            accessibilityRole="button"
-            accessibilityLabel="Send message">
-            <SymbolView
-              name={{ ios: 'arrow.up', android: 'arrow_upward', web: 'arrow_upward' }}
-              size={18}
-              tintColor={tc.accentInk}
-            />
-          </PressableScale>
+          {draft.trim().length > 0 ? (
+            <PressableScale
+              onPress={handleSend}
+              haptic={false}
+              disabled={loading || disabled}
+              style={[styles.sendBtn, (loading || disabled) && styles.sendBtnOff]}
+              accessibilityRole="button"
+              accessibilityLabel="Send message">
+              <SymbolView
+                name={{ ios: 'arrow.up', android: 'arrow_upward', web: 'arrow_upward' }}
+                size={18}
+                tintColor={tc.accentInk}
+              />
+            </PressableScale>
+          ) : (
+            <>
+              {onMicPress ? (
+                <PressableScale
+                  onPress={onMicPress}
+                  haptic={false}
+                  style={[styles.innerBtn, micActive && styles.iconBtnActive]}
+                  accessibilityRole="button"
+                  accessibilityLabel={micActive ? 'Stop voice input' : 'Start voice input'}>
+                  <SymbolView
+                    name={{ ios: micActive ? 'stop.fill' : 'mic.fill', android: micActive ? 'stop' : 'mic', web: micActive ? 'stop' : 'mic' }}
+                    size={18}
+                    tintColor={micActive ? tc.accentInk : tc.textSecondary}
+                  />
+                </PressableScale>
+              ) : null}
+              {onLivePress ? (
+                <PressableScale
+                  onPress={onLivePress}
+                  haptic={false}
+                  style={styles.innerBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open Gemini Live talk">
+                  <SymbolView
+                    name={{ ios: 'waveform', android: 'graphic_eq', web: 'graphic_eq' }}
+                    size={18}
+                    tintColor={tc.accent}
+                  />
+                </PressableScale>
+              ) : null}
+            </>
+          )}
         </View>
       </View>
     </View>
@@ -262,6 +355,7 @@ const stylesFactory = (c: ThemeColors) =>
     listContent: { paddingTop: spacing.md, paddingBottom: spacing.sm, gap: spacing.sm },
     msgRow: { paddingHorizontal: spacing.md, flexDirection: 'row', justifyContent: 'flex-start' },
     msgRowUser: { justifyContent: 'flex-end' },
+    msgRowBot: { paddingHorizontal: 0 },
     bubble: {
       maxWidth: '86%',
       borderRadius: radius.lg,
@@ -270,13 +364,30 @@ const stylesFactory = (c: ThemeColors) =>
       borderWidth: 1,
     },
     bubbleUser: { backgroundColor: c.accentFaint, borderColor: c.accent },
-    bubbleBot: { backgroundColor: c.surface, borderColor: c.hairlineSoft },
+    bubbleBot: {
+      maxWidth: '100%',
+      width: '100%',
+      backgroundColor: 'transparent',
+      borderColor: 'transparent',
+      borderRadius: 0,
+      paddingHorizontal: spacing.md,
+    },
     userContent: { gap: spacing.xs },
     botContent: { gap: spacing.xs },
     msgText: { ...type.body, color: c.text },
     msgTextUser: { color: c.text },
+    msgActions: { flexDirection: 'row', gap: spacing.md, paddingTop: 2 },
+    msgActionBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4 },
+    msgActionText: { ...type.bodySm, color: c.textSecondary },
     msgImages: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
-    msgImage: { width: 140, height: 140, borderRadius: radius.md },
+    msgImage: {
+      width: 140,
+      height: 140,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: c.hairlineSoft,
+      backgroundColor: c.surfaceRaised,
+    },
     fileChip: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -298,33 +409,38 @@ const stylesFactory = (c: ThemeColors) =>
     loadingDotMid: { opacity: 0.6 },
     loadingText: { ...type.bodySm, color: c.textSecondary, marginLeft: spacing.xs },
     composerWrap: {
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: c.hairlineSoft,
       backgroundColor: c.bg,
-      paddingHorizontal: spacing.sm,
+      paddingHorizontal: 0,
       paddingTop: spacing.sm,
     },
-    composerRow: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.xs },
-    iconBtn: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      alignItems: 'center',
-      justifyContent: 'center',
+    composerBox: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: spacing.xs,
+      paddingHorizontal: spacing.xs,
+      paddingVertical: spacing.xs,
+      borderRadius: 24,
       backgroundColor: c.surface,
       borderWidth: 1,
       borderColor: c.hairlineSoft,
+    },
+    innerBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    iconBtnActive: {
+      backgroundColor: c.accent,
+      borderColor: c.accent,
     },
     input: {
       flex: 1,
-      minHeight: 40,
+      minHeight: 36,
       maxHeight: 120,
-      paddingHorizontal: spacing.md,
-      paddingVertical: 10,
-      borderRadius: radius.lg,
-      backgroundColor: c.surface,
-      borderWidth: 1,
-      borderColor: c.hairlineSoft,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 8,
       color: c.text,
       fontFamily: fonts.body,
       fontSize: 16,

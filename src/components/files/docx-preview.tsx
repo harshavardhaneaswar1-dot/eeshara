@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import type { ReactNode } from 'react';
 import {
   FlatList,
   ScrollView,
@@ -78,7 +79,19 @@ function inkOnFill(fill: string, colors: ThemeColors): string {
 /** RN 0.88 style types are readonly; these builders mutate a local, then hand it over as `TextStyle`. */
 type WritableTextStyle = { -readonly [K in keyof TextStyle]: TextStyle[K] };
 
-export function DocxPreview({ doc }: { doc: DocxDocument }) {
+export function DocxPreview({
+  doc,
+  highlight,
+  highlightBlocks,
+  currentMatch,
+  matchOffsets,
+}: {
+  doc: DocxDocument;
+  highlight?: string;
+  highlightBlocks?: Set<number>;
+  currentMatch?: number;
+  matchOffsets?: Map<number, number> | null;
+}) {
   const colors = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const { fontScale, width } = useWindowDimensions();
@@ -119,17 +132,66 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
     return style;
   };
 
-  const renderRuns = (block: DocxParagraphBlock, allowSize: boolean) =>
-    block.runs.map((run, index) => (
-      <Text
-        key={index}
-        allowFontScaling={false}
-        style={runStyle(run, allowSize, block.fill ? luminance(block.fill) : undefined)}>
-        {run.text}
-      </Text>
-    ));
+  const highlightText = (text: string, keyPrefix: string, baseMatchIndex = 0): ReactNode => {
+    const needle = highlight?.trim();
+    if (!needle || !text) return text;
+    const source = text.toLowerCase();
+    const query = needle.toLowerCase();
+    const parts: ReactNode[] = [];
+    let cursor = 0;
+    let at = source.indexOf(query);
+    let index = 0;
+    while (at !== -1) {
+      if (at > cursor) parts.push(text.slice(cursor, at));
+      const globalIndex = baseMatchIndex + index;
+      parts.push(
+        <Text
+          key={`${keyPrefix}-${index}`}
+          style={globalIndex === currentMatch ? styles.searchHitCurrent : styles.searchHit}>
+          {text.slice(at, at + query.length)}
+        </Text>,
+      );
+      cursor = at + query.length;
+      index += 1;
+      at = source.indexOf(query, cursor);
+    }
+    if (parts.length === 0) return text;
+    if (cursor < text.length) parts.push(text.slice(cursor));
+    return parts;
+  };
 
-  const renderParagraph = (block: DocxParagraphBlock) => {
+  const renderRuns = (
+    block: DocxParagraphBlock,
+    allowSize: boolean,
+    shouldHighlight: boolean,
+    baseMatchIndex: number,
+  ) => {
+    let matchIdx = baseMatchIndex;
+    return block.runs.map((run, index) => {
+      const content = shouldHighlight
+        ? highlightText(run.text, `run-${index}`, matchIdx)
+        : run.text;
+      if (shouldHighlight && highlight) {
+        const needle = highlight.trim().toLowerCase();
+        const src = run.text.toLowerCase();
+        let at = src.indexOf(needle);
+        while (at !== -1) {
+          matchIdx += 1;
+          at = src.indexOf(needle, at + needle.length);
+        }
+      }
+      return (
+        <Text
+          key={index}
+          allowFontScaling={false}
+          style={runStyle(run, allowSize, block.fill ? luminance(block.fill) : undefined)}>
+          {content}
+        </Text>
+      );
+    });
+  };
+
+  const renderParagraph = (block: DocxParagraphBlock, shouldHighlight: boolean, baseMatchIndex: number) => {
     const level = headingLevel(block.role);
     const hasText = block.runs.some((run) => run.text.length > 0);
 
@@ -196,7 +258,7 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
             {block.marker}
           </Text>
           <Text selectable allowFontScaling={false} style={[textStyle, styles.listText]}>
-            {renderRuns(block, true)}
+            {renderRuns(block, true, shouldHighlight, baseMatchIndex)}
           </Text>
         </View>
       );
@@ -204,7 +266,7 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
 
     const body = hasText ? (
       <Text selectable allowFontScaling={false} style={textStyle}>
-        {renderRuns(block, level === 0)}
+        {renderRuns(block, level === 0, shouldHighlight, baseMatchIndex)}
       </Text>
     ) : null;
 
@@ -230,11 +292,12 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
     );
   };
 
-  const renderTable = (block: DocxTableBlock) => {
+  const renderTable = (block: DocxTableBlock, shouldHighlight: boolean, baseMatchIndex: number) => {
     const columns = Math.max(1, ...block.rows.map((row) => row.length));
-    // A one-column table is a callout box in Word — full content width, not
+    // A one-column table is a callout box in Word - full content width, not
     // the narrow generic cell that wraps every two words.
     const cellWidth = (columns === 1 ? contentWidth : TABLE_CELL_WIDTH) * scale;
+    let cellMatchIdx = baseMatchIndex;
 
     return (
       <View style={styles.tableSection}>
@@ -249,6 +312,17 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
                   {Array.from({ length: columns }, (_, columnIndex) => {
                     const cell = row[columnIndex];
                     const fill = cell?.fill;
+                    const cellText = cell?.text ?? '';
+                    const thisMatchIdx = cellMatchIdx;
+                    if (shouldHighlight && highlight) {
+                      const needle = highlight.trim().toLowerCase();
+                      const src = cellText.toLowerCase();
+                      let at = src.indexOf(needle);
+                      while (at !== -1) {
+                        cellMatchIdx += 1;
+                        at = src.indexOf(needle, at + needle.length);
+                      }
+                    }
                     return (
                       <View
                         key={columnIndex}
@@ -267,7 +341,13 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
                             isHeader && styles.tableHeaderText,
                             fill ? { color: inkOnFill(fill, colors) } : null,
                           ]}>
-                          {cell?.text ?? ''}
+                          {shouldHighlight
+                            ? highlightText(
+                                cellText,
+                                `cell-${rowIndex}-${columnIndex}`,
+                                thisMatchIdx,
+                              )
+                            : cellText}
                         </Text>
                       </View>
                     );
@@ -305,9 +385,11 @@ export function DocxPreview({ doc }: { doc: DocxDocument }) {
     );
   };
 
-  const renderBlock = ({ item }: { item: DocxBlock }) => {
-    if (item.type === 'paragraph') return renderParagraph(item);
-    if (item.type === 'table') return renderTable(item);
+  const renderBlock = ({ item, index }: { item: DocxBlock; index: number }) => {
+    const shouldHighlight = !!highlight && !!highlightBlocks?.has(index);
+    const baseMatchIndex = matchOffsets?.get(index) ?? 0;
+    if (item.type === 'paragraph') return renderParagraph(item, shouldHighlight, baseMatchIndex);
+    if (item.type === 'table') return renderTable(item, shouldHighlight, baseMatchIndex);
     return renderImage(item);
   };
 
@@ -403,6 +485,14 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   tableHeaderText: {
     fontFamily: fonts.bodySemiBold,
     color: c.text,
+  },
+  searchHit: {
+    backgroundColor: c.accentFaint,
+    color: c.accent,
+  },
+  searchHitCurrent: {
+    backgroundColor: c.accent,
+    color: c.onAccent,
   },
   imageSection: {
     alignItems: 'center',

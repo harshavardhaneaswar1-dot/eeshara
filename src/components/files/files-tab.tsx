@@ -437,22 +437,26 @@ export function FilesTab({
         ? {
             icon: { ios: 'iphone', android: 'phone_android', web: 'phone_android' } as const,
             title: 'Android only',
-            body: 'Recent files are read from Android storage. This screen is available in the Android build of Eeshara.',
+            body: 'Recent files are read from Android storage.',
           }
         : support === 'android-version'
           ? {
               icon: { ios: 'arrow.down.circle', android: 'system_update', web: 'system_update' } as const,
               title: 'Android 11 required',
-              body: 'Automatic recent files need the “All files access” permission, which Android added in version 11.',
+              body: 'Automatic recent files need the "All files access" permission, which Android added in version 11.',
             }
           : {
               icon: { ios: 'wrench.and.screwdriver', android: 'build', web: 'build' } as const,
               title: 'Rebuild needed',
-              body: "This build doesn't include the file reader yet. Rebuild the Android app to turn on recent files.",
+              body: "This build doesn't include the file reader yet.",
             };
     return (
       <View style={styles.center}>
-        <EmptyBlock icon={copy.icon} title={copy.title} body={copy.body} />
+        <EmptyBlock
+          icon={copy.icon}
+          title={copy.title}
+          body={copy.body}
+        />
       </View>
     );
   }

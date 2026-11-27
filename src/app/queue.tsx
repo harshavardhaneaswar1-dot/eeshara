@@ -4,7 +4,6 @@ import { useCallback, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  useAnimatedRef,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -79,8 +78,6 @@ export default function QueueScreen() {
     [order, renderLimit],
   );
   const dragY = useSharedValue(0);
-  // Sortable auto-scroll drives our scroll view, so it needs an animated ref.
-  const scrollRef = useAnimatedRef<Animated.ScrollView>();
 
   // The queue is always a modal, so dismiss it as a modal. `canGoBack()` can
   // report true while the GO_BACK lands on a nested navigator that has nothing
@@ -239,68 +236,63 @@ export default function QueueScreen() {
               <QueueEmpty />
             </GestureDetector>
           ) : (
-            <Animated.ScrollView
-              ref={scrollRef}
-              style={styles.flex}
-              showsVerticalScrollIndicator={false}
-              scrollEventThrottle={16}
-              contentContainerStyle={styles.listContent}>
-              <View style={styles.sectionRow}>
-                <Text style={styles.sectionTitle}>Play order</Text>
-              </View>
-
-              {/* The queue page is built on react-native-reorderable-list:
-                  the order of the rendered rows is the play order, and a
-                  committed drag reports absolute from/to slots. */}
+            <View style={styles.flex}>
               <QueuePage
                 order={visibleOrder}
                 upNextIndex={upNextIndex}
                 onPlay={playAt}
                 onRemove={handleRemove}
                 onReorder={moveOrder}
-              />
-
-              <View style={styles.footer}>
-                <Text style={styles.hint}>
-                  Drag the handle to reorder. Swipe an upcoming song to remove it.
-                </Text>
-                {order.length > visibleOrder.length && (
-                  <PressableScale
-                    onPress={() => {
-                      haptics.light();
-                      setRenderLimit((limit) =>
-                        Math.min(order.length, limit + QUEUE_RENDER_CHUNK),
-                      );
-                    }}
-                    style={styles.showMoreButton}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Show more queue songs, ${
-                      order.length - visibleOrder.length
-                    } remaining`}>
-                    <Text style={styles.showMoreText}>
-                      Show {Math.min(QUEUE_RENDER_CHUNK, order.length - visibleOrder.length)}{' '}
-                      more
+                contentContainerStyle={styles.listContent}
+                ListHeaderComponent={
+                  <View style={styles.sectionRow}>
+                    <Text style={styles.sectionTitle}>Play order</Text>
+                  </View>
+                }
+                ListFooterComponent={
+                  <View style={styles.footer}>
+                    <Text style={styles.hint}>
+                      Drag the handle to reorder. Swipe an upcoming song to remove it.
                     </Text>
-                  </PressableScale>
-                )}
-                <PressableScale
-                  onPress={() => {
-                    void handleClear();
-                  }}
-                  hitSlop={8}
-                  style={styles.clearButton}
-                  accessibilityRole="button"
-                  accessibilityLabel="Clear queue"
-                  accessibilityHint="Asks for confirmation before removing the other songs">
-                  <SymbolView
-                    name={{ ios: 'trash', android: 'delete_outline', web: 'delete_outline' }}
-                    size={15}
-                    tintColor={tc.danger}
-                  />
-                  <Text style={styles.clearText}>Clear queue</Text>
-                </PressableScale>
-              </View>
-            </Animated.ScrollView>
+                    {order.length > visibleOrder.length && (
+                      <PressableScale
+                        onPress={() => {
+                          haptics.light();
+                          setRenderLimit((limit) =>
+                            Math.min(order.length, limit + QUEUE_RENDER_CHUNK),
+                          );
+                        }}
+                        style={styles.showMoreButton}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Show more queue songs, ${
+                          order.length - visibleOrder.length
+                        } remaining`}>
+                        <Text style={styles.showMoreText}>
+                          Show {Math.min(QUEUE_RENDER_CHUNK, order.length - visibleOrder.length)}{' '}
+                          more
+                        </Text>
+                      </PressableScale>
+                    )}
+                    <PressableScale
+                      onPress={() => {
+                        void handleClear();
+                      }}
+                      hitSlop={8}
+                      style={styles.clearButton}
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear queue"
+                      accessibilityHint="Asks for confirmation before removing the other songs">
+                      <SymbolView
+                        name={{ ios: 'trash', android: 'delete_outline', web: 'delete_outline' }}
+                        size={15}
+                        tintColor={tc.danger}
+                      />
+                      <Text style={styles.clearText}>Clear queue</Text>
+                    </PressableScale>
+                  </View>
+                }
+              />
+            </View>
           )}
         </Animated.View>
       </SafeAreaView>
