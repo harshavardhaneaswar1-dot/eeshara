@@ -226,13 +226,14 @@ export function ChatPanel({
     [tc, styles, data.length, canRetryLast, onCopyMessage, onRetryLast],
   );
 
-  // On Android the window/soft input mode already handles keyboard inset;
-  // adding keyboardHeight again pushes the composer to the top.
+  // Push composer above keyboard. On Android with edge-to-edge the window
+  // sometimes doesn't resize enough, so include keyboard height but subtract
+  // the bottom inset to reduce double-counting when it does resize.
   const composerBottomPad =
-    Platform.OS === 'ios'
-      ? keyboardHeight > 0
+    keyboardHeight > 0
+      ? Platform.OS === 'ios'
         ? keyboardHeight
-        : Math.max(insets.bottom, 8)
+        : Math.max(keyboardHeight - insets.bottom, 8)
       : Math.max(insets.bottom, 8);
 
   return (

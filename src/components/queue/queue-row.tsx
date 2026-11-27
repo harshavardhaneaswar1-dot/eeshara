@@ -194,7 +194,7 @@ function QueueRowImpl({
     [actionWidth],
   );
 
-  const content = (
+  const rowBody = (
     <View style={[styles.rowWrap, isCurrent && styles.rowWrapCurrent]}>
       <PressableScale
         onPress={handlePress}
@@ -246,41 +246,31 @@ function QueueRowImpl({
         <Text style={styles.duration}>{formatTime(track.duration)}</Text>
       </PressableScale>
 
-      {/* Sibling, never inside the pressable row: a tap here opens the menu
-          instead of starting the song, and the grip stays the only drag
-          origin (`customHandle`). */}
       <TrackMenuButton
         trigger="tap"
         options={menuOptions}
         accessibilityLabel={`More options for ${track.title}`}
       />
-
-      {/* Drag handle - starts reorder drag via react-native-reorderable-list. */}
-      <Pressable
-        onPressIn={drag}
-        style={styles.grip}
-        accessibilityRole="button"
-        accessibilityLabel={`Reorder ${track.title}`}
-        accessibilityHint="Press and drag to reorder this song">
-        <SymbolView
-          name={{ ios: 'line.3.horizontal', android: 'drag_handle', web: 'drag_handle' }}
-          size={16}
-          tintColor={isCurrent ? tc.accent : tc.textSecondary}
-        />
-      </Pressable>
     </View>
   );
 
-  // Played and current rows stay swipe-proof: there is nothing honest to
-  // remove them into. Upcoming rows reveal the trash as you pull — a full
-  // swipe either way fires the removal the moment the release commits
-  // (WillOpen), not after the panel's open spring settles (Open), so the list
-  // starts closing the gap immediately. Short swipes spring back.
-  if (!removable) {
-    return content;
-  }
+  const grip = (
+    <Pressable
+      onLongPress={drag}
+      delayLongPress={500}
+      style={styles.grip}
+      accessibilityRole="button"
+      accessibilityLabel={`Reorder ${track.title}`}
+      accessibilityHint="Long press and drag to reorder this song">
+      <SymbolView
+        name={{ ios: 'line.3.horizontal', android: 'drag_handle', web: 'drag_handle' }}
+        size={16}
+        tintColor={isCurrent ? tc.accent : tc.textSecondary}
+      />
+    </Pressable>
+  );
 
-  return (
+  const content = removable ? (
     <ReanimatedSwipeable
       renderLeftActions={renderTrash}
       renderRightActions={renderTrash}
@@ -290,14 +280,33 @@ function QueueRowImpl({
       overshootLeft={false}
       overshootRight={false}
       onSwipeableWillOpen={handleRemove}>
-      {content}
+      {rowBody}
     </ReanimatedSwipeable>
+  ) : (
+    rowBody
+  );
+
+  return (
+    <View style={styles.rowOuter}>
+      <View style={styles.rowContent}>{content}</View>
+      {grip}
+    </View>
   );
 }
 
 export const QueueRow = memo(QueueRowImpl);
 
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
+  rowOuter: {
+    height: QUEUE_ROW_HEIGHT,
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  rowContent: {
+    flex: 1,
+    height: '100%',
+  },
   rowWrap: {
     height: QUEUE_ROW_HEIGHT,
     // Fill the sortable slot — without this the card sizes to its content,

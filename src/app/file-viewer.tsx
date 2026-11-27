@@ -19,6 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import * as XLSX from 'xlsx';
 
 import { PressableScale } from '@/components/pressable-scale';
+import PdfView from '@/components/files/pdf-view';
 import { fonts, radius, spacing, type } from '@/constants/tokens';
 import { fileKind, fileExtension } from '@/state/recent-files';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
@@ -122,8 +123,6 @@ function sheetToText(sheets: SheetData[]): string {
   return sheets.map((s) => `# ${s.name}\n` + s.rows.map((r) => r.join('\t')).join('\n')).join('\n\n');
 }
 
-let PdfView: any = null;
-try { PdfView = require('react-native-pdf').default; } catch {}
 
 export default function FileViewerScreen() {
   const tc = useThemedColors();
@@ -187,9 +186,15 @@ export default function FileViewerScreen() {
   }, [csvLike, xlsxLike, sheets, text]);
 
   const matches = useMemo(() => findMatches(searchText, query), [searchText, query]);
-  useEffect(() => { setCurrentMatch(0); }, [query, searchText]);
-  const nextMatch = () => { if (matches.length) setCurrentMatch((i) => (i + 1) % matches.length); };
-  const prevMatch = () => { if (matches.length) setCurrentMatch((i) => (i - 1 + matches.length) % matches.length); };
+  const matchKey = `${query}\0${searchText}`;
+  const [prevMatchKey, setPrevMatchKey] = useState(matchKey);
+  if (matchKey !== prevMatchKey) {
+    setPrevMatchKey(matchKey);
+    setCurrentMatch(0);
+  }
+  const safeCurrentMatch = matches.length === 0 ? 0 : Math.min(currentMatch, matches.length - 1);
+  const nextMatch = () => { if (matches.length) setCurrentMatch((safeCurrentMatch + 1) % matches.length); };
+  const prevMatch = () => { if (matches.length) setCurrentMatch((safeCurrentMatch - 1 + matches.length) % matches.length); };
 
   const csvRows = useMemo(() => {
     if (!csvLike || !text) return [] as string[][];
@@ -218,7 +223,7 @@ export default function FileViewerScreen() {
       {searchOpen && showSearch ? (
         <View style={styles.searchBar}>
           <TextInput value={query} onChangeText={setQuery} placeholder="Find in file..." placeholderTextColor={tc.textSecondary} style={styles.searchInput} autoCapitalize="none" autoCorrect={false} />
-          <Text style={styles.matchCount}>{matches.length ? `${currentMatch + 1}/${matches.length}` : '0/0'}</Text>
+          <Text style={styles.matchCount}>{matches.length ? `${safeCurrentMatch + 1}/${matches.length}` : '0/0'}</Text>
           <Pressable onPress={prevMatch} style={styles.navBtn} accessibilityRole="button" accessibilityLabel="Previous match"><Text style={styles.navText}>↑</Text></Pressable>
           <Pressable onPress={nextMatch} style={styles.navBtn} accessibilityRole="button" accessibilityLabel="Next match"><Text style={styles.navText}>↓</Text></Pressable>
         </View>
@@ -238,7 +243,7 @@ export default function FileViewerScreen() {
         ) : (
           <View style={styles.center}>
             <Text style={styles.fallbackTitle}>PDF viewer needs rebuild</Text>
-            <Text style={styles.fallbackBody}>The native PDF viewer is installed but this build doesn't include it yet. Rebuild the app (EAS/dev build) to open PDFs in-app.</Text>
+            <Text style={styles.fallbackBody}>The native PDF viewer is installed but this build does not include it yet. Rebuild the app (EAS/dev build) to open PDFs in-app.</Text>
             <PressableScale onPress={() => void openExternal()} style={styles.button} accessibilityRole="button" accessibilityLabel="Open externally"><Text style={styles.buttonText}>Open externally</Text></PressableScale>
           </View>
         )
@@ -299,7 +304,7 @@ export default function FileViewerScreen() {
         <View style={styles.body}>
           {loading ? <View style={styles.center}><ActivityIndicator color={tc.accent} /></View>
           : error ? <View style={styles.center}><Text style={styles.errorText}>{error}</Text></View>
-          : <ScrollView contentContainerStyle={styles.textContent}><HighlightedText text={text ?? ''} query={query} current={currentMatch} /></ScrollView>}
+          : <ScrollView contentContainerStyle={styles.textContent}><HighlightedText text={text ?? ''} query={query} current={safeCurrentMatch} /></ScrollView>}
         </View>
       ) : (
         <View style={styles.center}>

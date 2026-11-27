@@ -70,8 +70,9 @@ export function QueuePage({
       keyExtractor={(item) => item.id}
       renderItem={renderRow}
       onReorder={(event) => onReorder(event.from, event.to)}
-      // Handle-only drag; the grip calls useReorderableDrag().
-      panActivateAfterLongPress={10_000_000}
+      // Handle-only drag: grip calls useReorderableDrag(), pan activates after
+      // matching long press so movement tracking works.
+      panActivateAfterLongPress={520}
       ListHeaderComponent={ListHeaderComponent}
       ListFooterComponent={ListFooterComponent}
       contentContainerStyle={contentContainerStyle}
