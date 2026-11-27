@@ -24,7 +24,15 @@ import {
   isSupportedUpload,
   recentFileToAsset,
 } from '@/api/chat-attachments';
-import { fileExtension, fileKind, listChatAttachableFiles, type RecentFile } from '@/state/recent-files';
+import {
+  fileExtension,
+  fileKind,
+  isFileAccessGranted,
+  listChatAttachableFiles,
+  openFileAccessSettings,
+  recentFilesSupport,
+  type RecentFile,
+} from '@/state/recent-files';
 import { fonts, radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
@@ -99,6 +107,7 @@ export function FilePickSheet({
   // instead of a wrong "No files match." Later opens refresh in the
   // background — the cached list shows instantly with no spinner.
   const [scanning, setScanning] = useState(true);
+  const [needsPermission, setNeedsPermission] = useState(false);
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<PickKindFilter>('all');
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -108,18 +117,32 @@ export function FilePickSheet({
   useEffect(() => {
     if (!visible) return;
     let stale = false;
-    void listChatAttachableFiles(1000)
-      .then((scanned) => {
+    void (async () => {
+      await Promise.resolve();
+      if (stale) return;
+      setScanning(true);
+      setNeedsPermission(false);
+      const support = recentFilesSupport();
+      const granted = support === 'ready' ? isFileAccessGranted() : false;
+      if (stale) return;
+      if (!granted) {
+        setFiles([]);
+        setNeedsPermission(true);
+        setScanning(false);
+        return;
+      }
+      try {
+        const scanned = await listChatAttachableFiles(300);
         if (stale) return;
         scanned.sort((a, b) => b.modifiedAt - a.modifiedAt);
         setFiles(scanned);
-        setScanning(false);
-      })
-      .catch(() => {
+      } catch {
         if (stale) return;
         setFiles([]);
-        setScanning(false);
-      });
+      } finally {
+        if (!stale) setScanning(false);
+      }
+    })();
     return () => {
       stale = true;
     };
@@ -278,9 +301,23 @@ export function FilePickSheet({
         nestedScrollEnabled
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
-        {scanning && <Text style={styles.empty}>Scanning your files…</Text>}
-        {!scanning && filtered.length === 0 && <Text style={styles.empty}>No files match.</Text>}
-        {filtered.map(renderRow)}
+        {scanning && files.length === 0 && <Text style={styles.empty}>Scanning your files…</Text>}
+        {!scanning && needsPermission && (
+          <View style={styles.permissionWrap}>
+            <Text style={styles.empty}>
+              {recentFilesSupport() === 'needs-rebuild'
+                ? 'File scan needs a development build. Use “Browse other folders…” to pick files now.'
+                : 'Allow file access to scan documents and images on your phone.'}
+            </Text>
+            {recentFilesSupport() !== 'needs-rebuild' && (
+              <PressableScale onPress={openFileAccessSettings} style={styles.permissionBtn} accessibilityRole="button" accessibilityLabel="Open file access settings">
+                <Text style={styles.permissionBtnText}>Open settings</Text>
+              </PressableScale>
+            )}
+          </View>
+        )}
+        {!scanning && !needsPermission && filtered.length === 0 && <Text style={styles.empty}>No files match.</Text>}
+        {!needsPermission && filtered.length > 0 && filtered.map(renderRow)}
       </ScrollView>
       <View style={styles.footer}>
         <PressableScale
@@ -443,6 +480,23 @@ const stylesFactory = (c: ThemeColors) =>
       opacity: 0.45,
     },
     confirmText: {
+      ...type.bodyMedium,
+      color: c.accentInk,
+    },
+    permissionWrap: {
+      gap: spacing.sm,
+      paddingVertical: spacing.lg,
+      alignItems: 'center',
+    },
+    permissionBtn: {
+      minHeight: 44,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.md,
+      backgroundColor: c.accent,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    permissionBtnText: {
       ...type.bodyMedium,
       color: c.accentInk,
     },

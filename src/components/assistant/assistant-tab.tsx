@@ -2277,52 +2277,6 @@ export function AssistantTab() {
           </View>
         }>
         <View style={styles.chatWrap}>
-          {pendingAttachments.length > 0 && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.attachmentRow}
-              contentContainerStyle={styles.attachmentRowContent}>
-              {pendingAttachments.map((file, index) => {
-                const isImage = file.mimeType?.startsWith('image/');
-                return (
-                  <View key={`${file.uri}-${index}`} style={styles.attachmentChip}>
-                    {isImage ? (
-                      <Image
-                        source={{ uri: file.uri }}
-                        style={styles.attachmentThumb}
-                        contentFit="cover"
-                      />
-                    ) : (
-                      <View style={styles.attachmentFileBody}>
-                        <SymbolView
-                          name={{ ios: 'doc.fill', android: 'description', web: 'description' }}
-                          size={16}
-                          tintColor={tc.textSecondary}
-                        />
-                        <Text numberOfLines={2} style={styles.attachmentName}>
-                          {file.name}
-                        </Text>
-                      </View>
-                    )}
-                    <PressableScale
-                      onPress={() => removePendingAttachment(index)}
-                      haptic={false}
-                      hitSlop={6}
-                      style={styles.attachmentRemove}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Remove ${file.name}`}>
-                      <SymbolView
-                        name={{ ios: 'xmark', android: 'close', web: 'close' }}
-                        size={10}
-                        tintColor={tc.text}
-                      />
-                    </PressableScale>
-                  </View>
-                );
-              })}
-            </ScrollView>
-          )}
           {needsKey && (
             <PressableScale
               onPress={() => router.push('/api-keys')}
@@ -2376,7 +2330,57 @@ export function AssistantTab() {
             onRetryLast={retryLastTurn}
             canRetryLast={canRetryLast}
             disabled={busy || voice.recording || voice.transcribing}
-            footerTop={<NowPlayingBubble inline />}
+            footerTop={
+              <View>
+                {pendingAttachments.length > 0 && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.attachmentRow}
+                    contentContainerStyle={styles.attachmentRowContent}>
+                    {pendingAttachments.map((file, index) => {
+                      const isImage = file.mimeType?.startsWith('image/');
+                      return (
+                        <View key={`${file.uri}-${index}`} style={styles.attachmentChip}>
+                          {isImage ? (
+                            <Image
+                              source={{ uri: file.uri }}
+                              style={styles.attachmentThumb}
+                              contentFit="cover"
+                            />
+                          ) : (
+                            <View style={styles.attachmentFileBody}>
+                              <SymbolView
+                                name={{ ios: 'doc.fill', android: 'description', web: 'description' }}
+                                size={16}
+                                tintColor={tc.textSecondary}
+                              />
+                              <Text numberOfLines={2} style={styles.attachmentName}>
+                                {file.name}
+                              </Text>
+                            </View>
+                          )}
+                          <PressableScale
+                            onPress={() => removePendingAttachment(index)}
+                            haptic={false}
+                            hitSlop={6}
+                            style={styles.attachmentRemove}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove ${file.name}`}>
+                            <SymbolView
+                              name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                              size={10}
+                              tintColor={tc.text}
+                            />
+                          </PressableScale>
+                        </View>
+                      );
+                    })}
+                  </ScrollView>
+                )}
+                <NowPlayingBubble inline />
+              </View>
+            }
           />
         </View>
       </TabScreen>
@@ -2884,7 +2888,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   attachmentRowContent: {
     gap: spacing.xs,
     paddingTop: 6,
-    paddingRight: 6,
+    paddingHorizontal: spacing.md,
   },
   attachmentChip: {
     width: 64,

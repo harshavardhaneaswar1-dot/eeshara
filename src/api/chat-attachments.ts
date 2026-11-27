@@ -56,6 +56,10 @@ const UPLOAD_EXTENSIONS = new Set([
   'heic',
   'heif',
   'bmp',
+  'avif',
+  'tif',
+  'tiff',
+  'svg',
 ]);
 
 /**
@@ -87,6 +91,10 @@ export const MIME_BY_EXT: Record<string, string> = {
   heic: 'image/heic',
   heif: 'image/heif',
   bmp: 'image/bmp',
+  avif: 'image/avif',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
+  svg: 'image/svg+xml',
 };
 
 /**
