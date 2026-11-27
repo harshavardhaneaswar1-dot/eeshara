@@ -144,10 +144,17 @@ export function fileToChatAsset(file: File): DocumentPickerAsset {
   };
 }
 
+function resolveMime(asset: DocumentPickerAsset): string {
+  const raw = (asset.mimeType ?? '').toLowerCase();
+  if (raw && raw !== 'application/octet-stream') return raw;
+  const ext = fileExtension(asset.name ?? '');
+  return ext !== '' ? (MIME_BY_EXT[ext] ?? '') : '';
+}
+
 export async function prepareChatAttachment(
   asset: DocumentPickerAsset,
 ): Promise<ChatAttachment> {
-  const mime = (asset.mimeType ?? '').toLowerCase();
+  const mime = resolveMime(asset);
   const file = new File(asset.uri);
   const size = typeof asset.size === 'number' ? asset.size : undefined;
 
