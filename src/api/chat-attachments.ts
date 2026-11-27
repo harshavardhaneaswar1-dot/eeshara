@@ -140,12 +140,19 @@ export function recentFileToAsset(file: RecentFile): DocumentPickerAsset {
  */
 export function fileToChatAsset(file: File): DocumentPickerAsset {
   const raw = decodeURIComponent(file.uri).split('?')[0];
-  const name = raw.slice(raw.lastIndexOf('/') + 1) || 'file';
+  const uriName = raw.slice(raw.lastIndexOf('/') + 1) || '';
+  const fileAny = file as any;
+  const name = (typeof fileAny.name === 'string' && fileAny.name) || uriName || 'file';
   const ext = fileExtension(name);
+  const rawMime =
+    (typeof fileAny.type === 'string' && fileAny.type) ||
+    (typeof fileAny.mimeType === 'string' && fileAny.mimeType) ||
+    '';
+  const mime = rawMime && rawMime !== 'application/octet-stream' ? rawMime.toLowerCase() : ext !== '' ? MIME_BY_EXT[ext] : undefined;
   return {
     uri: file.uri,
     name,
-    mimeType: ext !== '' ? MIME_BY_EXT[ext] : undefined,
+    mimeType: mime,
     size: typeof file.size === 'number' ? file.size : undefined,
     // SAF picks carry no timestamp; nothing downstream reads this.
     lastModified: 0,
