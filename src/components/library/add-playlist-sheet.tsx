@@ -129,7 +129,7 @@ export function AddPlaylistSheet({ visible, onClose }: Props) {
         accessibilityRole="button"
         accessibilityLabel="Save playlist to library">
         {busy ? (
-          <ActivityIndicator size="small" color={tc.accentInk} />
+          <ActivityIndicator size="small" color={tc.onAccent} />
         ) : (
           <Text style={styles.submitLabel}>Add to library</Text>
         )}
@@ -175,7 +175,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     borderRadius: radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface2,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -201,6 +201,6 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   submitLabel: {
     ...type.body,
     fontFamily: fonts.bodySemiBold,
-    color: c.accentInk,
+    color: c.onAccent,
   },
 });

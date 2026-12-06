@@ -103,7 +103,7 @@ const stylesFactory = (c: ThemeColors) =>
       width: 36,
       height: 5,
       borderRadius: 2.5,
-      backgroundColor: c.surfaceRaised,
+      backgroundColor: c.surface2,
     },
     header: {
       flexDirection: 'row',

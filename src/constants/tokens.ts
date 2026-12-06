@@ -17,12 +17,17 @@ import { Platform } from 'react-native';
 // Color
 // ---------------------------------------------------------------------------
 
+// Canonical values behind the surface/ink aliases below. Keeping one source
+// means a deprecated name can never drift from the role it points at.
+const SURFACE_1 = 'rgba(30, 27, 75, 0.45)';
+const SURFACE_2 = 'rgba(67, 56, 202, 0.28)';
+const SURFACE_3 = 'rgba(15, 18, 34, 0.94)';
+const ACCENT = '#33D9E8';
+const ON_ACCENT = '#06272E';
+
 export const colors = {
   bg: '#0F0F23',
-  surface: 'rgba(30, 27, 75, 0.45)',
-  surfaceRaised: 'rgba(67, 56, 202, 0.28)',
   glass: 'rgba(255, 255, 255, 0.12)',
-  glassStrong: 'rgba(15, 18, 34, 0.94)',
   /** Faint white wash for elements that sit on artwork. */
   glassWeak: 'rgba(255, 255, 255, 0.08)',
 
@@ -30,9 +35,9 @@ export const colors = {
    * Three surface tiers. Replaces the six overlapping veils that used to be
    * applied interchangeably.
    */
-  surface1: 'rgba(30, 27, 75, 0.45)',
-  surface2: 'rgba(67, 56, 202, 0.28)',
-  surface3: 'rgba(15, 18, 34, 0.94)',
+  surface1: SURFACE_1,
+  surface2: SURFACE_2,
+  surface3: SURFACE_3,
 
   /** 3:1 against `bg` so dividers and input outlines are actually visible. */
   hairline: '#4B4A93',
@@ -42,12 +47,11 @@ export const colors = {
   text: '#F8FAFC',
   textSecondary: '#A5B4C6',
 
-  accent: '#33D9E8',
+  accent: ACCENT,
   accentSoft: 'rgba(51, 217, 232, 0.18)',
-  accentInk: '#06272E',
   /** Text/icon color on top of an accent fill. */
-  onAccent: '#06272E',
-  focusRing: '#33D9E8',
+  onAccent: ON_ACCENT,
+  focusRing: ACCENT,
 
   danger: '#F07178',
   dangerSoft: 'rgba(240, 113, 120, 0.14)',
@@ -89,6 +93,21 @@ export const colors = {
 } as const;
 
 /**
+ * Categorical colours for assistant-generated charts.
+ *
+ * These are data identities, not brand accents: they must stay distinct from
+ * one another and readable on every theme, so only the lead series follows the
+ * active accent. Kept here instead of inline in the chart renderer so a future
+ * palette change has one place to land.
+ */
+export const chartSeries = [
+  '#8B7BF7',
+  '#38BDF8',
+  '#F472B6',
+  '#A3E635',
+] as const;
+
+/**
  * Overlay tiers — pick by what the surface is *for*, not by opacity value.
  * `media` sits on artwork, `card` on images, `sheet` behind modals,
  * `scrim` behind full-screen media.
@@ -98,6 +117,10 @@ export const overlay = {
   card: 'rgba(6, 10, 24, 0.45)',
   sheet: 'rgba(5, 8, 18, 0.72)',
   scrim: 'rgba(5, 8, 18, 0.65)',
+  /** Near-black backdrop for the full-screen image viewer. */
+  viewer: 'rgba(0, 0, 0, 0.92)',
+  /** Deep vignette behind the welcome/setup backdrops. */
+  vignette: '#04050E',
 } as const;
 
 /**
@@ -121,7 +144,11 @@ export const fade = {
 // ---------------------------------------------------------------------------
 
 export const spacing = {
+  /** Hairline gap — the step below `xs`. */
+  xxs: 2,
   xs: 4,
+  /** Intermediate step between `xs` and `sm`. */
+  xs2: 6,
   sm: 8,
   md: 12,
   lg: 16,
@@ -136,10 +163,16 @@ export const spacing = {
 
 export const radius = {
   xs: 6,
+  /** Alias of `sm` for call sites named by value. */
+  r10: 10,
   sm: 10,
+  /** Alias of `md2` for call sites named by value. */
+  r14: 14,
   /** Intermediate step the old scale was missing (badges, chips, inputs). */
   md2: 14,
   md: 18,
+  /** Card step between `md` and `lg`. */
+  r20: 20,
   lg: 22,
   xl: 32,
   pill: 999,
@@ -166,12 +199,15 @@ export const icon = {
 } as const;
 
 /**
- * Touch targets. Nothing interactive may be smaller than `md` (44pt).
- * Tiny visual controls get `hitSlop` derived from `(md - visual) / 2`.
+ * Touch targets. `md` is the legacy 44pt floor; use `touch` (48dp) for
+ * Android-facing controls. Tiny visuals get `hitSlop` derived from
+ * `(target - visual) / 2`.
  */
 export const control = {
   sm: 32,
   md: 44,
+  /** Android 48dp minimum touch target; visual glyphs may be smaller. */
+  touch: 48,
   lg: 56,
   xl: 64,
 } as const;
@@ -246,6 +282,17 @@ export const type = {
   hero: { fontFamily: fonts.display, fontSize: 64, lineHeight: 68, letterSpacing: -1 },
   displayLg: { fontFamily: fonts.display, fontSize: 28, lineHeight: 34, letterSpacing: 0.4 },
   display: { fontFamily: fonts.display, fontSize: 22, lineHeight: 28, letterSpacing: 0.3 },
+  /** One title scale for every screen header, across all header variants. */
+  screenTitle: {
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 20,
+    lineHeight: 26,
+    letterSpacing: -0.2,
+  },
+  /** Section label above a group of related rows. */
+  sectionTitle: { fontFamily: fonts.bodySemiBold, fontSize: 16, lineHeight: 22, letterSpacing: 0.1 },
+  /** Secondary line under a title: counts, dates, short status. */
+  metadata: { fontFamily: fonts.body, fontSize: 12, lineHeight: 17 },
   /** Screen-level title, e.g. a playlist name. */
   title: { fontFamily: fonts.bodySemiBold, fontSize: 20, lineHeight: 26 },
   heading: { fontFamily: fonts.bodySemiBold, fontSize: 16, lineHeight: 22 },
@@ -263,6 +310,8 @@ export const type = {
   bodySemiBold: { fontFamily: fonts.bodySemiBold, fontSize: 14, lineHeight: 20 },
   bodyBold: { fontFamily: fonts.bodyBold, fontSize: 14, lineHeight: 20 },
   bodySm: { fontFamily: fonts.body, fontSize: 12, lineHeight: 16 },
+  /** Inline and block code across chat replies and file previews. */
+  code: { fontFamily: fonts.mono, fontSize: 13, lineHeight: 20 },
   caption: { fontFamily: fonts.bodyMedium, fontSize: 12, lineHeight: 16 },
   label: { fontFamily: fonts.bodySemiBold, fontSize: 11, lineHeight: 14, letterSpacing: 0.4 },
   overline: { fontFamily: fonts.bodyBold, fontSize: 10, lineHeight: 14, letterSpacing: 0.8 },
@@ -337,25 +386,25 @@ export const gradients = {
 export const shadow = {
   bubble: {
     shadowColor: '#000000',
-    shadowOpacity: 0.4,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 8,
+    shadowOpacity: 0.28,
+    shadowRadius: 9,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 5,
   },
   floating: {
     shadowColor: '#000000',
-    shadowOpacity: 0.35,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 12,
+    shadowOpacity: 0.24,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 7 },
+    elevation: 8,
   },
-  /** Deep drop shadow for the player's floating artwork. */
+  /** Drop shadow for the player's floating artwork — present, not heavy. */
   art: {
     shadowColor: '#000000',
-    shadowOpacity: 0.5,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 14 },
-    elevation: 14,
+    shadowOpacity: 0.32,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 10,
   },
   /** Softer halo for stacked cards — several panels share one screen. */
   cardGlow: {

@@ -72,7 +72,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     width: ARTIST_PHOTO_SIZE,
     height: ARTIST_PHOTO_SIZE,
     borderRadius: ARTIST_PHOTO_SIZE / 2,
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface2,
   },
   photoFallback: {
     alignItems: 'center',

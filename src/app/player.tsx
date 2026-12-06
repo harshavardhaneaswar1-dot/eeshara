@@ -1,7 +1,14 @@
+import {
+  type ThemeColors,
+  useThemedColors,
+  useThemedStyles,
+  useThemeMode,
+  withAlpha,
+} from '@/theme';
 import * as Clipboard from 'expo-clipboard';
-import { type ThemeColors, useThemedColors, useThemedStyles, withAlpha } from '@/theme';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router, useFocusEffect, useIsFocused } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -20,11 +27,11 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withDelay,
+  withRepeat,
   withSequence,
   withSpring,
   withTiming,
-  ZoomIn,
+  ZoomIn
 } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -34,28 +41,32 @@ import { AnimatedSheet } from '@/components/animated-sheet';
 import { ArtworkVisibilityProvider, VisibleArtworkImage } from '@/components/artwork-visibility';
 import { DownloadButton } from '@/components/download-button';
 import { SleepTimerSheet } from '@/components/home/sleep-timer-sheet';
-import { PlaylistPickerSheet } from '@/components/playlist-picker-sheet';
+import { PlayerBackdrop } from '@/components/player-backdrop';
+import { PlayerShell } from '@/components/player-skeleton';
+import { LyricsPanel } from '@/components/player/lyrics-panel';
 import {
   describePlaybackRate,
   formatPlaybackRate,
-  PlaybackSpeedSheet,
+  PlaybackSpeedSheet
 } from '@/components/player/playback-speed-sheet';
-import { LyricsPanel } from '@/components/player/lyrics-panel';
-import { PlayerShell } from '@/components/player-skeleton';
+import { QueuePanel } from '@/components/player/queue-panel';
+import { PlaylistPickerSheet } from '@/components/playlist-picker-sheet';
 import { PressableScale } from '@/components/pressable-scale';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
 import {
-    control,
-    motion,
-    overlay,
-    radius,
-    shadow,
-    spacing,
-    springs,
-    type,
+  control,
+  icon,
+  motion,
+  overlay,
+  radius,
+  shadow,
+  spacing,
+  springs,
+  type
 } from '@/constants/tokens';
 
+import { useAppActive } from '@/hooks/use-app-active';
 import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
 import { useFavorites } from '@/state/favorites';
 import { usePlayer, usePlayerPlayback } from '@/state/player';
@@ -66,9 +77,11 @@ import { haptics } from '@/utils/haptics';
 /**
  * Full-bleed player:
  *
- * - Background is the track's own artwork, decoded at a third of screen size,
- *   blurred, overscaled and washed with brand scrims — colour that belongs to
- *   the song at a ninth of the bitmap cost.
+ * - Background is a full-page wash of the track's own cover: the 150px thumb,
+ *   blurred, overscaled and graded with the active palette. Scenes crossfade
+ *   on track change, an accent bloom breathes behind the artwork and a slow
+ *   drift keeps the page alive while playing. Auto off runs the same motion on
+ *   the selected theme's colours instead. See `player-backdrop.tsx`.
  * - Scrubber is a 52-bar waveform (seeded per track, same family as the mini
  *   player) with the same optimistic seek-hold as the mini player. The bar
  *   row is memoized so the 1s playback tick doesn't reconcile it.
@@ -94,18 +107,8 @@ type Gradient = [string, string, string];
  */
 const QUEUE_COMMIT = 55;
 const QUEUE_FLICK_VELOCITY = -650;
-/**
- * Upward travel (px) at which the queue doorway has fully dissolved. Sits past
- * the commit distance so a committed pull is already mostly transparent when
- * the queue page takes over — the hand-off reads as one motion.
- */
-const QUEUE_BAR_FADE = 90;
-/** How long the doorway stays dissolved while the queue page covers it. */
-const QUEUE_BAR_RESET_MS = 300;
 /** Fraction of page height over which the dim/scale ramp saturates. */
 const QUEUE_FADE_SPAN = 0.45;
-/** Spring that flies the page off the top once the queue is committed. */
-const QUEUE_EXIT_SPRING = { damping: 26, stiffness: 420, mass: 0.6 } as const;
 
 const ART_SWIPE_COMMIT = 64;
 const ART_SWIPE_FOLLOW = 0.35;
@@ -187,13 +190,22 @@ const WaveBars = memo(function WaveBars({
   );
 });
 
+/**
+ * Full-screen player. When Settings → Appearance → Auto is on, the app-wide
+ * palette follows the current song's artwork, so this page (and every panel
+ * inside it) recolours with the song; with Auto off it uses the chosen theme.
+ */
 export default function PlayerScreen() {
-const tc = useThemedColors();
-const styles = useThemedStyles(stylesFactory);
-// Palette-driven gradients — the ambient glow behind the artwork and the
-// bottom scrim re-derive on every theme switch.
-const pageGradient: Gradient = [tc.ambientViolet, tc.ambientFade, tc.bg];
-const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
+  const themeMode = useThemeMode();
+  const appActive = useAppActive();
+  // The More sheet's artwork track. Stable per palette, so the backdrop and
+  // the sheet never rebuild on the 1 Hz transport tick.
+  const pageGradient: Gradient = useMemo(
+    () => [tc.ambientViolet, tc.ambientFade, tc.bg],
+    [tc],
+  );
   const {
     track,
     phase,
@@ -210,8 +222,6 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
     toggleShuffle,
     repeat,
     cycleRepeat,
-    order,
-    upNextIndex,
     sleepUntil,
     sleepEndOfTrack,
     clearSleepTimer,
@@ -222,9 +232,6 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
   // The rate lives outside the 1 Hz transport slice; reading it through the
   // playback hook means the chip updates on selection without extra ticks.
   const { playbackRate } = usePlayerPlayback();
-  // Songs after the current one — the badge counts these, not the whole order.
-  const upcomingCount = Math.max(0, order.length - upNextIndex - 1);
-  const upNext = order[upNextIndex + 1] ?? null;
   useClearImagesOnBlur();
   const { isFavorite, toggleFavorite } = useFavorites();
   const toast = useToast();
@@ -234,11 +241,16 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
   // own take-over mark follows.
   const dismissCommit = height * DISMISS_COMMIT_FRACTION;
   const [barWidth, setBarWidth] = useState(0);
-  const [scrubFrac, setScrubFrac] = useState<number | null>(null);
-  // Lyrics mode: ONLY the artwork/metadata block hides (image, title, artist,
-  // album, YouTube likes·views chip). Nothing replaces it yet; the transport
-  // and every other part of the page stay exactly where they are.
+  // Lyrics mode: the artwork/metadata block (image, title, artist, album,
+  // YouTube likes·views chip) is replaced by the lyrics panel. Queue mode is
+  // the same slot swap with the play order instead. They are mutually
+  // exclusive; the transport and every other part of the page stay put.
   const [lyricsOpen, setLyricsOpen] = useState(false);
+  const [queueOpen, setQueueOpen] = useState(false);
+  // Queue scroll priority: the list gets downward drags first. Only when the
+  // queue is already at the top do we let a continued downward drag dismiss the
+  // full player. Reset on open so a fresh queue can be pulled down to exit.
+  const [queueAtTop, setQueueAtTop] = useState(true);
   // Stretched height of the content slot (viewport minus the transport),
   // measured off the content view. The lyrics box is capped with it: under
   // the page ScrollView a purely flex-resolved height lets the inner lyric
@@ -248,18 +260,20 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
   // position converges on it. While set, the fill and time label keep showing
   // the target instead of snapping back to the stale pre-seek position.
   const [seekTarget, setSeekTarget] = useState<number | null>(null);
+  // Seconds shown while a finger owns the waveform. It changes only when the
+  // whole-second label changes, so scrubbing stays shared-value-driven.
+  const [previewTime, setPreviewTime] = useState<number | null>(null);
   // Dismiss committed (page is sliding away to close): the pan's onFinalize
   // must not spring the page back over a close it already committed to.
-  // Queue committed (page is flying off the top to open the queue): same
-  // reason — the finalize must not undo a transition already under way.
   // Seek committed (finger lifted after a real seek): the scrub pan's
   // onFinalize fires after onEnd too, and must not wipe the hold — only an
   // uncommitted (cancelled/failed) touch clears its preview.
   // Shared values, not refs: these flags are read inside gesture callbacks
   // created during render, where the refs lint forbids .current access.
   const dismissCommittedSV = useSharedValue(false);
-  const queueCommittedSV = useSharedValue(false);
   const scrubCommittedSV = useSharedValue(false);
+  /** True while a finger owns the waveform; live ticks must stay out. */
+  const scrubbingSV = useSharedValue(false);
   const [sleepNow, setSleepNow] = useState(() => Date.now());
   const [sleepSheetVisible, setSleepSheetVisible] = useState(false);
   const [pickerVisible, setPickerVisible] = useState(false);
@@ -281,41 +295,54 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
     }
   }, []);
 
-  // The queue has two open paths (the bar's tap, and the page gesture's
-  // swipe-up onEnd), and a short swipe or fast double-tap can fire both —
-  // stacking duplicate /queue modals. The flag collapses them into one push
-  // per visit; regaining focus re-arms it for the next open.
-  const queueNavRef = useRef(false);
   // Raw upward travel from the page gesture — kept linear so the commit maths
   // in onEnd can compare it against QUEUE_COMMIT, and rubber-banded on read.
   const queueY = useSharedValue(0);
-  // Upward travel of the slim queue doorway itself. Drives its lift and fade,
-  // the same hand-off the mini-player uses when it lifts into the player.
-  const queueBarY = useSharedValue(0);
   const dismissY = useSharedValue(0);
-  const openQueuePage = useCallback(() => {
-    if (queueNavRef.current) return;
-    queueNavRef.current = true;
+  // The queue is an in-player mode now, not a pushed route: opening it swaps
+  // the artwork/metadata slot for the play order — the same slot swap lyrics
+  // mode does. It is mutually exclusive with lyrics, so opening one closes the
+  // other. `showQueue` is the one-way opener the gestures use (swipe-up);
+  // `toggleQueue`/`toggleLyrics` back the action-row pills.
+  const showQueue = useCallback(() => {
     haptics.medium();
-    router.push('/queue');
+    setLyricsOpen(false);
+    setQueueAtTop(true);
+    setQueueOpen(true);
   }, []);
-  useFocusEffect(
-    useCallback(() => {
-      queueNavRef.current = false;
-    }, []),
-  );
+  const toggleQueue = useCallback(() => {
+    haptics.medium();
+    setLyricsOpen(false);
+    // Reset before toggling: a reopened queue mounts fresh at the top, so the
+    // dismiss gesture should be armed even if the last session was scrolled.
+    setQueueAtTop(true);
+    setQueueOpen((open) => !open);
+  }, []);
+  const toggleLyrics = useCallback(() => {
+    haptics.medium();
+    setQueueOpen(false);
+    setLyricsOpen((open) => !open);
+  }, []);
 
   const isFocused = useIsFocused();
+  // One motion grant for every ambient layer: the transport must be running,
+  // the route visible and the app foregrounded before the wash animates.
+  const backdropActive = playing && isFocused && appActive;
 
   const [statsById, setStatsById] = useState<Record<string, YouTubeStats>>({});
   const artX = useSharedValue(0);
   const heartScale = useSharedValue(1);
 
   const progressSV = useSharedValue(0);
-  const scrubSV = useSharedValue(0);
   const shufflePop = useSharedValue(1);
   const repeatPop = useSharedValue(1);
   const reducedMotion = useReducedMotion();
+  // Scrubber affordance: the thumb grows while a finger owns it, a soft ring
+  // pulses while the stream is buffering, and a throttled tick fires as the
+  // playhead crosses whole seconds so the seek has tactile notches.
+  const thumbScale = useSharedValue(1);
+  const bufferPulse = useSharedValue(0);
+  const scrubTickSecondSV = useSharedValue(-1);
 
   // Width-bound artwork that also takes a share of viewport height so the
   // transport keeps its place. The larger cap keeps a tall phone from leaving
@@ -462,47 +489,49 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
     favoritedRef.current = favorited;
   }, [favorited, reducedMotion, heartScale]);
 
-  // Smooth progress animation. While scrubbing (finger down, no target yet)
-  // or while a committed seek is still landing, live ticks stay out of the
-  // way. The pending target hands back to live progress the first tick the
-  // native position converges on it — never before, so the fill can't snap
-  // back. A failed (error) seek releases the hold immediately.
+  // Smooth progress animation. A finger-owned scrub is written straight to
+  // shared values by the gesture, so live ticks are ignored until release. A
+  // committed seek then holds that same value until the native position
+  // converges; only then does React state clear and the tick resumes. A failed
+  // seek releases the hold immediately. No state is set per scrub frame.
   // Close enough counts: provider ticks are ~1s apart and the native seek
   // lands between them.
   const SEEK_LANDED_TOLERANCE = 1.5;
   useEffect(() => {
-    if (scrubFrac === null) {
-      const frac = duration > 0 ? Math.min(currentTime / duration, 1) : 0;
-      progressSV.value = withTiming(frac, { duration: 320, easing: Easing.linear });
-      return;
-    }
-    // Deferred a task (repo precedent for effect-driven state): the compiler
-    // lint forbids synchronous setState here, and a task-later clear is
-    // invisible — convergence already happened by the time this runs.
-    // Finger-down scrubbing (no target yet) never releases — only a landed
-    // seek or a failed one does.
-    const landed = seekTarget !== null && Math.abs(currentTime - seekTarget) < SEEK_LANDED_TOLERANCE;
-    if (error !== null || landed) {
-      const timer = setTimeout(() => {
-        setSeekTarget(null);
-        setScrubFrac(null);
-      }, 0);
+    if (scrubbingSV.value) return;
+    if (seekTarget !== null) {
+      const landed =
+        error !== null || Math.abs(currentTime - seekTarget) < SEEK_LANDED_TOLERANCE;
+      if (!landed) return;
+      // Deferred a task (repo precedent for effect-driven state): the compiler
+      // lint forbids synchronous setState here, and a task-later clear is
+      // invisible — convergence already happened by the time this runs.
+      const timer = setTimeout(() => setSeekTarget(null), 0);
       return () => clearTimeout(timer);
     }
-    // progressSV is a stable shared value — intentionally not a dependency.
+    const frac = duration > 0 ? Math.min(Math.max(currentTime / duration, 0), 1) : 0;
+    progressSV.value = withTiming(frac, { duration: motion.progress, easing: Easing.linear });
+    // Shared values are stable — intentionally not dependencies.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentTime, duration, scrubFrac, seekTarget, error]);
+  }, [currentTime, duration, seekTarget, error]);
 
   // A new song must never inherit the previous song's seek hold. Deferred
   // (repo precedent for effect-driven state) to avoid synchronous setState
-  // in the effect body.
+  // in the effect body. Shared values reset now so the first tick paints the
+  // new song at zero rather than the old preview position.
   const trackId = track?.id;
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/immutability
+    scrubbingSV.value = false;
+    // eslint-disable-next-line react-hooks/immutability
+    progressSV.value = 0;
     const timer = setTimeout(() => {
       setSeekTarget(null);
-      setScrubFrac(null);
+      setPreviewTime(null);
     }, 0);
     return () => clearTimeout(timer);
+    // Shared values are stable — intentionally not dependencies.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trackId]);
 
   // Shuffle/repeat pops
@@ -522,26 +551,20 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
     repeatPop.value = withSequence(withSpring(1.3, springs.bouncy), withSpring(1, springs.gentle));
   }, [reducedMotion, repeat, repeatPop]);
 
-  const skipBy = (deltaSeconds: number) => {
-    const total = duration || 0;
-    const base = seekTarget ?? currentTime;
-    const target =
-      total > 0
-        ? Math.min(Math.max(base + deltaSeconds, 0), total)
-        : Math.max(base + deltaSeconds, 0);
-    haptics.light();
-    // Optimistic hold: the native tick is up to 1s stale, so show the target
-    // immediately instead of sitting on the old time and then sliding.
-    if (total > 0) {
-      const frac = Math.min(Math.max(target / total, 0), 1);
-      scrubSV.value = frac;
-      // eslint-disable-next-line react-hooks/immutability
-      progressSV.value = frac;
-      setScrubFrac(frac);
-      setSeekTarget(target);
+  // Buffered-state indicator: while the stream is fetching, a soft ring around
+  // the playhead pulses. Reduced-motion users get the ring at a steady opacity
+  // instead of a repeating pulse.
+  useEffect(() => {
+    if (buffering) {
+      bufferPulse.value = reducedMotion
+        ? withTiming(0.6, { duration: motion.fast })
+        : withRepeat(withTiming(1, { duration: 900, easing: Easing.inOut(Easing.ease) }), -1, true);
+    } else {
+      bufferPulse.value = withTiming(0, { duration: motion.fast });
     }
-    seek(target);
-  };
+    // Shared values are stable — intentionally not dependencies.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buffering, reducedMotion]);
 
   const sleepRemainingMs = sleepUntil !== null ? Math.max(0, sleepUntil - sleepNow) : 0;
   const sleepActive = sleepEndOfTrack || (sleepUntil !== null && sleepRemainingMs > 0);
@@ -555,7 +578,7 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
 
   // Whole-page gesture, two directions:
   //   down → drag to dismiss
-  //   up   → drag the player off the top to open the queue
+  //   up   → pull up to reveal the in-player queue mode
   // The two are mutually exclusive — onUpdate zeroes whichever axis it isn't
   // using — so one pan can never drive both. Upward travel is rubber-banded
   // (see RUBBER_CONSTANT) so the page stays anchored to the finger.
@@ -567,9 +590,8 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
   // ScrollView, so the difference is not visible — and it cannot crash.
   /*
    * Gesture worklets mutate Reanimated shared values by design. The React
-   * Compiler lint cannot tell a shared value from a React prop; the refs rule
-   * cannot see that openQueuePage/closePlayer touch queueNavRef only when the
-   * gesture actually fires. Same pattern the other gestures here use.
+   * Compiler lint cannot tell a shared value from a React prop. Same pattern
+   * the other gestures here use.
    */
   const pageGesture = useMemo(
     () =>
@@ -578,33 +600,24 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
         .failOffsetX([-16, 16])
         .onUpdate((e) => {
           'worklet';
-          if (dismissCommittedSV.value || queueCommittedSV.value) return;
+          if (dismissCommittedSV.value) return;
           // Mirror the original dismiss line exactly and add an upward twin.
           // Each axis is clamped to its own sign, so they can never both be
           // non-zero and one pan can never drive both.
           dismissY.value = Math.max(0, e.translationY);
           queueY.value = Math.max(0, -e.translationY);
         })
-        // openQueuePage/closePlayer reach a ref (queueNavRef) and the router,
-        // but only ever when the gesture actually fires — the lint can't see
-        // past the worklet boundary that these are not render.
-        // eslint-disable-next-line react-hooks/refs
         .onEnd((e) => {
           'worklet';
-          if (dismissCommittedSV.value || queueCommittedSV.value) return;
+          if (dismissCommittedSV.value) return;
           const up = -e.translationY;
           if (up > 0 && (up > QUEUE_COMMIT || e.velocityY < QUEUE_FLICK_VELOCITY)) {
-            queueCommittedSV.value = true;
+            // The queue is an in-player mode: reveal it and let the pull
+            // spring home. No page fly-off — the panel swaps into the slot
+            // the artwork leaves, right where the finger let go.
             buzzCommit();
-            // Travel far enough that the damped offset clears the screen
-            // (pageStyle multiplies by RUBBER_CONSTANT).
-            queueY.value = withSpring(height / RUBBER_CONSTANT, QUEUE_EXIT_SPRING);
-            // Navigate NOW, not on the spring's completion callback — that
-            // callback proved unreliable from a runOnJS gesture. Waiting a
-            // beat for the exit to play was worse still: it left ~540ms of
-            // dead air before the queue appeared. The queue modal covers the
-            // exit immediately, and its own staggered rows carry the reveal.
-            openQueuePage();
+            showQueue();
+            queueY.value = withSpring(0, SPRING_BACK);
           } else if (e.translationY > dismissCommit) {
             dismissCommittedSV.value = true;
             dismissY.value = withSpring(height, { damping: 22, stiffness: 260 });
@@ -617,9 +630,9 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
         })
         .onFinalize(() => {
           'worklet';
-          // A committed transition is already running — a stale finalize must
+          // A committed dismiss is already running — a stale finalize must
           // never spring the page back over it.
-          if (!dismissCommittedSV.value && !queueCommittedSV.value) {
+          if (!dismissCommittedSV.value) {
             queueY.value = withSpring(0, SPRING_BACK);
             dismissY.value = withSpring(0, SPRING_BACK);
           }
@@ -627,9 +640,9 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
         .runOnJS(true),
     // Shared values are stable refs — the gesture never needs rebuilding for
     // them, and `height`/`dismissCommit` are the only changing inputs
-    // (dismiss travel + queue exit distance).
+    // (dismiss travel).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [closePlayer, openQueuePage, height, dismissCommit, buzzOpen, buzzCommit],
+    [closePlayer, showQueue, height, dismissCommit, buzzOpen, buzzCommit],
   );
 
   // The close-anywhere detector — the downward twin of the mini player's
@@ -639,6 +652,11 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
   // artwork and the transport it is the way home. It only follows downward
   // travel and commits at 10% of the screen — the page then carries itself
   // down while the route pops.
+  //
+  // Priority when a mode panel is open: the panel's list owns downward drags
+  // first. For the queue, dismiss only becomes active once the list is already
+  // at the top and the user keeps swiping down (overscroll-at-top exit). For
+  // lyrics we disable this page-wide grab so the lyric scroll never loses.
   const closeDownGesture = useMemo(
     () =>
       Gesture.Pan()
@@ -646,6 +664,7 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
         // keeps the waveform scrub in charge.
         .activeOffsetY(16)
         .failOffsetX([-12, 12])
+        .enabled(!lyricsOpen && (!queueOpen || queueAtTop))
         .onUpdate((e) => {
           'worklet';
           dismissY.value = Math.max(0, e.translationY);
@@ -667,7 +686,7 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
     // mutate Reanimated shared values by design — the compiler lint cannot
     // see past the worklet boundary.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [closePlayer, buzzOpen, height, dismissCommit],
+    [closePlayer, buzzOpen, height, dismissCommit, lyricsOpen, queueOpen, queueAtTop],
   );
 
   // The deck lives inside the body ScrollView. Without a simultaneous
@@ -676,12 +695,11 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
   // Native gesture to the ScrollView lets both recognise the same drag.
   const scrollGesture = useMemo(() => Gesture.Native(), []);
 
-  // Bare upward swipe on the console or the queue bar. The deck lives inside
-  // a ScrollView, so this pan ignores downward travel (the scroll owner keeps
-  // it) and horizontal travel (the waveform's scrub gesture keeps it), and
-  // claims only the up direction. No page exit animation here: the queue
-  // modal covers the screen immediately, and animating the player underneath
-  // it would leave a blank frame if the push is slow.
+  // Bare upward swipe on the console. The deck lives inside a ScrollView, so
+  // this pan ignores downward travel (the scroll owner keeps it) and
+  // horizontal travel (the waveform's scrub gesture keeps it), and claims only
+  // the up direction. It opens the in-player queue mode — no page exit to
+  // animate, the panel simply swaps into the slot the artwork leaves.
   const queueSwipeGesture = useMemo(
     () =>
       Gesture.Pan()
@@ -689,85 +707,57 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
         .activeOffsetY(-14)
         .failOffsetY(12)
         .failOffsetX([-24, 24])
-        // openQueuePage touches queueNavRef, but only when the gesture fires.
-        // eslint-disable-next-line react-hooks/refs
         .onEnd((e) => {
           'worklet';
           const up = -e.translationY;
           if (up > QUEUE_COMMIT || e.velocityY < QUEUE_FLICK_VELOCITY) {
-            openQueuePage();
+            showQueue();
           }
         })
         .runOnJS(true),
-    [openQueuePage, scrollGesture],
+    [showQueue, scrollGesture],
   );
 
-  // The queue doorway's own pan: the bar rides the finger upward and dissolves
-  // on the way, the same hand-off the mini-player makes into the player. Kept
-  // separate from `queueSwipeGesture` so a swipe on the deck opens the queue
-  // without dragging the bar. Settles only in onFinalize — an onEnd here would
-  // run first and the following finalize spring would cancel the commit tc.fade.
-  const queueBarGesture = useMemo(
-    () =>
-      Gesture.Pan()
-        .activeOffsetY(-14)
-        .failOffsetY(12)
-        .failOffsetX([-24, 24])
-        .onUpdate((e) => {
-          'worklet';
-          queueBarY.value = Math.min(Math.max(0, -e.translationY), QUEUE_BAR_FADE);
-        })
-        // openQueuePage touches queueNavRef, but only when the gesture fires.
-        // eslint-disable-next-line react-hooks/refs
-        .onFinalize((e, success) => {
-          'worklet';
-          const up = -e.translationY;
-          if (success && (up > QUEUE_COMMIT || e.velocityY < QUEUE_FLICK_VELOCITY)) {
-            // Finish the dissolve under the incoming queue page instead of
-            // snapping back to full opacity for the length of the push, then
-            // re-arm while the page covers the player. The player stays
-            // mounted beneath /queue, so an invisible bar would greet the user
-            // when they close it again.
-            queueBarY.value = withSequence(
-              withTiming(QUEUE_BAR_FADE, { duration: motion.fast }),
-              withDelay(QUEUE_BAR_RESET_MS, withTiming(0, { duration: 0 })),
-            );
-            openQueuePage();
-            return;
-          }
-          // Short releases and cancelled gestures spring home — the style
-          // fades the bar back in as it returns.
-          queueBarY.value = withSpring(0, SPRING_BACK);
-        })
-        .runOnJS(true),
-    // queueBarY is a stable shared value — intentionally not a dependency.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [openQueuePage],
-  );
-
-  // Re-arm the page gesture every time this screen regains focus. The queue is
-  // opened with push(), so the player stays MOUNTED underneath it: without
-  // this reset the committed flags stay true and every later swipe is ignored,
-  // and the page stays parked off-screen after coming back.
+  // Re-arm the page gesture every time this screen regains focus. A committed
+  // dismiss leaves the flags true, so without this reset a returning player's
+  // gestures would stay parked mid-transition.
   useEffect(() => {
     if (!isFocused) return;
-    queueCommittedSV.value = false;
     dismissCommittedSV.value = false;
     queueY.value = 0;
-    queueBarY.value = 0;
     dismissY.value = 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isFocused]);
 
-  // Waveform scrub: tap or drag to preview, release to commit and HOLD the
-  // preview until the native position converges (see the tick effect).
+  // Waveform scrub: the finger writes the shared fill on every frame. The time
+  // label uses a state preview that only changes on whole-second boundaries,
+  // and the committed target stays up until the tick converges.
   const scrubGesture = useMemo(() => {
     const fracFromX = (x: number) => (barWidth > 0 ? Math.min(Math.max(x / barWidth, 0), 1) : 0);
     const preview = (frac: number) => {
-      scrubCommittedSV.value = false;
-      scrubSV.value = frac;
+      // eslint-disable-next-line react-hooks/immutability
+      scrubbingSV.value = true;
+      // eslint-disable-next-line react-hooks/immutability
+      progressSV.value = frac;
+      const seconds = Math.max(0, Math.round(frac * duration));
+      const last = scrubTickSecondSV.value;
+      if (seconds !== last) {
+        scrubTickSecondSV.value = seconds;
+        // One tactile notch per whole second crossed. A fast flick jumps
+        // several seconds in a single frame, so only fire when the step from
+        // the previous notch is small — that coalesces a storm of haptics
+        // into silence while deliberate scrubbing still ticks once a second.
+        if (last >= 0 && Math.abs(seconds - last) <= 1) {
+          haptics.select();
+        }
+      }
+      setPreviewTime((previous) => (previous === seconds ? previous : seconds));
+    };
+    const begin = (frac: number) => {
       setSeekTarget(null);
-      setScrubFrac(frac);
+      scrubTickSecondSV.value = -1;
+      thumbScale.value = withSpring(1.55, springs.pop);
+      preview(frac);
     };
     const commit = (frac: number) => {
       haptics.select();
@@ -775,18 +765,20 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
       seek(target);
       // Land the UI on the release point NOW — don't wait for the 1s tick
       // and don't trust the last onUpdate position.
-      scrubSV.value = frac;
+      // eslint-disable-next-line react-hooks/immutability
+      scrubbingSV.value = false;
       // eslint-disable-next-line react-hooks/immutability
       progressSV.value = frac;
       scrubCommittedSV.value = true;
-      setScrubFrac(frac);
+      thumbScale.value = withSpring(1, springs.press);
+      setPreviewTime(null);
       setSeekTarget(target);
     };
     return Gesture.Pan()
       .activeOffsetX([-6, 6])
       .failOffsetY([-12, 12])
       .onBegin((e) => {
-        if (duration > 0) preview(fracFromX(e.x));
+        if (duration > 0) begin(fracFromX(e.x));
       })
       .onUpdate((e) => {
         if (duration > 0) preview(fracFromX(e.x));
@@ -797,15 +789,21 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
       .onFinalize(() => {
         if (scrubCommittedSV.value) {
           scrubCommittedSV.value = false;
-        } else {
-          setSeekTarget(null);
-          setScrubFrac(null);
+          return;
         }
+        setSeekTarget(null);
+        setPreviewTime(null);
+        // eslint-disable-next-line react-hooks/immutability
+        scrubbingSV.value = false;
+        const frac = duration > 0 ? Math.min(Math.max(currentTime / duration, 0), 1) : 0;
+        // eslint-disable-next-line react-hooks/immutability
+        progressSV.value = withTiming(frac, { duration: motion.fast, easing: Easing.linear });
+        thumbScale.value = withSpring(1, springs.press);
       })
       .runOnJS(true);
-    // setState fns + shared values are stable — intentionally omitted.
+    // Shared values and setState fns are stable — intentionally omitted.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [barWidth, duration, seek]);
+  }, [barWidth, currentTime, duration, seek]);
 
   // Swipe artwork sideways to skip
   const artPanGesture = useMemo(
@@ -850,17 +848,6 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
       transform: [{ translateY: dismissY.value - up }, { scale: 1 - progress * 0.06 }],
     };
   }, [height]);
-  // The queue doorway lifts and dissolves with the finger, mirroring the
-  // mini-player's hand-off into the player. Only the bar animates — the page
-  // stays put, so the bar reads as the element being pulled up into the queue.
-  const queueBarStyle = useAnimatedStyle(() => {
-    'worklet';
-    const lifted = Math.min(Math.max(queueBarY.value, 0), QUEUE_BAR_FADE);
-    return {
-      opacity: 1 - lifted / QUEUE_BAR_FADE,
-      transform: [{ translateY: -lifted }],
-    };
-  });
   const artStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: artX.value }],
   }));
@@ -873,24 +860,37 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
   const repeatPopStyle = useAnimatedStyle(() => ({
     transform: [{ scale: repeatPop.value }],
   }));
-  // While a preview is showing (finger down OR committed seek still
-  // landing), the fill follows it — never the stale live value.
-  const fillStyle = useAnimatedStyle(
-    () => {
-      const frac = scrubFrac !== null ? scrubSV.value : progressSV.value;
-      return { width: `${frac * 100}%` };
-    },
-    [scrubFrac],
-  );
+  // Preview, hold and live progress all write the same shared value, so the
+  // fill never needs a React frame or a stale-state branch.
+  const fillStyle = useAnimatedStyle(() => ({ width: `${progressSV.value * 100}%` }));
+  // Playhead thumb — a small disc riding the fill edge so the waveform has a
+  // visible position handle, not just a colour change. It springs larger while
+  // a finger owns the scrubber to read as a grabbed handle.
+  const thumbStyle = useAnimatedStyle(() => ({
+    opacity: barWidth > 0 ? 1 : 0,
+    transform: [
+      { translateX: progressSV.value * barWidth - 6 },
+      { scale: thumbScale.value },
+    ],
+  }));
+  // Buffering ring — a soft halo that pulses around the playhead while the
+  // stream is still fetching. Fades out to nothing when playback is ready.
+  const bufferRingStyle = useAnimatedStyle(() => ({
+    opacity: (barWidth > 0 ? 1 : 0) * bufferPulse.value,
+    transform: [
+      { translateX: progressSV.value * barWidth - 12 },
+      { scale: 1 + bufferPulse.value * 0.6 },
+    ],
+  }));
 
   const bars = useMemo(() => (trackId ? seededBars(trackId) : []), [trackId]);
-  const elapsed = scrubFrac !== null ? scrubFrac * duration : currentTime;
+  const elapsed = previewTime ?? (seekTarget !== null ? seekTarget : currentTime);
   const showSpinner = phase === 'loading' || (buffering && !playing);
 
   if (!track) {
     return (
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-        <LinearGradient colors={pageGradient} style={StyleSheet.absoluteFill} />
+        <PlayerBackdrop cover={themeMode === 'auto'} active={backdropActive} />
         <View style={styles.header}>
           <PressableScale
             onPress={closePlayer}
@@ -912,7 +912,7 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
         <View style={styles.emptyWrap}>
           <View style={styles.emptyDisc}>
             <LinearGradient
-              colors={['rgba(255, 255, 255, 0.10)', tc.fade.white]}
+              colors={[tc.glassWeak, tc.fade.white]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={StyleSheet.absoluteFill}
@@ -924,7 +924,7 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
               <SymbolView
                 name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
                 size={28}
-                tintColor={tc.accentInk}
+                tintColor={tc.onAccent}
               />
             </View>
           </View>
@@ -955,8 +955,11 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
             expansion overlay carries this same component as the hand-off
             skeleton, which is why card → page reads as one page arriving. */}
         <PlayerShell />
-        <LinearGradient colors={pageGradient} style={StyleSheet.absoluteFill} />
-        <LinearGradient colors={bottomScrim} style={StyleSheet.absoluteFill} pointerEvents="none" />
+        <PlayerBackdrop
+          artwork={track.artwork}
+          cover={themeMode === 'auto'}
+          active={backdropActive}
+        />
 
       <GestureDetector gesture={closeDownGesture}>
       <Animated.View style={[styles.flex, pageStyle]}>
@@ -1071,17 +1074,18 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
             bounces={false}
-            // Lyrics mode: the page itself never scrolls (the box is capped
-            // to its slot), so the inner lyric list owns vertical drags
-            // instead of fighting the page ScrollView for the gesture.
-            scrollEnabled={!lyricsOpen}>
+            // Mode boxes: the page itself never scrolls while the lyrics or
+            // queue panel is up (the box is capped to its slot), so the inner
+            // list owns vertical drags instead of fighting the page
+            // ScrollView for the gesture.
+            scrollEnabled={!lyricsOpen && !queueOpen}>
 
-          {/* Artwork + metadata — or, in lyrics mode, the lyrics box. The box
-              fills the same slot edge-to-edge (matching the deck card's
-              radius and glass surface below it), so the transport does not
-              move and the page keeps its default background. The lyrics
-              panel mounts inside it, keyed by track so a song change
-              remounts it: offset, follow mode and measured lines reset. */}
+          {/* Artwork + metadata — or, in lyrics/queue mode, the panel box.
+              The box fills the same slot edge-to-edge (matching the deck
+              card's radius and glass surface below it), so the transport does
+              not move and the page keeps its default background. The lyrics
+              panel mounts inside it, keyed by track so a song change remounts
+              it: offset, follow mode and measured lines reset. */}
           <View
             style={styles.content}
             onLayout={(event) => {
@@ -1089,23 +1093,36 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
               setSlotHeight((prev) => (prev !== null && Math.abs(prev - h) < 2 ? prev : h));
             }}>
             {lyricsOpen ? (
-              <View
+              <Animated.View
+                entering={reducedMotion ? undefined : FadeInDown.duration(motion.base)}
                 style={[
-                  styles.lyricsBox,
+                  styles.modeBox,
                   {
                     // Hard pixel cap. In the bounded layout flex already
                     // resolves the box to exactly this size; the cap only
                     // kicks in while the page ScrollView would otherwise
-                    // measure the lyric list unbounded and blow it up.
+                    // measure the inner list unbounded and blow it up.
                     maxHeight: (slotHeight ?? height * 0.5) - spacing.sm * 2,
                   },
                 ]}>
                 <LyricsPanel key={track ? `${track.source}:${track.id}` : 'none'} />
-              </View>
+              </Animated.View>
+            ) : queueOpen ? (
+              <Animated.View
+                entering={reducedMotion ? undefined : FadeInDown.duration(motion.base)}
+                style={[
+                  styles.modeBox,
+                  { maxHeight: (slotHeight ?? height * 0.5) - spacing.sm * 2 },
+                ]}>
+                <QueuePanel onAtTopChange={setQueueAtTop} />
+              </Animated.View>
             ) : (
               <>
             <GestureDetector gesture={artPanGesture}>
-              <Animated.View entering={ZoomIn.springify().damping(16).mass(0.7)}>
+              <Animated.View
+                entering={
+                  reducedMotion ? undefined : ZoomIn.springify().damping(16).mass(0.7)
+                }>
                 <View style={styles.artStack}>
                 <Animated.View
                   style={[styles.artWrap, { width: artworkSize, height: artworkSize }, artStyle]}>
@@ -1132,7 +1149,7 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
                   {/* Diagonal sheen: a single translucent gradient over the
                       top half, the way a printed sleeve catches light. */}
                   <LinearGradient
-                    colors={['rgba(255, 255, 255, 0.16)', tc.fade.white]}
+                    colors={[tc.glass, tc.fade.white]}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 0.7, y: 1 }}
                     style={styles.artSheen}
@@ -1171,7 +1188,9 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
             {/* Track Metadata & YouTube Stats Chip */}
             <Animated.View
               key={track.id}
-              entering={FadeInDown.delay(80).duration(motion.entrance)}
+              entering={
+                reducedMotion ? undefined : FadeInDown.delay(80).duration(motion.entrance)
+              }
               style={styles.meta}
               accessibilityLiveRegion="polite">
               <Text numberOfLines={2} style={styles.title} accessibilityRole="header">
@@ -1298,6 +1317,8 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
                 <Animated.View style={[styles.waveFillLayer, fillStyle]} pointerEvents="none">
                   <WaveBars bars={bars} fill width={barWidth} />
                 </Animated.View>
+                <Animated.View style={[styles.waveThumbRing, bufferRingStyle]} pointerEvents="none" />
+                <Animated.View style={[styles.waveThumb, thumbStyle]} pointerEvents="none" />
               </View>
             </GestureDetector>
             <View style={styles.timeRow}>
@@ -1306,11 +1327,15 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
             </View>
           </View>
 
-          {/* Transport — one row, seven controls. The ±10s actions live here
-              instead of in a second pill row, so the deck reads as one
-              instrument rather than a stack of unrelated buttons. */}
+          {/* Transport — the five standard controls, one visual tier each:
+              quiet toggles, solid skip, filled play. ±10s stays available as
+              the scrubber's accessibility actions; keeping those on-screen
+              as well forced seven targets into one row and none of them could
+              hold a comfortable size on a narrow phone. */}
           <Animated.View
-            entering={FadeInDown.delay(140).duration(motion.entrance)}
+            entering={
+              reducedMotion ? undefined : FadeInDown.delay(140).duration(motion.entrance)
+            }
             style={styles.controls}>
             <PressableScale
               onPress={() => {
@@ -1326,25 +1351,10 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
               <Animated.View style={shufflePopStyle}>
                 <SymbolView
                   name={{ ios: 'shuffle', android: 'shuffle', web: 'shuffle' }}
-                  size={18}
+                  size={icon.md}
                   tintColor={shuffle ? tc.accent : tc.textSecondary}
                 />
               </Animated.View>
-            </PressableScale>
-
-            <PressableScale
-              onPress={() => skipBy(-10)}
-              haptic={false}
-              hitSlop={8}
-              style={styles.controlGhost}
-              accessibilityRole="button"
-              accessibilityLabel="Back 10 seconds"
-              accessibilityHint="Double tap to skip back 10 seconds">
-              <SymbolView
-                name={{ ios: 'gobackward.10', android: 'replay_10', web: 'replay_10' }}
-                size={22}
-                tintColor={tc.textSecondary}
-              />
             </PressableScale>
 
             <PressableScale
@@ -1359,7 +1369,7 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
               accessibilityLabel="Previous song">
               <SymbolView
                 name={{ ios: 'backward.fill', android: 'skip_previous', web: 'skip_previous' }}
-                size={28}
+                size={icon.xl}
                 tintColor={tc.text}
               />
             </PressableScale>
@@ -1375,11 +1385,13 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
                 accessibilityRole="button"
                 accessibilityLabel={playing ? 'Pause' : error ? 'Retry' : 'Play'}>
                 {showSpinner ? (
-                  <ActivityIndicator size="large" color={tc.accentInk} />
+                  <ActivityIndicator size="large" color={tc.onAccent} />
                 ) : (
                   <Animated.View
                     key={error ? 'retry' : playing ? 'pause' : 'play'}
-                    entering={ZoomIn.springify().damping(14).mass(0.6)}>
+                    entering={
+                      reducedMotion ? undefined : ZoomIn.springify().damping(14).mass(0.6)
+                    }>
                     <SymbolView
                       name={
                         error
@@ -1388,8 +1400,8 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
                             ? { ios: 'pause.fill', android: 'pause', web: 'pause' }
                             : { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }
                       }
-                      size={32}
-                      tintColor={tc.accentInk}
+                      size={icon.xl}
+                      tintColor={tc.onAccent}
                     />
                   </Animated.View>
                 )}
@@ -1408,23 +1420,8 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
               accessibilityLabel="Next song">
               <SymbolView
                 name={{ ios: 'forward.fill', android: 'skip_next', web: 'skip_next' }}
-                size={28}
+                size={icon.xl}
                 tintColor={tc.text}
-              />
-            </PressableScale>
-
-            <PressableScale
-              onPress={() => skipBy(10)}
-              haptic={false}
-              hitSlop={8}
-              style={styles.controlGhost}
-              accessibilityRole="button"
-              accessibilityLabel="Forward 10 seconds"
-              accessibilityHint="Double tap to skip forward 10 seconds">
-              <SymbolView
-                name={{ ios: 'goforward.10', android: 'forward_10', web: 'forward_10' }}
-                size={22}
-                tintColor={tc.textSecondary}
               />
             </PressableScale>
 
@@ -1448,7 +1445,7 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
                       ? { ios: 'repeat.1', android: 'repeat_one', web: 'repeat_one' }
                       : { ios: 'repeat', android: 'repeat', web: 'repeat' }
                   }
-                  size={18}
+                  size={icon.md}
                   tintColor={repeat === 'off' ? tc.textSecondary : tc.accent}
                 />
               </Animated.View>
@@ -1459,11 +1456,9 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
               the three secondary actions into one tactile object instead of
               another full-width row competing with the transport. */}
           <Animated.View
-            entering={FadeInDown.delay(40).duration(motion.entrance)}
+            entering={reducedMotion ? undefined : FadeInDown.delay(40).duration(motion.entrance)}
             style={styles.actionsBar}>
             <DownloadButton track={track} size={36} label="Save" />
-
-            <View style={styles.actionPillDivider} />
 
             <PressableScale
               onPress={() => {
@@ -1476,22 +1471,31 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
               accessibilityLabel={`Add ${track.title} to a playlist`}>
               <SymbolView
                 name={{ ios: 'plus.circle', android: 'add_circle', web: 'add_circle' }}
-                size={22}
+                size={icon.md}
                 tintColor={tc.textSecondary}
               />
               <Text style={styles.actionPillText}>Playlist</Text>
             </PressableScale>
 
-            <View style={styles.actionPillDivider} />
+            <PressableScale
+              onPress={toggleQueue}
+              hitSlop={8}
+              style={styles.actionPillItem}
+              accessibilityRole="button"
+              accessibilityLabel={`Queue for ${track.title}`}
+              accessibilityState={{ selected: queueOpen }}>
+              <SymbolView
+                name={{ ios: 'list.bullet', android: 'queue_music', web: 'queue_music' }}
+                size={icon.md}
+                tintColor={queueOpen ? tc.accent : tc.textSecondary}
+              />
+              <Text style={[styles.actionPillText, queueOpen && styles.actionPillTextActive]}>
+                Queue
+              </Text>
+            </PressableScale>
 
             <PressableScale
-              onPress={() => {
-                // Toggles lyrics mode: the artwork/metadata block (image,
-                // title, artist, album, views chip) hides; the transport and
-                // the rest of the page stay untouched. Tap again to restore.
-                haptics.medium();
-                setLyricsOpen((open) => !open);
-              }}
+              onPress={toggleLyrics}
               hitSlop={8}
               style={styles.actionPillItem}
               accessibilityRole="button"
@@ -1499,89 +1503,18 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
               accessibilityState={{ selected: lyricsOpen }}>
               <SymbolView
                 name={{ ios: 'text.quote', android: 'lyrics', web: 'lyrics' }}
-                size={22}
+                size={icon.md}
                 tintColor={lyricsOpen ? tc.accent : tc.textSecondary}
               />
               <Text style={[styles.actionPillText, lyricsOpen && styles.actionPillTextActive]}>
                 Lyrics
               </Text>
             </PressableScale>
-
-            <View style={styles.actionPillDivider} />
-
-            <PressableScale
-              onPress={() => {
-                haptics.medium();
-                setSpeedSheetVisible(true);
-              }}
-              hitSlop={8}
-              style={styles.speedChip}
-              accessibilityRole="button"
-              accessibilityLabel={`Playback speed, ${describePlaybackRate(playbackRate)}`}
-              accessibilityHint="Opens playback speed options">
-              <Text style={styles.speedChipText}>{formatPlaybackRate(playbackRate)}</Text>
-            </PressableScale>
           </Animated.View>
           </View>
           </GestureDetector>
 
           </ScrollView>
-          </GestureDetector>
-
-          {/* Slim queue doorway — fixed below the scroll area so it is always
-              reachable, even when the body overflows. Tap or swipe up; the
-              swipe lifts and dissolves the bar on its way to the queue. */}
-          <GestureDetector gesture={queueBarGesture}>
-          <Animated.View style={queueBarStyle}>
-          <PressableScale
-            onPress={openQueuePage}
-            haptic={false}
-            hitSlop={8}
-            style={styles.queueBar}
-            accessibilityRole="button"
-            accessibilityLabel={
-              upcomingCount > 0
-                ? `Open queue, ${upcomingCount} ${upcomingCount === 1 ? 'track' : 'tracks'} coming up`
-                : 'Open queue'
-            }>
-            <View style={styles.queueHead}>
-              {upNext?.artwork ? (
-                <VisibleArtworkImage
-                  uri={upNext.artwork}
-                  style={styles.queueArt}
-                  contentFit="cover"
-                  cachePolicy="disk"
-                />
-              ) : (
-                <View style={[styles.queueArt, styles.queueArtFallback]}>
-                  <SymbolView
-                    name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
-                    size={16}
-                    tintColor={tc.textSecondary}
-                  />
-                </View>
-              )}
-              <View style={styles.queueInfo}>
-                <Text style={styles.queueTitle}>UP NEXT</Text>
-                <Text numberOfLines={1} style={styles.queueTrack}>
-                  {upNext ? upNext.title : 'Queue is empty'}
-                </Text>
-              </View>
-            </View>
-            <View style={styles.queueEnd}>
-              {upcomingCount > 0 && (
-                <View style={styles.queueCountBadge}>
-                  <Text style={styles.queueCount}>{upcomingCount}</Text>
-                </View>
-              )}
-              <SymbolView
-                name={{ ios: 'chevron.up', android: 'expand_less', web: 'expand_less' }}
-                size={16}
-                tintColor={tc.textSecondary}
-              />
-            </View>
-          </PressableScale>
-          </Animated.View>
           </GestureDetector>
         </Animated.View>
         </GestureDetector>
@@ -1592,22 +1525,54 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
         <View style={styles.moreHead}>
           <SymbolView
             name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
-            size={20}
+            size={icon.md}
             tintColor={tc.accent}
           />
           <Text style={styles.moreTitle} accessibilityRole="header">
             More
           </Text>
         </View>
-        <Text numberOfLines={1} style={styles.moreSubtitle}>
-          {track.title} — {track.artist}
-        </Text>
+        <LinearGradient
+          colors={pageGradient}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.moreTrack}>
+          {track.artwork ? (
+            <Image
+              source={{ uri: track.artwork }}
+              style={styles.moreArt}
+              contentFit="cover"
+              cachePolicy="disk"
+              transition={150}
+            />
+          ) : (
+            <View style={[styles.moreArt, styles.moreArtFallback]}>
+              <SymbolView
+                name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
+                size={icon.md}
+                tintColor={tc.textSecondary}
+              />
+            </View>
+          )}
+          <View style={styles.moreTrackText}>
+            <Text numberOfLines={1} style={styles.moreTrackTitle}>
+              {track.title}
+            </Text>
+            <Text numberOfLines={1} style={styles.moreTrackArtist}>
+              {track.artist}
+            </Text>
+          </View>
+        </LinearGradient>
 
         <ScrollView
-          style={[styles.moreScroll, { maxHeight: Math.max(240, height * 0.6) }]}
+          // The sheet's numeric/percentage maxHeight is the only cap. Letting
+          // this flex-shrink inside it keeps tall detail rows scrollable on
+          // short screens without a second, magic 60%-of-window ceiling.
+          style={styles.moreScroll}
           contentContainerStyle={styles.moreScrollContent}
           showsVerticalScrollIndicator={false}
           bounces={false}>
+          <Text style={styles.moreSectionLabel}>Share &amp; info</Text>
           <View style={styles.moreActions}>
             <PressableScale
               onPress={() => {
@@ -1620,7 +1585,7 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
               <View style={styles.sheetActionIcon}>
                 <SymbolView
                   name={{ ios: 'square.and.arrow.up', android: 'share', web: 'share' }}
-                  size={18}
+                  size={icon.md}
                   tintColor={tc.accent}
                 />
               </View>
@@ -1639,7 +1604,7 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
                 <View style={styles.sheetActionIcon}>
                   <SymbolView
                     name={{ ios: 'link', android: 'link', web: 'link' }}
-                    size={18}
+                    size={icon.md}
                     tintColor={tc.accent}
                   />
                 </View>
@@ -1662,7 +1627,7 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
               <View style={styles.sheetActionIcon}>
                 <SymbolView
                   name={{ ios: 'info.circle', android: 'info', web: 'info' }}
-                  size={18}
+                  size={icon.md}
                   tintColor={tc.accent}
                 />
               </View>
@@ -1673,7 +1638,7 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
                     ? { ios: 'chevron.up', android: 'expand_less', web: 'expand_less' }
                     : { ios: 'chevron.down', android: 'expand_more', web: 'expand_more' }
                 }
-                size={16}
+                size={icon.sm}
                 tintColor={tc.textSecondary}
               />
             </PressableScale>
@@ -1696,6 +1661,29 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
             ) : null}
           </View>
 
+          <Text style={styles.moreSectionLabel}>Playback</Text>
+          <View style={styles.moreActions}>
+            <PressableScale
+              onPress={() => {
+                haptics.select();
+                setSpeedSheetVisible(true);
+              }}
+              style={styles.sheetAction}
+              accessibilityRole="button"
+              accessibilityLabel={`Playback speed, ${describePlaybackRate(playbackRate)}`}
+              accessibilityHint="Opens playback speed options">
+              <View style={styles.sheetActionIcon}>
+                <SymbolView
+                  name={{ ios: 'speedometer', android: 'speed', web: 'speed' }}
+                  size={icon.md}
+                  tintColor={tc.accent}
+                />
+              </View>
+              <Text style={styles.sheetActionLabel}>Playback speed</Text>
+              <Text style={styles.sheetActionValue}>{formatPlaybackRate(playbackRate)}</Text>
+            </PressableScale>
+          </View>
+
           <View style={styles.volumePanel}>
             <View style={styles.volumeHead}>
               <PressableScale
@@ -1713,7 +1701,7 @@ const bottomScrim: [string, string] = [tc.fade.scrim, tc.scrim];
                       ? { ios: 'speaker.wave.2.fill', android: 'volume_up', web: 'volume_up' }
                       : { ios: 'speaker.slash.fill', android: 'volume_off', web: 'volume_off' }
                   }
-                  size={20}
+                  size={icon.md}
                   tintColor={volume > 0 ? tc.text : tc.textSecondary}
                 />
               </PressableScale>
@@ -1778,21 +1766,6 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   flex: {
     flex: 1,
   },
-  // Center host for the low-res backdrop.
-  bgArtHost: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  // Sized inline at a third of the screen, then scaled 3× — with the extra
-  // 1.2 overscale past the blur's soft edges so no sharp rim ever shows.
-  bgArt: {
-    transform: [{ scale: 3.6 }],
-  },
   dragHandleZone: {
     alignItems: 'center',
     paddingTop: spacing.sm,
@@ -1802,7 +1775,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     width: 36,
     height: 5,
     borderRadius: 2.5,
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface2,
   },
   header: {
     flexDirection: 'row',
@@ -1875,10 +1848,10 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingTop: spacing.sm,
     gap: spacing.md,
   },
-  // Lyrics-mode container. Same surface and radius as the deck card below,
-  // so the two read as one console: a glass box with a hairline border that
-  // fills the slot the artwork left. The lyrics panel mounts inside it.
-  lyricsBox: {
+  // Mode-box container, shared by the lyrics and queue panels. Same surface
+  // and radius as the deck card below, so the two read as one console: a glass
+  // box with a hairline border that fills the slot the artwork left.
+  modeBox: {
     flex: 1,
     alignSelf: 'stretch',
     borderRadius: radius.xl,
@@ -1945,7 +1918,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   art: {
     width: '100%',
     height: '100%',
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
   },
   /** Trims the 12.5% black bars baked into YouTube's 4:3 thumbnails. */
   artCrop: {
@@ -1972,7 +1945,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   likeButtonFavorited: {
     borderColor: c.accent,
-    backgroundColor: c.accentInk,
+    backgroundColor: c.onAccent,
   },
   meta: {
     alignItems: 'center',
@@ -1985,11 +1958,17 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     ...type.displayLg,
     color: c.text,
     textAlign: 'center',
+    textShadowColor: c.scrim,
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 10,
   },
   artist: {
     ...type.body,
     color: c.textSecondary,
     textAlign: 'center',
+    textShadowColor: c.scrim,
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 5,
   },
   artistLink: {
     alignSelf: 'center',
@@ -2091,6 +2070,30 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     bottom: 0,
     overflow: 'hidden',
   },
+  waveThumb: {
+    position: 'absolute',
+    top: 14,
+    left: 0,
+    width: 12,
+    height: 12,
+    borderRadius: radius.pill,
+    backgroundColor: c.accent,
+    borderWidth: 2,
+    borderColor: c.bg,
+  },
+  // Buffering halo around the playhead. Sized so it stays concentric with the
+  // 12px thumb (both offset so their centres land on the progress position).
+  waveThumbRing: {
+    position: 'absolute',
+    top: 8,
+    left: 0,
+    width: 24,
+    height: 24,
+    borderRadius: radius.pill,
+    borderWidth: 2,
+    borderColor: c.accent,
+    backgroundColor: c.accentFaint,
+  },
   timeRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -2105,16 +2108,15 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   controls: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.md,
+    justifyContent: 'space-between',
     width: '100%',
     paddingHorizontal: spacing.lg,
     marginTop: spacing.md,
     marginBottom: spacing.sm,
   },
   controlGhost: {
-    width: 36,
-    height: 40,
+    width: control.md,
+    height: control.md,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.pill,
@@ -2123,8 +2125,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     backgroundColor: c.accentSoft,
   },
   controlSide: {
-    width: 46,
-    height: 52,
+    width: control.md,
+    height: control.touch,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2136,8 +2138,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     backgroundColor: c.accentFaint,
   },
   playButton: {
-    width: 68,
-    height: 68,
+    width: control.xl,
+    height: control.xl,
     borderRadius: radius.pill,
     backgroundColor: c.accent,
     alignItems: 'center',
@@ -2146,7 +2148,10 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   actionsBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-around',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    rowGap: spacing.xs,
+    columnGap: spacing.xs,
     marginTop: spacing.sm,
     marginHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
@@ -2157,16 +2162,11 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     borderColor: c.hairlineSoft,
   },
   actionPillItem: {
+    minHeight: control.touch,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
     paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
-  },
-  actionPillDivider: {
-    width: 1,
-    height: 18,
-    backgroundColor: c.hairlineSoft,
   },
   actionPillText: {
     ...type.label,
@@ -2175,21 +2175,12 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   actionPillTextActive: {
     color: c.accent,
   },
-  speedChip: {
-    minWidth: 44,
-    height: 30,
-    paddingHorizontal: spacing.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.pill,
-    backgroundColor: c.accentSoft,
-    borderWidth: 1,
-    borderColor: c.accentBorder,
-  },
-  speedChipText: {
+  moreSectionLabel: {
     ...type.label,
-    color: c.accent,
-    fontVariant: ['tabular-nums'],
+    color: c.textSecondary,
+    textTransform: 'uppercase',
+    marginTop: spacing.xs,
+    paddingHorizontal: spacing.xs,
   },
   moreHead: {
     flexDirection: 'row',
@@ -2201,7 +2192,35 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     color: c.text,
     flex: 1,
   },
-  moreSubtitle: {
+  moreTrack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.sm,
+    borderRadius: radius.md2,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+  },
+  moreArt: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.sm,
+    backgroundColor: c.surface3,
+  },
+  moreArtFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  moreTrackText: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  moreTrackTitle: {
+    ...type.bodySemiBold,
+    color: c.text,
+  },
+  moreTrackArtist: {
     ...type.bodySm,
     color: c.textSecondary,
   },
@@ -2220,31 +2239,38 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    minHeight: 48,
+    minHeight: 52,
     paddingHorizontal: spacing.md,
-    borderRadius: radius.sm,
-    backgroundColor: c.glass,
+    borderRadius: radius.md2,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
   sheetActionIcon: {
-    width: 30,
-    height: 30,
+    width: 32,
+    height: 32,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: c.accentSoft,
+    backgroundColor: c.accentFaint,
+    borderWidth: 1,
+    borderColor: c.accentLine,
   },
   sheetActionLabel: {
     ...type.bodyMedium,
     color: c.text,
     flex: 1,
   },
+  sheetActionValue: {
+    ...type.bodyMedium,
+    color: c.accent,
+    fontVariant: ['tabular-nums'],
+  },
   detailsPanel: {
-    borderRadius: radius.sm,
+    borderRadius: radius.md2,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
-    backgroundColor: c.glass,
+    backgroundColor: c.surface1,
     paddingHorizontal: spacing.md,
   },
   detailRow: {
@@ -2270,9 +2296,9 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     textAlign: 'right',
   },
   volumePanel: {
-    padding: spacing.sm,
-    borderRadius: radius.sm,
-    backgroundColor: c.glass,
+    padding: spacing.md,
+    borderRadius: radius.md2,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     gap: spacing.sm,
@@ -2288,7 +2314,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.pill,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -2322,68 +2348,6 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     height: '100%',
     borderRadius: radius.progress,
     backgroundColor: c.accent,
-  },
-  queueBar: {
-    width: '100%',
-    minHeight: 72,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    // Continues the deck's material to the screen edge, under a hairline, so
-    // the two read as one console.
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: c.hairlineSoft,
-    backgroundColor: c.glass,
-  },
-  queueHead: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    minWidth: 0,
-  },
-  queueArt: {
-    width: 42,
-    height: 42,
-    borderRadius: radius.sm,
-    backgroundColor: c.surface,
-  },
-  queueArtFallback: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  queueInfo: {
-    flex: 1,
-    gap: 1,
-    minWidth: 0,
-  },
-  queueTrack: {
-    ...type.bodySemiBold,
-    color: c.text,
-  },
-  queueEnd: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  queueTitle: {
-    ...type.overline,
-    color: c.textSecondary,
-  },
-  queueCountBadge: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: radius.pill,
-    backgroundColor: c.accentSoft,
-    borderWidth: 1,
-    borderColor: c.accentBorder,
-  },
-  queueCount: {
-    ...type.micro,
-    color: c.accent,
-    fontVariant: ['tabular-nums'],
   },
   emptyWrap: {
     flex: 1,

@@ -1,9 +1,9 @@
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { Fragment, useRef, useState } from 'react';
 import { Dimensions, Modal, Pressable, StyleSheet, Text, View, type ViewInstance } from 'react-native';
-import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
+import Animated, { FadeInDown, FadeInUp, useReducedMotion } from 'react-native-reanimated';
 
-import { fonts, motion, radius, shadow, spacing, type } from '@/constants/tokens';
+import { control, fonts, motion, radius, shadow, spacing, type } from '@/constants/tokens';
 import { PressableScale } from '@/components/pressable-scale';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
@@ -47,7 +47,7 @@ type MenuGroup = {
 const MENU_WIDTH = 200;
 /** Wider only when an option adds a description or section header. */
 const MENU_WIDTH_DETAILED = 264;
-const MENU_ITEM_HEIGHT = 46;
+const MENU_ITEM_HEIGHT = control.touch;
 /** Description rows get room for two lines without shrinking the touch target. */
 const MENU_ITEM_DESCRIPTION_HEIGHT = 56;
 const SECTION_HEADER_HEIGHT = 26;
@@ -111,6 +111,7 @@ export function TrackMenuButton({
 }: TrackMenuButtonProps) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
+  const reduceMotion = useReducedMotion();
   const anchorRef = useRef<ViewInstance>(null);
   const [position, setPosition] = useState<{ left: number; top: number; openedBelow: boolean } | null>(
     null,
@@ -163,11 +164,21 @@ export function TrackMenuButton({
         </PressableScale>
       </View>
 
-      <Modal visible={position !== null} transparent animationType="fade" onRequestClose={close}>
+      <Modal
+        visible={position !== null}
+        transparent
+        // Back dismisses the modal through onRequestClose; reduced motion gets
+        // no native fade at all, and the menu itself skips its slide-in.
+        animationType={reduceMotion ? 'none' : 'fade'}
+        onRequestClose={close}>
         <Pressable style={styles.backdrop} onPress={close} accessibilityLabel="Dismiss menu">
           {position && (
             <Animated.View
-              entering={(position.openedBelow ? FadeInDown : FadeInUp).duration(motion.micro)}
+              entering={
+                reduceMotion
+                  ? undefined
+                  : (position.openedBelow ? FadeInDown : FadeInUp).duration(motion.micro)
+              }
               style={[styles.menu, { left: position.left, top: position.top, width: menuWidth }]}
               accessibilityRole="menu">
               {groups.map((group, groupIndex) => (
@@ -186,6 +197,7 @@ export function TrackMenuButton({
                           close();
                           option.onSelect();
                         }}
+                        haptic
                         style={[
                           styles.item,
                           description ? styles.itemWithDescription : null,
@@ -234,8 +246,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
   },
   button: {
-    width: 36,
-    height: 44,
+    width: control.touch,
+    height: control.touch,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.sm,
@@ -248,7 +260,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     position: 'absolute',
     paddingVertical: spacing.xs / 2,
     borderRadius: radius.sm,
-    backgroundColor: c.glassStrong,
+    backgroundColor: c.surface3,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     ...shadow.floating,

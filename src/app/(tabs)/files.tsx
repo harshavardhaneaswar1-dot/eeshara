@@ -16,7 +16,8 @@ import { FilesTab, type FileSort } from '@/components/files/files-tab';
 import { PressableScale } from '@/components/pressable-scale';
 import { TabScreen } from '@/components/tabs/tab-screen';
 import { useToast } from '@/components/toast';
-import { control, fonts, layout, radius, spacing, type } from '@/constants/tokens';
+import { SearchField } from '@/components/ui';
+import { control, layout, radius, spacing, type } from '@/constants/tokens';
 import { useFileGroups, type FileGroup } from '@/state/file-groups';
 import {
   deleteDeviceFile,
@@ -91,7 +92,6 @@ const FOLDER_PLUS_ICON: IconName = {
 const CREATE_ICON: IconName = { ios: 'plus.circle.fill', android: 'add_circle', web: 'add_circle' };
 const DELETE_ICON: IconName = { ios: 'trash.fill', android: 'delete', web: 'delete' };
 const SEARCH_ICON: IconName = { ios: 'magnifyingglass', android: 'search', web: 'search' };
-const CLEAR_ICON: IconName = { ios: 'xmark.circle.fill', android: 'close', web: 'close' };
 
 function SheetHeader({
   title,
@@ -321,7 +321,6 @@ export default function FilesRoute() {
   const [mode, setMode] = useState<SheetMode>('menu');
   const [sort, setSort] = useState<FileSort>('newest');
   const [query, setQuery] = useState('');
-  const [searchFocused, setSearchFocused] = useState(false);
   const [knownFiles, setKnownFiles] = useState<RecentFile[]>([]);
   const [activeFile, setActiveFile] = useState<RecentFile | null>(null);
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null);
@@ -358,7 +357,6 @@ export default function FilesRoute() {
   const exitSearch = () => {
     setSearchMode(false);
     setSearchQuery('');
-    setSearchFocused(false);
     Keyboard.dismiss();
   };
 
@@ -476,39 +474,12 @@ export default function FilesRoute() {
     <>
       <SheetHeader title="Files" caption="Search files and groups." />
 
-      <View style={[styles.searchField, searchFocused && styles.searchFieldFocused]}>
-        <SymbolView
-          name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
-          size={16}
-          tintColor={tc.textSecondary}
-        />
-        <TextInput
-          style={styles.searchInput}
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Search files and groups"
-          placeholderTextColor={tc.textSecondary}
-          accessibilityLabel="Search files and groups"
-          autoCorrect={false}
-          autoCapitalize="none"
-          returnKeyType="search"
-          onFocus={() => setSearchFocused(true)}
-          onBlur={() => setSearchFocused(false)}
-        />
-        {query.length > 0 ? (
-          <PressableScale
-            onPress={() => setQuery('')}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Clear search text">
-            <SymbolView
-              name={{ ios: 'xmark.circle.fill', android: 'close', web: 'close' }}
-              size={18}
-              tintColor={tc.textSecondary}
-            />
-          </PressableScale>
-        ) : null}
-      </View>
+      <SearchField
+        value={query}
+        onChangeText={setQuery}
+        placeholder="Search files and groups"
+        accessibilityLabel="Search files and groups"
+      />
 
       {searching ? (
         <ScrollView
@@ -606,7 +577,7 @@ export default function FilesRoute() {
             </View>
             <View style={styles.rowText}>
               <Text style={styles.groupName}>Sample files</Text>
-              <Text style={styles.groupMeta}>Test custom viewers in Expo Go</Text>
+              <Text style={styles.groupMeta}>Try the built-in document samples</Text>
             </View>
             <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} size={16} tintColor={tc.textSecondary} />
           </PressableScale>
@@ -637,7 +608,7 @@ export default function FilesRoute() {
             <View style={styles.tipCard}>
               <SymbolView name={FOLDER_ICON} size={18} tintColor={tc.accent} />
               <Text style={styles.tipText}>
-                Hold any file for 0.5 seconds to see its details and add it to a group.
+                Open a file&apos;s details to see its information and add it to a group.
               </Text>
             </View>
           )}
@@ -888,42 +859,27 @@ export default function FilesRoute() {
         compactHeader={searchMode}
         header={
           searchMode ? (
-            <View style={[styles.searchField, searchFocused && styles.searchFieldFocused]}>
-              <PressableScale
-                onPress={exitSearch}
-                hitSlop={10}
-                accessibilityRole="button"
-                accessibilityLabel="Close search">
-                <SymbolView
-                  name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
-                  size={18}
-                  tintColor={tc.text}
-                />
-              </PressableScale>
-              <TextInput
-                style={styles.searchInput}
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder="Search files and groups"
-                placeholderTextColor={tc.textSecondary}
-                accessibilityLabel="Search files and groups"
-                autoFocus
-                autoCorrect={false}
-                autoCapitalize="none"
-                returnKeyType="search"
-                onFocus={() => setSearchFocused(true)}
-                onBlur={() => setSearchFocused(false)}
-              />
-              {searchQuery.length > 0 ? (
+            <SearchField
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search files and groups"
+              accessibilityLabel="Search files and groups"
+              autoFocus
+              leading={
                 <PressableScale
-                  onPress={() => setSearchQuery('')}
-                  hitSlop={10}
+                  onPress={exitSearch}
+                  hitSlop={spacing.sm}
+                  style={styles.searchBack}
                   accessibilityRole="button"
-                  accessibilityLabel="Clear search text">
-                  <SymbolView name={CLEAR_ICON} size={18} tintColor={tc.textSecondary} />
+                  accessibilityLabel="Close search">
+                  <SymbolView
+                    name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
+                    size={20}
+                    tintColor={tc.text}
+                  />
                 </PressableScale>
-              ) : null}
-            </View>
+              }
+            />
           ) : (
             <View style={styles.headerRow}>
               <View style={styles.headerLeft}>
@@ -939,9 +895,14 @@ export default function FilesRoute() {
                     tintColor={tc.text}
                   />
                 </PressableScale>
-                <Text style={styles.title} accessibilityRole="header">
-                  Files
-                </Text>
+                <View style={styles.titleBlock}>
+                  <Text style={styles.title} accessibilityRole="header">
+                    Files
+                  </Text>
+                  <Text style={styles.subtitle} numberOfLines={1}>
+                    Documents, imports and groups
+                  </Text>
+                </View>
               </View>
               <PressableScale
                 onPress={enterSearch}
@@ -991,6 +952,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    minWidth: 0,
   },
   menuButton: {
     width: 44,
@@ -1002,6 +964,15 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   title: {
     ...type.display,
     color: c.text,
+  },
+  titleBlock: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  subtitle: {
+    ...type.bodySm,
+    color: c.textSecondary,
   },
   sheetHead: {
     gap: 2,
@@ -1055,27 +1026,12 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     color: c.textSecondary,
     textAlign: 'center',
   },
-  searchField: {
-    flexDirection: 'row',
+  searchBack: {
+    width: 32,
+    height: 32,
     alignItems: 'center',
-    gap: spacing.sm,
-    height: control.md,
-    borderRadius: radius.lg,
-    paddingHorizontal: 14,
-    backgroundColor: c.surface,
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
-  },
-  searchFieldFocused: {
-    borderColor: c.accent,
-  },
-  searchInput: {
-    flex: 1,
-    color: c.text,
-    // 16 also keeps iOS from zooming the field on focus.
-    fontSize: 16,
-    fontFamily: fonts.body,
-    padding: 0,
+    justifyContent: 'center',
+    borderRadius: radius.pill,
   },
   sectionLabel: {
     ...type.overline,
@@ -1094,7 +1050,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   groupCard: {
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     overflow: 'hidden',
@@ -1184,7 +1140,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -1219,7 +1175,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -1239,7 +1195,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     gap: spacing.md,
     padding: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -1252,7 +1208,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -1312,7 +1268,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -1347,7 +1303,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -1389,7 +1345,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -1444,6 +1400,6 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   primaryButtonLabel: {
     ...type.button,
-    color: c.accentInk,
+    color: c.onAccent,
   },
 });

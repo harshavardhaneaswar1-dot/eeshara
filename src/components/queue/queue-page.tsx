@@ -1,5 +1,6 @@
 import { StyleSheet, useWindowDimensions, View, type ViewStyle } from 'react-native';
-import { useMemo, type ReactElement } from 'react';
+import { useCallback, useMemo, type ReactElement } from 'react';
+import { runOnJS, useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
 import ReorderableList from 'react-native-reorderable-list';
 
 import type { Track } from '@/api/types';
@@ -15,6 +16,9 @@ type QueuePageProps = {
   onPlay: (track: Track) => void;
   onRemove: (track: Track) => void;
   onReorder: (from: number, to: number) => void;
+  /** Reports whether the list is scrolled to the top, so the player can let
+   *  an overscroll-down dismiss the screen only after the queue reaches top. */
+  onAtTopChange?: (atTop: boolean) => void;
   ListHeaderComponent?: ReactElement;
   ListFooterComponent?: ReactElement;
   contentContainerStyle?: ViewStyle;
@@ -32,6 +36,7 @@ export function QueuePage({
   onPlay,
   onRemove,
   onReorder,
+  onAtTopChange,
   ListHeaderComponent,
   ListFooterComponent,
   contentContainerStyle,
@@ -39,6 +44,26 @@ export function QueuePage({
   const styles = useThemedStyles(stylesFactory);
   const { width: windowWidth } = useWindowDimensions();
   const rowWidth = useMemo(() => Math.max(0, windowWidth - spacing.lg * 2), [windowWidth]);
+  // Only notify when the at-top state actually flips; scroll fires often.
+  // ReorderableList only accepts a Reanimated scroll handler, so track the
+  // flip on the UI thread and hop to JS just for the parent state update.
+  const atTopSV = useSharedValue(true);
+  const reportAtTop = useCallback(
+    (atTop: boolean) => onAtTopChange?.(atTop),
+    [onAtTopChange],
+  );
+  const handleScroll = useAnimatedScrollHandler(
+    {
+      onScroll: (event) => {
+        'worklet';
+        const atTop = event.contentOffset.y <= 2;
+        if (atTop === atTopSV.value) return;
+        atTopSV.value = atTop;
+        runOnJS(reportAtTop)(atTop);
+      },
+    },
+    [reportAtTop],
+  );
 
   const renderRow = useMemo(
     () =>
@@ -52,7 +77,6 @@ export function QueuePage({
               total={order.length}
               removable={index > upNextIndex}
               isCurrent={index === upNextIndex}
-              nextSlot={upNextIndex + 1}
               actionWidth={Math.round(rowWidth * 0.45)}
               onPlay={onPlay}
               onRemove={onRemove}
@@ -73,6 +97,7 @@ export function QueuePage({
       // Handle-only drag: grip calls useReorderableDrag(), pan activates after
       // matching long press so movement tracking works.
       panActivateAfterLongPress={520}
+      onScroll={handleScroll}
       ListHeaderComponent={ListHeaderComponent}
       ListFooterComponent={ListFooterComponent}
       contentContainerStyle={contentContainerStyle}

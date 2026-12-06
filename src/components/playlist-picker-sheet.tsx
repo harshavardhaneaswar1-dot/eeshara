@@ -298,6 +298,6 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   createLabel: {
     ...type.bodySm,
     fontFamily: fonts.bodySemiBold,
-    color: c.accentInk,
+    color: c.onAccent,
   },
 });

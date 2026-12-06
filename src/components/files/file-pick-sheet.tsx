@@ -15,10 +15,12 @@ import type { DocumentPickerAsset } from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AnimatedSheet } from '@/components/animated-sheet';
+import { EmptyBlock } from '@/components/home/empty-block';
 import { PressableScale } from '@/components/pressable-scale';
+import { Chip, SearchField } from '@/components/ui';
 import {
   fileToChatAsset,
   isSupportedUpload,
@@ -33,7 +35,7 @@ import {
   recentFilesSupport,
   type RecentFile,
 } from '@/state/recent-files';
-import { fonts, radius, spacing, type } from '@/constants/tokens';
+import { radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 /** SAF folder URI the system-picker fallback opens in — Downloads. */
@@ -271,28 +273,21 @@ export function FilePickSheet({
             : `${filtered.length} ${filtered.length === 1 ? 'file' : 'files'} on your phone`}
         </Text>
       </View>
-      <TextInput
-        style={styles.search}
+      <SearchField
         value={query}
         onChangeText={setQuery}
         placeholder="Search files…"
-        placeholderTextColor={tc.textSecondary}
-        autoCorrect={false}
-        autoCapitalize="none"
         accessibilityLabel="Search files"
+        style={styles.search}
       />
       <View style={styles.chips}>
         {KINDS.map((item) => (
-          <PressableScale
+          <Chip
             key={item}
+            label={KIND_LABEL[item]}
+            selected={kind === item}
             onPress={() => setKind(item)}
-            style={[styles.chip, kind === item && styles.chipOn]}
-            accessibilityRole="button"
-            accessibilityLabel={`Show ${KIND_LABEL[item].toLowerCase()} files`}>
-            <Text style={[styles.chipText, kind === item && styles.chipTextOn]}>
-              {KIND_LABEL[item]}
-            </Text>
-          </PressableScale>
+          />
         ))}
       </View>
       <ScrollView
@@ -302,21 +297,35 @@ export function FilePickSheet({
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
         {scanning && files.length === 0 && <Text style={styles.empty}>Scanning your files…</Text>}
-        {!scanning && needsPermission && (
-          <View style={styles.permissionWrap}>
-            <Text style={styles.empty}>
-              {recentFilesSupport() === 'needs-rebuild'
-                ? 'File scan needs a development build. Use “Browse other folders…” to pick files now.'
-                : 'Allow file access to scan documents and images on your phone.'}
-            </Text>
-            {recentFilesSupport() !== 'needs-rebuild' && (
-              <PressableScale onPress={openFileAccessSettings} style={styles.permissionBtn} accessibilityRole="button" accessibilityLabel="Open file access settings">
-                <Text style={styles.permissionBtnText}>Open settings</Text>
-              </PressableScale>
-            )}
-          </View>
+        {!scanning && needsPermission ? (
+          recentFilesSupport() === 'needs-rebuild' ? (
+            <EmptyBlock
+              icon={{ ios: 'folder.badge.gearshape', android: 'folder_open', web: 'folder_open' }}
+              title="File scan unavailable"
+              body="This build can't scan your files. Use “Browse other folders…” below to pick one."
+            />
+          ) : (
+            <EmptyBlock
+              icon={{ ios: 'folder.badge.gearshape', android: 'folder_open', web: 'folder_open' }}
+              title="File access needed"
+              body="Open settings, turn on “All files access” for Eeshara, then come back. You can also use “Browse other folders…” below."
+              actionLabel="Open settings"
+              onAction={openFileAccessSettings}
+            />
+          )
+        ) : null}
+        {!scanning && !needsPermission && filtered.length === 0 && (
+          <EmptyBlock
+            icon={{ ios: 'doc.text.magnifyingglass', android: 'description', web: 'description' }}
+            title="No matching files"
+            body="Try another name or type, or use “Browse other folders…” below."
+            actionLabel="Show all"
+            onAction={() => {
+              setQuery('');
+              setKind('all');
+            }}
+          />
         )}
-        {!scanning && !needsPermission && filtered.length === 0 && <Text style={styles.empty}>No files match.</Text>}
         {!needsPermission && filtered.length > 0 && filtered.map(renderRow)}
       </ScrollView>
       <View style={styles.footer}>
@@ -357,15 +366,6 @@ const stylesFactory = (c: ThemeColors) =>
       color: c.textSecondary,
     },
     search: {
-      minHeight: 44,
-      paddingHorizontal: spacing.md,
-      borderRadius: radius.md,
-      borderWidth: 1,
-      borderColor: c.hairlineSoft,
-      backgroundColor: c.surface,
-      color: c.text,
-      fontSize: 16,
-      fontFamily: fonts.body,
       marginBottom: spacing.sm,
     },
     chips: {
@@ -374,28 +374,11 @@ const stylesFactory = (c: ThemeColors) =>
       gap: spacing.xs,
       marginBottom: spacing.sm,
     },
-    chip: {
-      paddingHorizontal: spacing.sm,
-      paddingVertical: 6,
-      borderRadius: radius.pill,
-      borderWidth: 1,
-      borderColor: c.hairlineSoft,
-      backgroundColor: c.surface,
-    },
-    chipOn: {
-      borderColor: c.accent,
-      backgroundColor: c.accentFaint,
-    },
-    chipText: {
-      ...type.bodySm,
-      color: c.textSecondary,
-    },
-    chipTextOn: {
-      ...type.bodySm,
-      color: c.accent,
-    },
     list: {
       flexGrow: 0,
+      // On short screens the sheet is capped at 80% height. Letting the list
+      // shrink keeps the browse/confirm footer on screen instead of clipping it.
+      flexShrink: 1,
       maxHeight: 420,
     },
     listContent: {
@@ -416,7 +399,7 @@ const stylesFactory = (c: ThemeColors) =>
       borderRadius: radius.md,
       borderWidth: 1,
       borderColor: c.hairlineSoft,
-      backgroundColor: c.surface,
+      backgroundColor: c.surface1,
     },
     rowOn: {
       borderColor: c.accent,
@@ -426,7 +409,7 @@ const stylesFactory = (c: ThemeColors) =>
       width: 40,
       height: 40,
       borderRadius: radius.md,
-      backgroundColor: c.glassStrong,
+      backgroundColor: c.surface3,
       borderWidth: 1,
       borderColor: c.hairlineSoft,
       alignItems: 'center',
@@ -481,23 +464,6 @@ const stylesFactory = (c: ThemeColors) =>
     },
     confirmText: {
       ...type.bodyMedium,
-      color: c.accentInk,
-    },
-    permissionWrap: {
-      gap: spacing.sm,
-      paddingVertical: spacing.lg,
-      alignItems: 'center',
-    },
-    permissionBtn: {
-      minHeight: 44,
-      paddingHorizontal: spacing.md,
-      borderRadius: radius.md,
-      backgroundColor: c.accent,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    permissionBtnText: {
-      ...type.bodyMedium,
-      color: c.accentInk,
+      color: c.onAccent,
     },
   });

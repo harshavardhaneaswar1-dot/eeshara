@@ -1,16 +1,8 @@
-import { LinearGradient } from 'expo-linear-gradient';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { StyleSheet, Text, View } from 'react-native';
-import Animated, {
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withSequence,
-  withTiming,
-} from 'react-native-reanimated';
 
 import { PressableScale } from '@/components/pressable-scale';
-import { fonts, icon as iconSize, motion, radius, spacing, type } from '@/constants/tokens';
+import { control, radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 type HeaderIcon = { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
@@ -18,57 +10,17 @@ type HeaderIcon = { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
 type SectionHeaderProps = {
   title: string;
   caption?: string;
-  /** Small gradient chip that gives each shelf its own identity. */
+  /** Small flat themed chip that gives each shelf its own identity. */
   icon?: HeaderIcon;
   seeAllLabel?: string;
   onSeeAll?: () => void;
 };
 
-
-function HeaderLink({
-  label,
-  accessibilityLabel,
-  onPress,
-}: {
-  label: string;
-  accessibilityLabel: string;
-  onPress: () => void;
-}) {
-  const styles = useThemedStyles(stylesFactory);
-  const reduceMotion = useReducedMotion();
-  const nudge = useSharedValue(0);
-
-  const nudgeStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: nudge.value }],
-  }));
-
-  const poke = () => {
-    if (reduceMotion) return;
-    // Shared values are mutable by design — the compiler lint can't know that.
-    // eslint-disable-next-line react-hooks/immutability
-    nudge.value = withSequence(
-      withTiming(3, { duration: motion.micro }),
-      withTiming(0, { duration: motion.move }),
-    );
-  };
-
-  return (
-    <PressableScale
-      onPress={onPress}
-      onPressIn={poke}
-      hitSlop={8}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}>
-      <Animated.View style={nudgeStyle}>
-        <Text style={styles.link}>
-          {label}
-          <Text style={styles.chevron}> ›</Text>
-        </Text>
-      </Animated.View>
-    </PressableScale>
-  );
-}
-
+/**
+ * Shelf heading: a small tinted icon, the title (with an optional caption),
+ * and a quiet pill link on the right. The link is a real 32dp control with a
+ * chevron instead of an inline text nudge.
+ */
 export function SectionHeader({
   title,
   caption,
@@ -78,31 +30,37 @@ export function SectionHeader({
 }: SectionHeaderProps) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
-  // Shelf-identity chip: ambient wash → accent haze, following the palette.
-  const chipGradient: [string, string] = [tc.ambientVioletSoft, tc.accentFaint];
   return (
     <View style={styles.row}>
       {icon && (
-        <LinearGradient
-          colors={chipGradient}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.iconChip}>
-          <SymbolView name={icon} size={15} tintColor={tc.accent} />
-        </LinearGradient>
+        <View style={styles.iconChip}>
+          <SymbolView name={icon} size={16} tintColor={tc.accent} />
+        </View>
       )}
       <View style={styles.titleWrap}>
         <Text style={styles.title} accessibilityRole="header">
           {title}
         </Text>
-        {caption ? <Text style={styles.caption}>{caption}</Text> : null}
+        {caption ? (
+          <Text numberOfLines={1} style={styles.caption}>
+            {caption}
+          </Text>
+        ) : null}
       </View>
       {onSeeAll && (
-        <HeaderLink
-          label={seeAllLabel}
-          accessibilityLabel={`${seeAllLabel} — ${title}`}
+        <PressableScale
           onPress={onSeeAll}
-        />
+          hitSlop={spacing.sm}
+          style={styles.link}
+          accessibilityRole="button"
+          accessibilityLabel={`${seeAllLabel} — ${title}`}>
+          <Text style={styles.linkLabel}>{seeAllLabel}</Text>
+          <SymbolView
+            name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+            size={13}
+            tintColor={tc.accent}
+          />
+        </PressableScale>
       )}
     </View>
   );
@@ -117,15 +75,18 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     marginBottom: spacing.md,
   },
   iconChip: {
-    width: 30,
-    height: 30,
+    width: 32,
+    height: 32,
     borderRadius: radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: c.accentFaint,
+    borderWidth: 1,
+    borderColor: c.accentLine,
   },
   titleWrap: {
     flex: 1,
-    gap: 2,
+    gap: 1,
   },
   title: {
     ...type.display,
@@ -136,11 +97,18 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     color: c.textSecondary,
   },
   link: {
-    ...type.bodySm,
-    fontFamily: fonts.bodySemiBold,
-    color: c.accent,
+    height: control.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xxs,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: c.accentFaint,
+    borderWidth: 1,
+    borderColor: c.accentLine,
   },
-  chevron: {
-    fontSize: iconSize.sm,
+  linkLabel: {
+    ...type.caption,
+    color: c.accent,
   },
 });

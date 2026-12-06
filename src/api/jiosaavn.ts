@@ -622,6 +622,100 @@ export async function getSongById(id: string): Promise<Track | null> {
 }
 
 /**
+ * Station rows (`webradio.getSong`) use the playlist shape with the playable
+ * fields nested under `more_info`, unlike the flat search rows `mapTrack`
+ * reads, so they get their own mapper.
+ */
+function mapSuggestionTrack(raw: Record<string, any>): JiosaavnTrack | null {
+  const info = (raw.more_info ?? {}) as Record<string, any>;
+  const encryptedMediaUrl = text(info.encrypted_media_url);
+  if (!raw.id || !encryptedMediaUrl) return null;
+  const primaryArtists = Array.isArray(info.artistMap?.primary_artists)
+    ? info.artistMap.primary_artists
+        .map((artist: Record<string, any>) => text(artist?.name))
+        .filter(Boolean)
+        .join(', ')
+    : '';
+  return {
+    id: String(raw.id),
+    source: 'jiosaavn',
+    title: text(raw.title) || 'Unknown title',
+    artist: primaryArtists || text(raw.subtitle) || 'Unknown artist',
+    album: text(info.album) || text(raw.album),
+    artwork: upscaleArtwork(text(raw.image)),
+    duration: Number(info.duration) || 0,
+    permaUrl: text(raw.perma_url),
+    encryptedMediaUrl,
+    playCount: Number(raw.play_count) || undefined,
+    language: text(raw.language) || undefined,
+    year: text(raw.year) || undefined,
+    albumId: text(info.album_id) || undefined,
+    hasLyrics:
+      info.has_lyrics === 'true' || info.has_lyrics === true ? true : undefined,
+  };
+}
+
+/**
+ * JioSaavn's own "songs like this" station for a seed song, used as the queue
+ * tail when a JioSaavn track starts. The Android web-radio endpoints take the
+ * seed id to create a station, then return its first batch.
+ *
+ * The seed's own language tag (never the app's preferred language) filters
+ * rows JioSaavn tags as another language; rows with no tag stay, since the
+ * station already groups related recordings. The seed is reserved in the
+ * deduper, so a re-upload of the playing song can never be queued again.
+ */
+export async function getJioSaavnSuggestions(
+  seed: JiosaavnTrack,
+  limit = 20,
+): Promise<Track[]> {
+  const size = Math.min(Math.max(Math.trunc(limit), 1), 50);
+  return cached(`song-suggestions:${seed.id}:${size}`, async () => {
+    const station = await callApi({
+      __call: 'webradio.createEntityStation',
+      api_version: '4',
+      ctx: 'android',
+      entity_id: JSON.stringify([encodeURIComponent(seed.id)]),
+      entity_type: 'queue',
+    });
+    const stationId = text(station?.stationid);
+    if (!stationId) return [];
+
+    const data = await callApi({
+      __call: 'webradio.getSong',
+      api_version: '4',
+      ctx: 'android',
+      stationid: stationId,
+      k: String(size),
+    });
+
+    const rows: Record<string, any>[] = [];
+    for (const value of Object.values(data)) {
+      if (!value || typeof value !== 'object') continue;
+      const song = (value as Record<string, any>).song;
+      if (song && typeof song === 'object') rows.push(song as Record<string, any>);
+    }
+
+    const seedLanguage = seed.language?.trim().toLowerCase() ?? '';
+    const deduper = createDeduper();
+    deduper.accept(seed);
+
+    const suggestions: Track[] = [];
+    for (const row of rows) {
+      const track = mapSuggestionTrack(row);
+      if (!track) continue;
+      if (seedLanguage) {
+        const tag = track.language?.trim().toLowerCase();
+        if (tag && tag !== seedLanguage) continue;
+      }
+      if (!deduper.accept(track)) continue;
+      suggestions.push(track);
+    }
+    return suggestions.slice(0, size);
+  });
+}
+
+/**
  * JioSaavn ignores language params on the feed endpoints, so the only way to
  * get language-scoped playlists is to search for them — results come back
  * tagged with a `language` field we can filter on.

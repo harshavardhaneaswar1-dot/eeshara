@@ -597,9 +597,8 @@ export default function ApiKeysScreen() {
         <View style={styles.backupHeader}>
           <Text style={styles.backupHeading}>Backup</Text>
           <Text style={styles.backupDescription}>
-            Hi friends, I am Harsha. These four boxes are the backup API keys. When you
-            reach your limits, the app will automatically use these API keys for
-            non-stop chatting. I hope you understand. Enjoy your mood, guys. Take care.
+            Add up to four extra keys here. When the main key reaches its limit, the app uses
+            these automatically so chat can keep going.
           </Text>
         </View>
         <View style={styles.extraKeys}>
@@ -1357,7 +1356,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     borderRadius: radius.xl,
     borderWidth: 1,
     borderColor: c.accentLine,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     overflow: 'hidden',
   },
   cardSheen: {
@@ -1422,7 +1421,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: c.accentLine,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
   },
   stepBadgeText: {
     ...type.label,
@@ -1506,7 +1505,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   headerSaveLabel: {
     ...type.micro,
-    color: c.accentInk,
+    color: c.onAccent,
   },
   statusPill: {
     paddingHorizontal: spacing.sm,
@@ -1590,22 +1589,22 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm + 2,
     borderRadius: radius.md,
-    backgroundColor: c.glassStrong,
+    backgroundColor: c.surface3,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     ...shadow.bubble,
   },
   popupCardSuccess: {
     borderColor: c.successBorder,
-    backgroundColor: 'rgba(16, 32, 28, 0.95)',
+    backgroundColor: c.surface2,
   },
   popupCardError: {
     borderColor: c.dangerBorder,
-    backgroundColor: 'rgba(40, 16, 24, 0.95)',
+    backgroundColor: c.surface2,
   },
   popupCardTesting: {
     borderColor: c.accentLine,
-    backgroundColor: 'rgba(15, 24, 40, 0.95)',
+    backgroundColor: c.surface2,
   },
   popupLeft: {
     width: 28,

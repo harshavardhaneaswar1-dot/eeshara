@@ -1,7 +1,6 @@
 import { SymbolView } from 'expo-symbols';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,6 +14,8 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
+  withRepeat,
+  withSequence,
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
@@ -27,10 +28,54 @@ import {
 } from '@/api/lyrics';
 import type { TimedLyricLine } from '@/api/lrclib';
 import { PressableScale } from '@/components/pressable-scale';
-import { fonts, opacity, radius, shadow, spacing, type } from '@/constants/tokens';
+import { control, fonts, opacity, radius, shadow, spacing, type } from '@/constants/tokens';
 import { usePlayerActions, usePlayerTrack, usePlayerTransport } from '@/state/player';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
+
+const SKELETON_WIDTHS = ['92%', '76%', '85%', '63%', '88%', '71%', '90%', '58%', '82%'] as const;
+
+/**
+ * Lyric-shaped loading placeholder: a column of staggered lines instead of a
+ * lone spinner in the middle of a blank panel. Pulses gently, and holds still
+ * under reduced motion.
+ */
+function LyricsSkeleton() {
+  const styles = useThemedStyles(stylesFactory);
+  const reduceMotion = useReducedMotion();
+  const pulse = useSharedValue(0.45);
+
+  useEffect(() => {
+    if (reduceMotion) {
+      pulse.value = 0.6;
+      return;
+    }
+    pulse.value = withRepeat(
+      withSequence(
+        withTiming(0.85, { duration: 720, easing: Easing.inOut(Easing.quad) }),
+        withTiming(0.45, { duration: 720, easing: Easing.inOut(Easing.quad) }),
+      ),
+      -1,
+      true,
+    );
+    return () => {
+      pulse.value = 0.45;
+    };
+  }, [pulse, reduceMotion]);
+
+  const pulseStyle = useAnimatedStyle(() => ({ opacity: pulse.value }));
+
+  return (
+    <View style={styles.skeletonWrap} accessibilityLabel="Loading lyrics" accessibilityRole="progressbar">
+      <Text style={styles.skeletonLabel}>Loading lyrics…</Text>
+      <Animated.View style={[styles.skeletonLines, pulseStyle]} accessibilityElementsHidden>
+        {SKELETON_WIDTHS.map((width, index) => (
+          <View key={index} style={[styles.skeletonLine, { width }]} />
+        ))}
+      </Animated.View>
+    </View>
+  );
+}
 
 type LyricsState =
   | { key: string; status: 'ready'; payload: LyricsPayload }
@@ -112,12 +157,7 @@ export function LyricsPanel() {
   }
 
   if (loading) {
-    return (
-      <View style={styles.centered}>
-        <ActivityIndicator size="small" color={tc.accent} />
-        <Text style={styles.stateBody}>Loading lyrics…</Text>
-      </View>
-    );
+    return <LyricsSkeleton />;
   }
 
   if (current?.status === 'ready' && current.payload.synced) {
@@ -529,8 +569,8 @@ const stylesFactory = (c: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.xs,
-      minWidth: 34,
-      height: 32,
+      minWidth: control.touch,
+      height: control.touch,
       paddingHorizontal: spacing.sm,
       borderRadius: radius.pill,
       backgroundColor: c.glass,
@@ -555,14 +595,14 @@ const stylesFactory = (c: ThemeColors) =>
       marginBottom: spacing.sm,
       padding: spacing.xs,
       borderRadius: radius.pill,
-      backgroundColor: c.glassStrong,
+      backgroundColor: c.surface3,
       borderWidth: 1,
       borderColor: c.hairlineSoft,
       ...shadow.bubble,
     },
     offsetStep: {
-      width: 38,
-      height: 32,
+      width: control.touch,
+      height: control.touch,
       alignItems: 'center',
       justifyContent: 'center',
       borderRadius: radius.pill,
@@ -572,7 +612,7 @@ const stylesFactory = (c: ThemeColors) =>
     },
     offsetValueButton: {
       minWidth: 56,
-      height: 32,
+      height: control.touch,
       alignItems: 'center',
       justifyContent: 'center',
       paddingHorizontal: spacing.xs,
@@ -584,7 +624,7 @@ const stylesFactory = (c: ThemeColors) =>
       fontVariant: ['tabular-nums'],
     },
     offsetResetButton: {
-      height: 32,
+      height: control.touch,
       justifyContent: 'center',
       paddingHorizontal: spacing.sm,
       borderRadius: radius.pill,
@@ -604,7 +644,9 @@ const stylesFactory = (c: ThemeColors) =>
       paddingBottom: 110,
     },
     lineRow: {
-      paddingVertical: 8,
+      minHeight: control.touch,
+      justifyContent: 'center',
+      paddingVertical: spacing.xs,
       borderRadius: radius.sm,
     },
     lineRowPressed: {
@@ -618,9 +660,9 @@ const stylesFactory = (c: ThemeColors) =>
       transformOrigin: 'left center',
     },
     lineGap: {
+      ...type.body,
       color: c.textSecondary,
-      fontSize: 16,
-      letterSpacing: 6,
+      letterSpacing: 0,
     },
     plainContent: {
       paddingHorizontal: spacing.lg,
@@ -630,6 +672,25 @@ const stylesFactory = (c: ThemeColors) =>
     plainText: {
       ...type.lyricPlain,
       color: c.text,
+    },
+    skeletonWrap: {
+      flex: 1,
+      gap: spacing.lg,
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.xl,
+    },
+    skeletonLabel: {
+      ...type.overline,
+      color: c.textSecondary,
+      textTransform: 'uppercase',
+    },
+    skeletonLines: {
+      gap: spacing.md,
+    },
+    skeletonLine: {
+      height: 18,
+      borderRadius: radius.xs,
+      backgroundColor: c.surface3,
     },
     centered: {
       flex: 1,
@@ -650,6 +711,8 @@ const stylesFactory = (c: ThemeColors) =>
       maxWidth: 300,
     },
     retry: {
+      minHeight: control.touch,
+      justifyContent: 'center',
       paddingHorizontal: spacing.lg,
       paddingVertical: spacing.sm,
       borderRadius: radius.pill,
@@ -695,13 +758,14 @@ const stylesFactory = (c: ThemeColors) =>
       alignItems: 'center',
     },
     followPill: {
+      minHeight: control.touch,
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm,
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
       borderRadius: radius.pill,
-      backgroundColor: c.glassStrong,
+      backgroundColor: c.surface3,
       borderWidth: 1,
       borderColor: c.hairlineSoft,
       ...shadow.bubble,

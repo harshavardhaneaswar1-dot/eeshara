@@ -38,8 +38,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          # Pinned to Node 22 LTS: the local machine runs Node 26, which is newer
-          # than Expo SDK 57's supported range and diverges from CI.
+          # Pinned to Node 22 LTS: stable across Expo SDK 58 tooling and CI.
           node-version: '22'
           cache: npm
 
@@ -49,7 +48,7 @@ jobs:
           corepack prepare npm@11.16.0 --activate
 
       # Plain `npm ci` on purpose. It runs the `postinstall` script, which is
-      # what applies patches/expo-audio+57.0.5.patch. Never add --ignore-scripts
+      # what applies patches/expo-audio+58.0.12.patch. Never add --ignore-scripts
       # here: the patch would be silently dropped and the CI build would differ
       # from local.
       - name: Install dependencies

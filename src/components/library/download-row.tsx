@@ -15,7 +15,7 @@ import Animated, {
 import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
-import { fonts, radius, spacing, type } from '@/constants/tokens';
+import { control, radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
@@ -105,14 +105,15 @@ function DownloadRowImpl({ track, progress, onCancel }: Props) {
         <Text style={styles.percent}>{known ? `${percent}%` : '…'}</Text>
         <PressableScale
           onPress={onCancel}
-          hitSlop={10}
+          hitSlop={8}
           style={styles.cancel}
           accessibilityRole="button"
-          accessibilityLabel={`Cancel download of ${track.title}`}>
+          accessibilityLabel={`Cancel download of ${track.title}`}
+          accessibilityHint="Stops the download and removes it from Downloads">
           <SymbolView
             name={{ ios: 'xmark', android: 'close', web: 'close' }}
-            size={16}
-            tintColor={tc.textSecondary}
+            size={15}
+            tintColor={tc.danger}
           />
         </PressableScale>
       </View>
@@ -135,7 +136,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: radius.sm,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
   },
   artFallback: {
     alignItems: 'center',
@@ -149,8 +150,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     minWidth: 0,
   },
   title: {
-    ...type.body,
-    fontFamily: fonts.bodySemiBold,
+    ...type.bodySemiBold,
     color: c.text,
   },
   artist: {
@@ -158,10 +158,10 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     color: c.textSecondary,
   },
   progressTrack: {
-    height: 3,
-    marginTop: 5,
+    height: 6,
+    marginTop: spacing.xs2,
     borderRadius: radius.pill,
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface3,
     overflow: 'hidden',
   },
   progressFill: {
@@ -184,10 +184,13 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   cancel: {
-    width: 32,
-    height: 32,
+    width: control.touch,
+    height: control.touch,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: radius.sm,
+    borderRadius: radius.pill,
+    backgroundColor: c.dangerSoft,
+    borderWidth: 1,
+    borderColor: c.dangerBorder,
   },
 });

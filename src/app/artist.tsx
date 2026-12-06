@@ -1,7 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -10,13 +10,14 @@ import {
   View,
   type ListRenderItemInfo,
 } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { searchTracksPage } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
 import { ArtworkVisibilityProvider, VisibleArtworkImage } from '@/components/artwork-visibility';
 import { EmptyBlock } from '@/components/home/empty-block';
+import { SkeletonRows } from '@/components/home/skeleton-shelf';
 import { PlaylistPickerSheet } from '@/components/playlist-picker-sheet';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
@@ -28,6 +29,8 @@ import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import { usePlayerActions } from '@/state/player';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
+import { haptics } from '@/utils/haptics';
+import { formatListeningTime } from '@/utils/stats-summary';
 import { rowArtwork } from '@/utils/thumb-artwork';
 import { dedupeTracks } from '@/utils/track-text';
 import { useArtworkReporter } from '@/utils/visible-artwork';
@@ -55,6 +58,8 @@ type CatalogState = {
 export default function ArtistScreen() {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
+  const reduceMotion = useReducedMotion();
+  const enter = reduceMotion ? undefined : FadeIn.duration(motion.standard);
   const params = useLocalSearchParams<{ name?: string }>();
   const name = str(params.name) ?? 'Unknown artist';
   useClearImagesOnBlur();
@@ -162,6 +167,23 @@ export default function ArtistScreen() {
 
   // Artwork is the artist's best available proxy: the first catalog cover.
   const heroArt = rowArtwork(catalog?.tracks.find((item) => item.artwork)?.artwork);
+  const heroRuntime = useMemo(
+    () =>
+      formatListeningTime(
+        (catalog?.tracks ?? []).reduce((total, track) => total + (track.duration || 0), 0),
+      ),
+    [catalog],
+  );
+  const shufflePlay = () => {
+    if (!catalog || catalog.tracks.length === 0) return;
+    const list = [...catalog.tracks];
+    for (let i = list.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    haptics.medium();
+    playAt(list, 0);
+  };
   const initials =
     name
       .split(/\s+/)
@@ -204,24 +226,41 @@ export default function ArtistScreen() {
               </Text>
               <Text style={styles.heroMeta}>
                 {catalog.tracks.length}
-                {catalog.hasMore ? '+' : ''} {catalog.tracks.length === 1 ? 'song' : 'songs'} ·
-                JioSaavn
+                {catalog.hasMore ? '+' : ''} {catalog.tracks.length === 1 ? 'song' : 'songs'}
+                {heroRuntime !== '0 min' ? ` · ${heroRuntime}` : ''} · JioSaavn
               </Text>
             </View>
           </View>
 
-          <Button
-            label="Play all"
-            icon={
-              <SymbolView
-                name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
-                size={16}
-                tintColor={tc.accentInk}
-              />
-            }
-            disabled={catalog.tracks.length === 0}
-            onPress={() => playAt(catalog.tracks, 0)}
-          />
+          <View style={styles.heroActions}>
+            <Button
+              label="Play all"
+              style={styles.heroPrimary}
+              icon={
+                <SymbolView
+                  name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
+                  size={16}
+                  tintColor={tc.onAccent}
+                />
+              }
+              disabled={catalog.tracks.length === 0}
+              onPress={() => playAt(catalog.tracks, 0)}
+            />
+            <Button
+              label="Shuffle"
+              variant="secondary"
+              icon={
+                <SymbolView
+                  name={{ ios: 'shuffle', android: 'shuffle', web: 'shuffle' }}
+                  size={16}
+                  tintColor={tc.text}
+                />
+              }
+              disabled={catalog.tracks.length < 2}
+              onPress={shufflePlay}
+              accessibilityHint="Starts this artist's songs in a random order"
+            />
+          </View>
         </View>
 
         <View style={styles.sectionHeader}>
@@ -266,14 +305,20 @@ export default function ArtistScreen() {
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <ScreenHeader title="Artist" backLabel="Back" />
       {catalog === null ? (
-        <Animated.View key="loading" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
-          <View style={styles.centered}>
-            <ActivityIndicator size="small" color={tc.accent} />
-            <Text style={styles.centeredText}>Loading tracks…</Text>
+        <Animated.View key="loading" style={styles.fill} entering={enter}>
+          <View style={styles.loadingContent}>
+            <View style={styles.heroSkeleton}>
+              <View style={styles.heroSkeletonAvatar} />
+              <View style={styles.heroSkeletonMeta}>
+                <View style={styles.heroSkeletonLineWide} />
+                <View style={styles.heroSkeletonLineShort} />
+              </View>
+            </View>
+            <SkeletonRows count={8} />
           </View>
         </Animated.View>
       ) : error ? (
-        <Animated.View key="error" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
+        <Animated.View key="error" style={styles.fill} entering={enter}>
           <View style={styles.centered}>
             <EmptyBlock
               tone="danger"
@@ -286,7 +331,7 @@ export default function ArtistScreen() {
           </View>
         </Animated.View>
       ) : (
-        <Animated.View key="ready" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
+        <Animated.View key="ready" style={styles.fill} entering={enter}>
           <FlatList
             data={catalog.tracks}
             keyExtractor={(item) => item.id}
@@ -347,10 +392,43 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.lg,
     gap: spacing.md,
   },
-  centeredText: {
-    ...type.bodySm,
-    color: c.textSecondary,
-    textAlign: 'center',
+  loadingContent: {
+    flex: 1,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    gap: spacing.lg,
+  },
+  heroSkeleton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.lg,
+    borderRadius: radius.lg,
+    backgroundColor: c.surface1,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+  },
+  heroSkeletonAvatar: {
+    width: 76,
+    height: 76,
+    borderRadius: radius.pill,
+    backgroundColor: c.surface2,
+  },
+  heroSkeletonMeta: {
+    flex: 1,
+    gap: spacing.sm,
+  },
+  heroSkeletonLineWide: {
+    width: '70%',
+    height: 18,
+    borderRadius: radius.xs,
+    backgroundColor: c.surface2,
+  },
+  heroSkeletonLineShort: {
+    width: '45%',
+    height: 10,
+    borderRadius: radius.xs,
+    backgroundColor: c.surface2,
   },
   listContent: {
     paddingHorizontal: spacing.lg,
@@ -384,7 +462,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     width: 76,
     height: 76,
     borderRadius: radius.pill,
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface2,
   },
   avatarFallback: {
     alignItems: 'center',
@@ -412,6 +490,14 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     ...type.caption,
     color: c.textSecondary,
     marginTop: 2,
+  },
+  heroActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  heroPrimary: {
+    flex: 1,
   },
   sectionHeader: {
     flexDirection: 'row',

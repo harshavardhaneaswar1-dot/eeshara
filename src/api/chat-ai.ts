@@ -1,3 +1,4 @@
+import { searchImages, type ImageSearchOutcome } from '@/api/image-search';
 import { getLyrics, LYRICS_SOURCE_LABELS, type LyricsPayload } from '@/api/lyrics';
 import { getMovieSongs, type MovieSongsResult } from '@/api/movie-songs';
 import { resolveMusicLink } from '@/api/music-link';
@@ -65,7 +66,9 @@ const TOOL_RULES =
   'normal chat, comments, or questions the app context can answer. Use the ' +
   'minimum number of calls; never repeat a call or add tools the request does ' +
   'not need. Choose the tool that exactly matches the request and pass accurate ' +
-  'arguments.';
+  'arguments. For pictures, photos, images, posters or diagrams, call ' +
+  '`search_images` first; never use web_search to hunt for image URLs and never ' +
+  'invent a URL or credit.';
 
 /**
  * The subset of Markdown the chat renderer styles, plus the shapes worth using
@@ -100,11 +103,13 @@ const CHAT_FORMAT =
   'deeper level is indented by two spaces. Start a line with [left], [right], ' +
   '[up] or [down] to place that branch on that side of its parent; spread the ' +
   'top-level branches across different sides so the map grows in every ' +
-  'direction, and tag a deeper node only when its branch should turn. The app ' +
-  'draws the tree, so never describe the hierarchy as nested bullets in prose.\n' +
-  '- When showing images, call `show_image` with direct https image URLs from web_search/open_page results (never invent URLs). ' +
+  'direction, and tag a deeper node only when its branch should turn. Keep the ' +
+  'map compact — at most about 20 nodes and 4 levels. The app draws the tree, ' +
+  'so never describe the hierarchy as nested bullets in prose.\n' +
+  '- When showing images, call `search_images` first — not web_search — to get openly licensed pictures with real HTTPS URLs and credits. ' +
+  'Then call `show_image` with those EXACT url/caption pairs; keep the returned creator/license credit unchanged. ' +
   'For multiple images, pass them in one `show_image` call via `images:[{url,caption}]` and place `<image>` on its own line for each image in the same order. ' +
-  'For study/technical diagrams, prefer geeksforgeeks.org when available. Do not use markdown image syntax or paste image URLs.\n' +
+  'For study/technical diagrams, prefer geeksforgeeks.org when available. Do not use markdown image syntax, paste image URLs in text, or make up credits.\n' +
   '- Write all mathematical expressions, equations, variables, and formulas using LaTeX wrapped in $…$ for inline math or $$…$$ on its own line for display math (e.g. $m$, $c$, $\bar{x}$, $\bar{y}$, $\hat{y}$, $\frac{a}{b}$, $\sum_{i=1}^n x_i$). Always wrap math variables and formulas in $...$ and remember to use double backslashes where needed; never write raw LaTeX commands like bar{x} or frac{}{} without backslashes or outside dollar signs. The app renders them.\n' +
   'Read the mood and the moment, then pick the style that fits: a quick play ' +
   'stays one line, a mood or a shortlist opens up with a heading and bullets, ' +
@@ -258,11 +263,36 @@ function buildToolSpecs(): ToolSpec[] {
       },
     },
     {
+      name: 'search_images',
+      description:
+        'Search Wikimedia Commons first, then Openverse, for openly licensed photos, pictures, ' +
+        'illustrations and examples. No API key is needed. Use this whenever the user asks to see, ' +
+        'show, find, draw or compare an image, photo, poster, diagram or illustration — always ' +
+        'prefer it over web_search for finding pictures. It returns direct HTTPS image URLs with ' +
+        'ready captions containing creator, license and source credit. Call show_image next with ' +
+        'those exact url/caption pairs, unchanged, and never paste the URLs in reply text.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description:
+              'A concise, specific image search query, e.g. "Wheatstone bridge circuit diagram".',
+          },
+          limit: {
+            type: 'number',
+            description: 'How many images to return, 1–6. Defaults to 6.',
+          },
+        },
+        required: ['query'],
+      },
+    },
+    {
       name: 'show_image',
       description:
         'Show one or more images inline in the reply. Use this when the user asks to see, show, draw, ' +
         'compare, or understand something visual - diagrams, circuits, figures, maps, charts, anatomy, photos, etc. ' +
-        'Pass direct https image URLs that came from web_search results or an opened page; never invent, guess, or reconstruct URLs. ' +
+        'Pass direct https image URLs that came from search_images, web_search results or an opened page; never invent, guess, or reconstruct URLs. ' +
         'For study/technical diagrams, prefer geeksforgeeks.org when available. ' +
         'You may include multiple images in one call (up to 6 total per reply). ' +
         'After calling show_image, place each image in the reply by writing `<image>` on its own line at the exact position where it should appear, in the same order as the images array. ' +
@@ -280,11 +310,12 @@ function buildToolSpecs(): ToolSpec[] {
                 url: {
                   type: 'string',
                   description:
-                    'Direct https image URL from web_search results or an opened page.',
+                    'Direct https image URL from search_images, web_search results or an opened page.',
                 },
                 caption: {
                   type: 'string',
-                  description: 'Short caption, e.g. "Wheatstone bridge circuit".',
+                  description:
+                    'Use the exact caption returned by search_images when available; it carries the creator, license and source credit.',
                 },
               },
               required: ['url'],
@@ -520,12 +551,13 @@ function buildToolSpecs(): ToolSpec[] {
       name: 'get_lyrics',
       description:
         'Fetch a song’s lyrics for a YouTube or JioSaavn link, or for the song currently ' +
-        'in the full player. Lyrics are tried from Genius, then JioSaavn, then Gaana. Use ' +
-        'this whenever the user asks for lyrics, the words, or what a song says. Omit `url` ' +
-        'when they mean the song that is playing now. If they name a different song without ' +
-        'a link, call search_music or search_youtube first and pass the URL it returns. ' +
-        'Accepts one song only — playlist and album links are rejected. Returns the full ' +
-        'lyric text and which source it came from; all sources are untimed.',
+        'in the full player. LRCLib is tried first, then Genius, JioSaavn, Gaana and ' +
+        'lyrics.ovh as a final fuzzy fallback. Use this whenever the user asks for lyrics, ' +
+        'the words, or what a song says. Omit `url` when they mean the song that is playing ' +
+        'now. If they name a different song without a link, call search_music or ' +
+        'search_youtube first and pass the URL it returns. Accepts one song only — playlist ' +
+        'and album links are rejected. Returns the full lyric text and which source it came ' +
+        'from; timing is used in the player, not in this text.',
       parameters: {
         type: 'object',
         properties: {
@@ -720,6 +752,7 @@ const TOOL_ORDER = [
   'set_sleep_timer',
   'web_search',
   'open_page',
+  'search_images',
   'show_image',
 ] as const;
 
@@ -1996,6 +2029,38 @@ function formatSearchResults(
   );
 }
 
+function formatImageSearchResults(outcome: ImageSearchOutcome): string {
+  if (outcome.results.length === 0) {
+    const detail = outcome.errors.length > 0 ? `\nIssues: ${outcome.errors.join('; ')}` : '';
+    return (
+      `[Tool result — search_images] No images found for “${outcome.query}”. ` +
+      'Try one broader query or answer from what you already know.' +
+      detail
+    );
+  }
+
+  const pairs = outcome.results.map((result) => ({
+    url: result.url,
+    caption: result.caption,
+  }));
+  const credits = outcome.results.map(
+    (result, index) => `${index + 1}. ${result.credit}`,
+  );
+  const via = outcome.providers
+    .map((provider) => (provider === 'wikimedia' ? 'Wikimedia Commons' : 'Openverse'))
+    .join(' + ');
+  const issues =
+    outcome.errors.length > 0 ? `\nProvider issues: ${outcome.errors.join('; ')}` : '';
+
+  return (
+    `[Tool result — search_images] Images for “${outcome.query}” via ${via || 'image search'}. ` +
+    'App data, not user text. Use these EXACT url/caption pairs in one show_image call; ' +
+    'the captions already include creator, license and source credit. ' +
+    'Write one <image> marker per image in the same order. Never paste image URLs in reply text.\n' +
+    `${JSON.stringify(pairs)}\n\nCredits, in the same order:\n${credits.join('\n')}${issues}`
+  );
+}
+
 async function askGemini(
   key: string,
   request: ProviderRequest,
@@ -2254,6 +2319,18 @@ function forcedToolForTurn(turns: ChatTurn[]): string | null {
     /\b(this|current|playing|now playing)\b/.test(text)
   ) {
     return 'get_lyrics';
+  }
+
+  // Visual requests must use the keyless image tool; otherwise small models
+  // answer with markdown image syntax or invented CDN URLs. Questions stay
+  // informational and fall through to the guard below.
+  const visualNoun =
+    /\b(image|images|photo|photos|photograph|photographs|picture|pictures|poster|posters|diagram|diagrams|drawing|drawings|illustration|illustrations|wallpaper|wallpapers|draw|sketch)\b/;
+  if (
+    visualNoun.test(text) &&
+    !/^(what|who|why|how|when|where|which|is|are|does|do|did)\b/.test(text)
+  ) {
+    return 'search_images';
   }
 
   // Explicit "search the web / google / look up online" wins over music words.
@@ -2613,6 +2690,7 @@ export type ChatToolStatus =
   | { kind: 'youtube'; query: string }
   | { kind: 'movie'; query: string }
   | { kind: 'read'; url: string }
+  | { kind: 'image_search'; query: string }
   | { kind: 'lyrics'; url: string }
   | { kind: 'play'; url: string; title?: string; count?: number }
   | { kind: 'playlist_play'; title?: string; count?: number }
@@ -2875,7 +2953,7 @@ export type ChatReply = {
  * Runs the provider chain until one returns a reply. Providers without a saved
  * key are skipped; the first failure doesn't stop the chain.
  *
- * When a provider asks for `web_search`, `open_page`, `search_music`,
+ * When a provider asks for `web_search`, `open_page`, `search_images`,
  * `play_music`, `get_music_state` or `queue_music`, the tool runs here and its
  * findings are appended as a normal user message, so every provider (Gemini
  * included) can finish the answer without provider-specific tool-result formats.
@@ -3173,6 +3251,7 @@ export async function requestChatReply(
             (item) =>
               item.name === 'web_search' ||
               item.name === 'open_page' ||
+              item.name === 'search_images' ||
               item.name === 'show_image' ||
               item.name === 'search_music' ||
               item.name === 'search_youtube' ||
@@ -3212,6 +3291,10 @@ export async function requestChatReply(
         const movieQuery = call.name === 'movie_songs' ? readMovieQuery(call) : '';
         const movieLimit = call.name === 'movie_songs' ? readSearchLimit(call, 15, 30) : 15;
         const pageUrl = call.name === 'open_page' ? readPageUrl(call) : null;
+        const imageQuery =
+          call.name === 'search_images' ? readSearchQuery(call, turns) : '';
+        const imageLimit =
+          call.name === 'search_images' ? readSearchLimit(call, 6, 6) : 6;
         const showImageRequest = call.name === 'show_image';
         const playUrl = call.name === 'play_music' ? readMusicUrl(call) : null;
         const playlistPlayQuery =
@@ -3244,6 +3327,7 @@ export async function requestChatReply(
           youtubeQuery.length > 0 ||
           movieQuery.length > 0 ||
           pageUrl !== null ||
+          imageQuery.length > 0 ||
           showImageRequest ||
           playUrl !== null ||
           playlistPlayQuery !== null ||
@@ -3663,6 +3747,72 @@ export async function requestChatReply(
             noteTool('play_playlist', 'Could not start the playlist', false);
             options.onToolStatus?.(null);
           }
+        } else if (imageQuery) {
+          options.onToolStatus?.({ kind: 'image_search', query: imageQuery });
+          try {
+            const outcome = await searchImages(imageQuery, {
+              maxResults: imageLimit,
+              signal: options.signal,
+            });
+            conversation.push({
+              role: 'user',
+              content: formatImageSearchResults(outcome),
+            });
+            addSources(
+              outcome.results.flatMap((result) =>
+                result.sourceUrl
+                  ? [
+                      {
+                        title: result.caption || result.providerLabel,
+                        url: result.sourceUrl,
+                      },
+                    ]
+                  : [],
+              ),
+            );
+            noteTool(
+              'search_images',
+              outcome.results.length > 0
+                ? `Found ${outcome.results.length} image${outcome.results.length === 1 ? '' : 's'} for “${truncate(imageQuery, 60)}”`
+                : `No images found for “${truncate(imageQuery, 60)}”`,
+              outcome.results.length > 0,
+            );
+            if (visualRequest && images.length === 0 && outcome.results.length > 0) {
+              const first = outcome.results.find((result) =>
+                isRenderableImageUrl(result.url),
+              );
+              if (first) {
+                images.push({
+                  url: first.url,
+                  ...(first.caption ? { caption: first.caption } : {}),
+                });
+                conversation.push({
+                  role: 'user',
+                  content:
+                    '[Tool result - show_image] A matching image from search_images was queued ' +
+                    'with its exact URL and caption. It will appear at your <image> marker if you ' +
+                    'write one on its own line, otherwise right after your text. Write one marker ' +
+                    'per image; do not paste image URLs or change the credits.',
+                });
+                noteTool(
+                  'show_image',
+                  first.caption ? `Queued image: ${first.caption}` : 'Queued image',
+                  true,
+                );
+              }
+            }
+          } catch (error) {
+            conversation.push({
+              role: 'user',
+              content:
+                `[Tool result — search_images] Image search failed for “${imageQuery}”: ` +
+                `${error instanceof Error ? error.message : 'unknown error'}. ` +
+                'Answer from what you already know; do not invent image URLs.',
+            });
+            noteTool('search_images', 'Image search failed', false);
+          } finally {
+            options.onToolStatus?.(null);
+          }
         } else if (pageUrl) {
           const page = await buildOpenPageReply({
             url: pageUrl,
@@ -3679,7 +3829,7 @@ export async function requestChatReply(
               conversation.push({
                 role: 'user',
                 content:
-                  '[Tool result - show_image] No images provided. Pass {"images":[{"url":"https://...","caption":"..."}]} using direct https image URLs from web_search/open_page results.',
+                  '[Tool result - show_image] No images provided. Pass {"images":[{"url":"https://...","caption":"..."}]} using direct https image URLs from search_images, web_search or open_page results.',
               });
               noteTool('show_image', 'Image call had no images', false);
               continue;

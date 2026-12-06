@@ -27,7 +27,7 @@ import {
   isChartLanguage,
   isMindMapLanguage,
 } from '@/components/chat/chart-block';
-import { fonts, radius } from '@/constants/tokens';
+import { fonts, radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedStyles } from '@/theme';
 
 type InlineToken = {
@@ -779,42 +779,34 @@ export const MarkdownText = memo(MarkdownTextImpl);
 
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   root: {
-    gap: 12,
+    gap: spacing.md,
   },
   paragraph: {
-    fontFamily: fonts.body,
-    fontSize: 16,
-    lineHeight: 26,
+    ...type.bodyLg,
     color: c.text,
   },
   /** First paragraph of a multi-block reply, set like a magazine deck. */
   paragraphLead: {
+    ...type.bodyLg,
     fontFamily: fonts.bodyMedium,
     fontSize: 17,
-    lineHeight: 28,
+    lineHeight: 26,
   },
   heading: {
     color: c.text,
   },
   h1: {
-    fontFamily: fonts.display,
-    fontSize: 23,
-    lineHeight: 31,
+    ...type.display,
     letterSpacing: 0.2,
   },
   h2: {
-    fontFamily: fonts.bodySemiBold,
-    fontSize: 19,
-    lineHeight: 27,
+    ...type.title,
     color: c.accent,
   },
   /** Section label: tiny, bold, spaced — a completely different texture. */
   h3: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 11,
+    ...type.overline,
     lineHeight: 18,
-    letterSpacing: 1.4,
-    textTransform: 'uppercase',
     color: c.textSecondary,
   },
   bold: {
@@ -835,11 +827,11 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     backgroundColor: c.accentSoft,
   },
   inlineCode: {
-    fontFamily: fonts.mono,
+    ...type.code,
     fontSize: 14,
     color: c.accent,
     backgroundColor: c.accentSoft,
-    borderRadius: 4,
+    borderRadius: radius.xs,
   },
   link: {
     color: c.accent,
@@ -853,37 +845,34 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   /** Display formula: centred on its own tinted row, like the code block. */
   mathBlock: {
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    backgroundColor: c.glassWeak,
     borderRadius: radius.sm,
   },
   mathBlockText: {
     fontFamily: fonts.body,
     fontSize: 17,
-    lineHeight: 28,
+    lineHeight: 26,
     color: c.text,
     textAlign: 'center',
   },
   list: {
-    gap: 6,
+    gap: spacing.xs2,
   },
   listItem: {
     flexDirection: 'row',
     alignItems: 'flex-start',
   },
   listMarker: {
+    ...type.bodyLg,
     minWidth: 22,
     fontFamily: fonts.bodySemiBold,
-    fontSize: 16,
-    lineHeight: 26,
     color: c.accent,
   },
   listText: {
+    ...type.bodyLg,
     flex: 1,
-    fontFamily: fonts.body,
-    fontSize: 16,
-    lineHeight: 26,
     color: c.text,
   },
   tableScroll: {
@@ -902,17 +891,15 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   tableHeaderRow: {
     borderTopWidth: 0,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: c.glass,
   },
   tableRowAlt: {
-    backgroundColor: 'rgba(255, 255, 255, 0.02)',
+    backgroundColor: c.glassWeak,
   },
   tableCell: {
-    paddingHorizontal: 8,
-    paddingVertical: 7,
-    fontFamily: fonts.body,
-    fontSize: 13,
-    lineHeight: 19,
+    ...type.metadata,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs2,
     color: c.text,
   },
   tableHeaderCell: {
@@ -920,26 +907,24 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     color: c.textSecondary,
   },
   codeBlock: {
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: c.glassWeak,
     borderRadius: radius.sm,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
   },
   codeText: {
-    fontFamily: fonts.mono,
-    fontSize: 13,
-    lineHeight: 20,
+    ...type.code,
     color: c.textSecondary,
   },
   quote: {
     borderLeftWidth: 2,
     borderLeftColor: c.accentBorder,
-    paddingLeft: 12,
+    paddingLeft: spacing.md,
   },
   quoteText: {
     fontFamily: fonts.bodyItalic,
     fontSize: 17,
-    lineHeight: 27,
+    lineHeight: 26,
     color: c.textSecondary,
   },
   hr: {

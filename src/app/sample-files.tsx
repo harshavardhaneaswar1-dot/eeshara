@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { PressableScale } from '@/components/pressable-scale';
 import { radius, spacing, type } from '@/constants/tokens';
-import { ensureSampleFile, SAMPLE_FILES, isSampleSupportedInExpoGo } from '@/state/sample-files';
+import { ensureSampleFile, isSampleSupported, SAMPLE_FILES } from '@/state/sample-files';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 export default function SampleFilesScreen() {
@@ -37,17 +37,17 @@ export default function SampleFilesScreen() {
         </PressableScale>
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>Sample files</Text>
-          <Text style={styles.subtitle}>Test the custom file viewer (Expo Go friendly where possible)</Text>
+          <Text style={styles.subtitle}>Open a sample document to see how files look here.</Text>
         </View>
       </View>
       <ScrollView contentContainerStyle={styles.content}>
         {SAMPLE_FILES.map((sample) => {
-          const supported = isSampleSupportedInExpoGo(sample.name);
+          const supported = isSampleSupported(sample.name);
           return (
             <PressableScale key={sample.name} onPress={() => void open(sample)} style={styles.row} accessibilityRole="button" accessibilityLabel={`Open ${sample.name}`}>
               <View style={styles.rowText}>
                 <Text style={styles.name}>{sample.name}</Text>
-                <Text style={styles.desc}>{sample.description}{!supported ? ' · native build needed in Expo Go' : ''}</Text>
+                <Text style={styles.desc}>{sample.description}{!supported ? ' · needs the full app' : ''}</Text>
               </View>
               {busy === sample.name ? <ActivityIndicator color={tc.accent} /> : <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} size={18} tintColor={tc.textSecondary} />}
             </PressableScale>
@@ -61,11 +61,11 @@ export default function SampleFilesScreen() {
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   screen: { flex: 1, backgroundColor: c.bg },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.hairlineSoft },
-  backBtn: { width: 36, height: 36, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: c.surface },
+  backBtn: { width: 44, height: 44, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: c.surface1 },
   title: { ...type.heading, color: c.text },
   subtitle: { ...type.bodySm, color: c.textSecondary },
   content: { padding: spacing.md, gap: spacing.sm },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, borderRadius: radius.md, backgroundColor: c.surface, borderWidth: 1, borderColor: c.hairlineSoft },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, borderRadius: radius.md, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.hairlineSoft },
   rowText: { flex: 1, gap: 2 },
   name: { ...type.bodyMedium, color: c.text },
   desc: { ...type.bodySm, color: c.textSecondary },

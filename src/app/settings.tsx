@@ -1,5 +1,4 @@
 import Constants from 'expo-constants';
-import { LinearGradient } from 'expo-linear-gradient';
 import { router, useIsFocused } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { SymbolView } from 'expo-symbols';
@@ -17,12 +16,14 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { EmptyBlock } from '@/components/home/empty-block';
 import { SleepTimerSheet } from '@/components/home/sleep-timer-sheet';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { StorageSettingsRow } from '@/components/storage/storage-settings-row';
+import { AutoThemeCard, ThemePreviewCard } from '@/components/theme-preview';
 import { useToast } from '@/components/toast';
-import { SettingsGroup, SettingsRow } from '@/components/ui';
+import { Chip, SettingsGroup, SettingsRow } from '@/components/ui';
 import {
   control,
   opacity,
@@ -55,16 +56,29 @@ import {
 } from '@/state/preferences';
 import { resetAppData } from '@/state/reset';
 import { clearSearchHistory } from '@/state/search-history';
-import { setTheme } from '@/state/theme';
+import { setTheme, setThemeMode } from '@/state/theme';
 import { confirm } from '@/utils/confirm';
 import { haptics } from '@/utils/haptics';
 import {
     type ThemeColors,
     usePalette,
+    useThemeMode,
     useThemedColors,
     useThemedStyles,
 } from '@/theme';
 import { FEATURED_THEME_IDS, THEMES, THEME_LIST, type Palette } from '@/theme/palettes';
+
+/** Static index for the local-only settings filter — nothing here is persisted. */
+const SETTINGS_SECTIONS = [
+  { title: 'Profile', keywords: 'name language region save' },
+  { title: 'Appearance', keywords: 'accent colour color theme palette' },
+  { title: 'Playback', keywords: 'sleep timer stats autoplay audio quality data saver' },
+  { title: 'Assistant', keywords: 'ai providers keys persona' },
+  { title: 'Data', keywords: 'history recent memory share storage cache reset' },
+  { title: 'About', keywords: 'version updates terms jiosaavn youtube' },
+] as const;
+
+type SettingsSectionTitle = (typeof SETTINGS_SECTIONS)[number]['title'];
 
 export default function SettingsScreen() {
   const tc = useThemedColors();
@@ -82,6 +96,7 @@ export default function SettingsScreen() {
   // the picker's checkmark (and, after style conversion, the page itself)
   // follows the new palette instantly.
   const { id: themeId } = usePalette();
+  const autoTheme = useThemeMode();
   const [name, setName] = useState('');
   const [language, setLanguage] = useState<LanguageCode | null>(null);
   const [country, setCountry] = useState<CountryCode | null>(null);
@@ -89,6 +104,8 @@ export default function SettingsScreen() {
   const [autoplay, setAutoplayState] = useState(getAutoplay());
   const [timerVisible, setTimerVisible] = useState(false);
   const [baseline, setBaseline] = useState<{ name: string; country: CountryCode } | null>(null);
+  const [filter, setFilter] = useState('');
+  const [section, setSection] = useState<'All' | SettingsSectionTitle>('All');
 
   useEffect(() => {
     let cancelled = false;
@@ -183,7 +200,39 @@ export default function SettingsScreen() {
 
   const changeTheme = (item: Palette) => {
     if (themeId === item.id) return;
-    void setTheme(item.id).then(() => toast(`${item.label} theme on`));
+    const previous = themeId;
+    // Auto stays on: choosing a colour while it runs just changes the fallback
+    // used for covers that cannot supply a readable tone.
+    const fallbackOnly = autoTheme === 'auto';
+    void setTheme(item.id).then(() =>
+      toast({
+        message: fallbackOnly
+          ? `${item.label} saved as auto fallback`
+          : `${item.label} theme on`,
+        actionLabel: 'Undo',
+        onAction: () => {
+          void setTheme(previous).then(() =>
+            toast(
+              fallbackOnly
+                ? `${THEMES[previous].label} fallback restored`
+                : `${THEMES[previous].label} theme restored`,
+            ),
+          );
+        },
+      }),
+    );
+  };
+
+  const toggleAutoTheme = () => {
+    const next = autoTheme === 'auto' ? 'manual' : 'auto';
+    haptics.light();
+    void setThemeMode(next).then(() =>
+      toast(
+        next === 'auto'
+          ? 'Auto theme on - follows each song'
+          : 'Auto theme off - selected colour restored',
+      ),
+    );
   };
 
   const toggleAutoplay = () => {
@@ -286,6 +335,15 @@ export default function SettingsScreen() {
       ? `Sleep timer — ${remainingMin} min left`
       : 'Sleep timer';
 
+  const query = filter.trim().toLowerCase();
+  const visibleSections = SETTINGS_SECTIONS.filter(
+    (item) =>
+      (section === 'All' || section === item.title) &&
+      (query === '' || `${item.title} ${item.keywords}`.toLowerCase().includes(query)),
+  );
+  const shows = (title: SettingsSectionTitle) =>
+    visibleSections.some((item) => item.title === title);
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <ScreenHeader
@@ -312,6 +370,65 @@ export default function SettingsScreen() {
           </View>
         </View>
 
+        <View style={styles.filterBlock}>
+          <View style={styles.filterField}>
+            <SymbolView
+              name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+              size={16}
+              tintColor={tc.textSecondary}
+            />
+            <TextInput
+              value={filter}
+              onChangeText={setFilter}
+              placeholder="Find a setting"
+              placeholderTextColor={tc.textSecondary}
+              autoCorrect={false}
+              autoCapitalize="none"
+              style={styles.filterInput}
+              accessibilityLabel="Find a setting"
+            />
+            {filter ? (
+              <PressableScale
+                onPress={() => setFilter('')}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Clear setting search">
+                <SymbolView
+                  name={{ ios: 'xmark.circle.fill', android: 'close', web: 'close' }}
+                  size={16}
+                  tintColor={tc.textSecondary}
+                />
+              </PressableScale>
+            ) : null}
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterChips}>
+            {(['All', ...SETTINGS_SECTIONS.map((item) => item.title)] as const).map((item) => (
+              <Chip
+                key={item}
+                label={item}
+                selected={section === item}
+                onPress={() => setSection(item)}
+              />
+            ))}
+          </ScrollView>
+          {visibleSections.length === 0 ? (
+            <EmptyBlock
+              icon={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+              title="No matching settings"
+              body="Try another word, or clear the filter to see everything."
+              actionLabel="Show all"
+              onAction={() => {
+                setFilter('');
+                setSection('All');
+              }}
+            />
+          ) : null}
+        </View>
+
+        {shows('Profile') ? (
         <SettingsGroup title="Profile">
           <Text style={styles.label}>Your name</Text>
           <TextInput
@@ -392,9 +509,18 @@ export default function SettingsScreen() {
             songs are available.
           </Text>
         </SettingsGroup>
+        ) : null}
 
+        {shows('Appearance') ? (
         <SettingsGroup title="Appearance">
-          <Text style={[styles.label, styles.labelSpaced]}>Accent colour — applies instantly</Text>
+          <Text style={[styles.label, styles.labelSpaced]}>Theme - applies instantly</Text>
+          <View style={styles.autoThemeWrap}>
+            <AutoThemeCard
+              active={autoTheme === 'auto'}
+              fallback={THEMES[themeId]}
+              onPress={toggleAutoTheme}
+            />
+          </View>
           <View
             style={styles.languageGrid}
             accessibilityRole="radiogroup"
@@ -402,23 +528,13 @@ export default function SettingsScreen() {
             {FEATURED_THEME_IDS.map((id) => {
               const item = THEMES[id];
               return (
-                <PressableScale
+                <ThemePreviewCard
                   key={item.id}
+                  palette={item}
+                  active={themeId === item.id}
+                  note={autoTheme === 'auto' && themeId === item.id ? 'Fallback' : undefined}
                   onPress={() => changeTheme(item)}
-                  style={[
-                    styles.languageCard,
-                    themeId === item.id && styles.languageCardActive,
-                  ]}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: themeId === item.id }}>
-                  <LinearGradient
-                    colors={item.swatch}
-                    start={{ x: 0, y: 0.5 }}
-                    end={{ x: 1, y: 0.5 }}
-                    style={styles.themeSwatch}
-                  />
-                  <Text style={styles.languageLabel}>{item.label}</Text>
-                </PressableScale>
+                />
               );
             })}
             <PressableScale
@@ -431,25 +547,30 @@ export default function SettingsScreen() {
               accessibilityLabel={`More themes — ${THEME_LIST.length} colours`}>
               <View style={[styles.themeSwatch, styles.moreSwatch]}>
                 <SymbolView
-                  name="paintpalette.fill"
-                  size={14}
-                  weight="semibold"
+                  name={{ ios: 'paintpalette.fill', android: 'palette', web: 'palette' }}
+                  size={16}
                   tintColor={tc.accent}
                 />
+                <Text style={styles.moreSwatchText}>
+                  {THEME_LIST.length - FEATURED_THEME_IDS.length} more
+                </Text>
               </View>
-              <Text style={styles.languageLabel}>More themes</Text>
+              <Text style={styles.languageLabel}>All themes</Text>
               <Text style={styles.moreCount}>
                 {FEATURED_THEME_IDS.includes(themeId)
                   ? `${THEME_LIST.length} colours`
-                  : `${THEMES[themeId].label} active`}
+                  : `${THEMES[themeId].label} ${autoTheme === 'auto' ? 'fallback' : 'active'}`}
               </Text>
             </PressableScale>
           </View>
           <Text style={styles.hint}>
-            Recolours buttons, the player glow and the tab tint. Dark surfaces stay dark.
+            Auto follows each song&apos;s artwork across the whole app. The selected colour is the
+            fallback when a cover has no readable colour.
           </Text>
         </SettingsGroup>
+        ) : null}
 
+        {shows('Playback') ? (
         <SettingsGroup title="Playback">
           <SettingsRow
             label={sleepLabel}
@@ -505,7 +626,9 @@ export default function SettingsScreen() {
           </View>
           <Text style={styles.hint}>Applies to the next songs you play. YouTube streams are unaffected.</Text>
         </SettingsGroup>
+        ) : null}
 
+        {shows('Assistant') ? (
         <SettingsGroup title="Assistant">
           <SettingsRow
             label="AI providers & keys"
@@ -521,7 +644,9 @@ export default function SettingsScreen() {
             Keys stay on this device. Persona shapes how the assistant replies.
           </Text>
         </SettingsGroup>
+        ) : null}
 
+        {shows('Data') ? (
         <SettingsGroup title="Data">
           <SettingsRow
             label="Clear search history"
@@ -553,16 +678,18 @@ export default function SettingsScreen() {
             onPress={resetApp}
           />
         </SettingsGroup>
+        ) : null}
 
+        {shows('About') ? (
         <SettingsGroup title="About">
-          <Text style={styles.aboutRow}>Music · version {Constants.expoConfig?.version ?? '1.0.0'}</Text>
+          <Text style={styles.aboutRow}>Eeshara · version {Constants.expoConfig?.version ?? '1.0.0'}</Text>
           <Text style={styles.aboutBody}>
             Streams from JioSaavn and YouTube. No account, no ads — your library stays on this
-            device. Dark theme only.
+            device. Pick any of {THEME_LIST.length} colour themes in Appearance.
           </Text>
           <Text style={styles.aboutBody}>
-            Playback powered by Expo Audio. Lyrics by JioSaavn. Charts and search results belong to
-            their respective owners.
+            Playback powered by Expo Audio. Lyrics from LRCLib, Genius, JioSaavn, Gaana and
+            lyrics.ovh. Charts and search results belong to their respective owners.
           </Text>
           <SettingsRow
             label="App updates"
@@ -580,6 +707,7 @@ export default function SettingsScreen() {
             onPress={() => WebBrowser.openBrowserAsync('https://www.youtube.com/t/terms')}
           />
         </SettingsGroup>
+        ) : null}
       </ScrollView>
 
       <SleepTimerSheet visible={timerVisible} onClose={() => setTimerVisible(false)} />
@@ -597,6 +725,30 @@ const stylesFactory = (c: ThemeColors) =>
     padding: spacing.lg,
     gap: spacing.lg,
     paddingBottom: spacing.xxl,
+  },
+  filterBlock: {
+    gap: spacing.sm,
+  },
+  filterField: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: control.touch,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.sm,
+    backgroundColor: c.glass,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+  },
+  filterInput: {
+    flex: 1,
+    color: c.text,
+    ...type.body,
+  },
+  filterChips: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
   },
   hero: {
     flexDirection: 'row',
@@ -646,6 +798,9 @@ const stylesFactory = (c: ThemeColors) =>
     ...type.body,
     paddingHorizontal: spacing.md,
   },
+  autoThemeWrap: {
+    marginBottom: spacing.sm,
+  },
   languageGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -677,15 +832,23 @@ const stylesFactory = (c: ThemeColors) =>
     marginTop: 1,
   },
   themeSwatch: {
-    height: 22,
-    borderRadius: radius.xs,
+    height: 40,
+    borderRadius: radius.sm,
     marginBottom: spacing.sm,
     alignSelf: 'stretch',
   },
   moreSwatch: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: c.accentSoft,
+    gap: spacing.xs,
+    backgroundColor: c.surface1,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+  },
+  moreSwatchText: {
+    ...type.caption,
+    color: c.accent,
   },
   moreCount: {
     ...type.bodySm,
@@ -706,7 +869,7 @@ const stylesFactory = (c: ThemeColors) =>
   },
   saveLabel: {
     ...type.button,
-    color: c.accentInk,
+    color: c.onAccent,
   },
   hint: {
     ...type.bodySm,

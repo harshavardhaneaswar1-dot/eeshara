@@ -2,7 +2,7 @@ import type { DocumentPickerAsset } from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
+import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import {
   FlatList,
@@ -29,18 +29,17 @@ import { PressableScale } from '@/components/pressable-scale';
 import { TrackRow } from '@/components/track-row';
 import { Button } from '@/components/ui';
 import { useToast } from '@/components/toast';
-import { fonts, layout, radius, spacing, type } from '@/constants/tokens';
+import { control, layout, radius, spacing, type } from '@/constants/tokens';
 import { useDownloads, useDownloadsShelf } from '@/state/downloads';
 import { useFavorites } from '@/state/favorites';
 import { MIN_TRACKS_FOR_TOP, usePlayStats } from '@/state/play-stats';
 import { usePlayerActions, usePlayerQueue } from '@/state/player';
 import { useSavedPlaylists, type SavedPlaylist } from '@/state/playlists';
-import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
+import { type ThemeAccess, type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { confirm } from '@/utils/confirm';
 import { openSavedPlaylist } from '@/utils/open-saved-playlist';
 import { csvPlaylistName, parsePlaylistCsv, resolveCsvRows } from '@/utils/playlist-csv';
 import {
-  distinctArtistCount,
   formatListeningTime,
   listeningSeconds as totalListeningSeconds,
   rankTopArtists,
@@ -48,12 +47,34 @@ import {
 
 type Segment = 'playlists' | 'downloads' | 'favorites' | 'history' | 'stats';
 
-const SEGMENTS: { key: Segment; label: string }[] = [
-  { key: 'playlists', label: 'Playlists' },
-  { key: 'downloads', label: 'Downloads' },
-  { key: 'favorites', label: 'Favourites' },
-  { key: 'history', label: 'History' },
-  { key: 'stats', label: 'Stats' },
+type SegmentIcon = { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
+
+const SEGMENTS: { key: Segment; label: string; icon: SegmentIcon }[] = [
+  {
+    key: 'playlists',
+    label: 'Playlists',
+    icon: { ios: 'music.note.list', android: 'library_music', web: 'library_music' },
+  },
+  {
+    key: 'downloads',
+    label: 'Downloads',
+    icon: { ios: 'arrow.down.circle', android: 'download', web: 'download' },
+  },
+  {
+    key: 'favorites',
+    label: 'Favourites',
+    icon: { ios: 'heart.fill', android: 'favorite', web: 'favorite' },
+  },
+  {
+    key: 'history',
+    label: 'History',
+    icon: { ios: 'clock.arrow.circlepath', android: 'history', web: 'history' },
+  },
+  {
+    key: 'stats',
+    label: 'Stats',
+    icon: { ios: 'chart.bar.fill', android: 'bar_chart', web: 'bar_chart' },
+  },
 ];
 
 /** Bottom clearance for the floating mini-player inside a tab screen. */
@@ -63,7 +84,30 @@ function formatCount(count: number): string {
   return count > 99 ? '99+' : String(count);
 }
 
+/**
+ * Deterministic cover tint for a saved playlist.
+ *
+ * Playlists without artwork all fell back to the same aurora gradient, so a
+ * library of ten mixes looked like ten copies of one row. The id hash picks a
+ * stable gradient, and adding or removing rows never reshuffles the others.
+ */
+function playlistTint(id: string, tc: ThemeAccess): readonly [string, string] {
+  let hash = 0;
+  for (let i = 0; i < id.length; i += 1) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  }
+  const tints: readonly (readonly [string, string])[] = [
+    tc.gradients.aurora,
+    tc.gradients.violet,
+    tc.gradients.midnight,
+    [tc.accent, tc.ambientViolet] as const,
+    [tc.ambientViolet, tc.accent] as const,
+  ];
+  return tints[hash % tints.length];
+}
+
 export function LibraryTab() {
+  const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const [segment, setSegment] = useState<Segment>('playlists');
   const { playlists } = useSavedPlaylists();
@@ -81,12 +125,7 @@ export function LibraryTab() {
 
   return (
     <View style={styles.wrap}>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.segmentScroll}
-        contentContainerStyle={styles.segmentRow}
-        accessibilityRole="tablist">
+      <View style={styles.segmentGrid} accessibilityRole="tablist">
         {SEGMENTS.map((item) => {
           const active = item.key === segment;
           const count = counts[item.key];
@@ -100,7 +139,14 @@ export function LibraryTab() {
                 count !== null && count > 0 ? `${item.label}, ${count}` : item.label
               }
               accessibilityState={{ selected: active }}>
-              <Text style={[styles.segmentLabel, active && styles.segmentLabelActive]}>
+              <SymbolView
+                name={item.icon}
+                size={16}
+                tintColor={active ? tc.accent : tc.textSecondary}
+              />
+              <Text
+                numberOfLines={1}
+                style={[styles.segmentLabel, active && styles.segmentLabelActive]}>
                 {item.label}
               </Text>
               {count !== null && count > 0 ? (
@@ -111,7 +157,7 @@ export function LibraryTab() {
             </PressableScale>
           );
         })}
-      </ScrollView>
+      </View>
 
       <View style={styles.pane}>
         {segment === 'playlists' && <PlaylistsPane />}
@@ -310,7 +356,7 @@ function PlaylistsPane() {
     subtitle: playlist.count > 0 ? `${playlist.count} songs` : 'Empty playlist',
     artwork: playlist.artwork || undefined,
     icon: { ios: 'music.note.list', android: 'library_music', web: 'library_music' },
-    tint: tc.gradients.aurora,
+    tint: playlistTint(playlist.id, tc),
     onPress: () => openSavedPlaylist(playlist),
     menu: [
       {
@@ -333,36 +379,47 @@ function PlaylistsPane() {
 
   return (
     <View style={styles.paneFill}>
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled">
-        <LibraryQuickActions actions={actions} />
-
-        <View style={styles.block}>
-          <SectionHead title="Your playlists" count={playlists.length} />
-          <View style={styles.rowList}>
-            <LibraryPlaylistRow item={top50} />
-            {rows.map((row) => (
-              <LibraryPlaylistRow key={row.id} item={row} />
-            ))}
+      {/* FlatList, not a mapped ScrollView: saved playlists can grow without
+          mounting a row per playlist up front. The Top 50 entry stays in the
+          header so it is always first and never re-created by the virtualizer. */}
+      <FlatList
+        data={rows}
+        keyExtractor={(row) => row.id}
+        renderItem={({ item }) => (
+          <View style={styles.listRow}>
+            <LibraryPlaylistRow item={item} />
           </View>
-        </View>
-
-        {playlists.length === 0 ? (
-          <EmptyBlock
-            icon={{ ios: 'music.note.list', android: 'library_music', web: 'library_music' }}
-            title="Build your first playlist"
-            body="Paste a JioSaavn or YouTube link, or start an empty playlist and add songs from anywhere in the app."
-            actionLabel="Add playlist"
-            onAction={() => setSheetVisible(true)}
-          />
-        ) : (
-          <Text style={styles.hint}>
-            Use the menu on a playlist to open it or remove it from your library.
-          </Text>
         )}
-      </ScrollView>
+        ListHeaderComponent={
+          <View style={styles.listHeader}>
+            <LibraryQuickActions actions={actions} />
+            <View style={styles.block}>
+              <SectionHead title="Your playlists" count={playlists.length} />
+              <LibraryPlaylistRow item={top50} />
+            </View>
+          </View>
+        }
+        ListFooterComponent={
+          playlists.length === 0 ? (
+            <View style={styles.listFooter}>
+              <EmptyBlock
+                icon={{ ios: 'music.note.list', android: 'library_music', web: 'library_music' }}
+                title="Build your first playlist"
+                body="Paste a JioSaavn or YouTube link, or start an empty playlist and add songs from anywhere in the app."
+                actionLabel="Add playlist"
+                onAction={() => setSheetVisible(true)}
+              />
+            </View>
+          ) : (
+            <Text style={[styles.hint, styles.listFooter]}>
+              Use the menu on a playlist to open it or remove it from your library.
+            </Text>
+          )
+        }
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      />
 
       <AddPlaylistSheet visible={sheetVisible} onClose={() => setSheetVisible(false)} />
       <FilePickSheet
@@ -596,28 +653,24 @@ function HistoryPane() {
   );
 }
 
-function StatCell({ label, value }: { label: string; value: string }) {
-  const styles = useThemedStyles(stylesFactory);
-  return (
-    <View style={styles.statCell}>
-      <Text style={styles.statValue}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
-    </View>
-  );
-}
-
 function StatsPane() {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
+  const player = usePlayerActions();
   const { topTracks, counts, distinctTracks, totalPlays } = usePlayStats();
-  const topArtists = useMemo(() => rankTopArtists(topTracks, counts, 5), [counts, topTracks]);
-  const artistCount = useMemo(() => distinctArtistCount(topTracks), [topTracks]);
-  const maxPlays = topArtists[0]?.plays ?? 1;
   const listenedSeconds = useMemo(
     () => totalListeningSeconds(topTracks, counts),
     [counts, topTracks],
   );
+  const topArtist = useMemo(
+    () => rankTopArtists(topTracks, counts, 1)[0],
+    [counts, topTracks],
+  );
+  const topTrack = topTracks[0];
+  const topTrackPlays = topTrack ? counts[topTrack.id] ?? 0 : 0;
 
+  // A snapshot, not a second stats screen: total time plus the two things you
+  // actually want at a glance, then one clear door to the full breakdown.
   return (
     <ScrollView
       contentContainerStyle={styles.scrollContent}
@@ -630,83 +683,92 @@ function StatsPane() {
           style={StyleSheet.absoluteFill}
         />
         <View style={styles.statsSeam} />
-        <Text style={styles.statsOverline}>TOTAL LISTENING</Text>
+        <Text style={styles.statsOverline}>LISTENING SNAPSHOT</Text>
         <Text style={styles.statsTotal}>{formatListeningTime(listenedSeconds)}</Text>
         <Text style={styles.statsHint}>
-          {totalPlays} {totalPlays === 1 ? 'play' : 'plays'} across {distinctTracks}{' '}
+          All time · {totalPlays} {totalPlays === 1 ? 'play' : 'plays'} · {distinctTracks}{' '}
           {distinctTracks === 1 ? 'song' : 'songs'}
         </Text>
-        <View style={styles.statRow}>
-          <StatCell label="Plays" value={String(totalPlays)} />
-          <View style={styles.statDivider} />
-          <StatCell label="Songs" value={String(distinctTracks)} />
-          <View style={styles.statDivider} />
-          <StatCell label="Artists" value={String(artistCount)} />
-        </View>
       </View>
 
-      <SectionHead title="Top artists" count={topArtists.length} />
+      <SectionHead title="Highlights" />
 
-      {topArtists.length === 0 ? (
+      {topArtist && topTrack ? (
+        <View style={styles.highlightList}>
+          <PressableScale
+            onPress={() =>
+              router.push({ pathname: '/artist', params: { name: topArtist.artist } })
+            }
+            style={styles.highlightCard}
+            accessibilityRole="button"
+            accessibilityLabel={`Top artist ${topArtist.artist}, ${topArtist.plays} plays. Open artist.`}>
+            <View style={styles.highlightIcon}>
+              <SymbolView
+                name={{ ios: 'person.fill', android: 'person', web: 'person' }}
+                size={20}
+                tintColor={tc.accent}
+              />
+            </View>
+            <View style={styles.highlightText}>
+              <Text style={styles.highlightEyebrow}>TOP ARTIST</Text>
+              <Text numberOfLines={1} style={styles.highlightTitle}>
+                {topArtist.artist}
+              </Text>
+              <Text style={styles.highlightSub}>
+                {topArtist.plays} {topArtist.plays === 1 ? 'play' : 'plays'} ·{' '}
+                {topArtist.tracks} {topArtist.tracks === 1 ? 'track' : 'tracks'}
+              </Text>
+            </View>
+            <SymbolView
+              name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+              size={16}
+              tintColor={tc.textSecondary}
+            />
+          </PressableScale>
+
+          <PressableScale
+            onPress={() => player.playTrack(topTrack)}
+            style={styles.highlightCard}
+            accessibilityRole="button"
+            accessibilityLabel={`Most played track: ${topTrack.title} by ${topTrack.artist}, ${topTrackPlays} plays. Play track.`}>
+            <View style={styles.highlightIcon}>
+              <SymbolView
+                name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
+                size={20}
+                tintColor={tc.accent}
+              />
+            </View>
+            <View style={styles.highlightText}>
+              <Text style={styles.highlightEyebrow}>MOST PLAYED</Text>
+              <Text numberOfLines={1} style={styles.highlightTitle}>
+                {topTrack.title}
+              </Text>
+              <Text numberOfLines={1} style={styles.highlightSub}>
+                {topTrack.artist} · {topTrackPlays}{' '}
+                {topTrackPlays === 1 ? 'play' : 'plays'}
+              </Text>
+            </View>
+            <SymbolView
+              name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+              size={16}
+              tintColor={tc.textSecondary}
+            />
+          </PressableScale>
+        </View>
+      ) : (
         <EmptyBlock
           icon={{ ios: 'chart.bar', android: 'insert_chart', web: 'insert_chart' }}
           title="Stats are warming up"
-          body="Play a few songs and your most-listened artists will show up here."
+          body="Play a few songs and your top artist and most played track will appear here."
         />
-      ) : (
-        <View style={styles.artistList}>
-          {topArtists.map(({ artist, plays, tracks }, index) => (
-            <PressableScale
-              key={artist}
-              onPress={() => router.push({ pathname: '/artist', params: { name: artist } })}
-              style={styles.artistRow}
-              accessibilityRole="button"
-              accessibilityLabel={`Open ${artist}, ${plays} plays across ${tracks} tracks`}>
-              <Text style={[styles.artistRank, index < 3 && styles.artistRankTop]}>
-                {String(index + 1).padStart(2, '0')}
-              </Text>
-              <View style={styles.artistMeta}>
-                <View style={styles.artistTopLine}>
-                  <Text numberOfLines={1} style={styles.artistName}>
-                    {artist}
-                  </Text>
-                  <Text style={styles.artistPlays}>{plays}</Text>
-                </View>
-                <Text style={styles.artistTracks}>
-                  {tracks} {tracks === 1 ? 'track' : 'tracks'}
-                </Text>
-                <View style={styles.barTrack}>
-                  <View
-                    style={[
-                      styles.barFill,
-                      { width: `${Math.max(6, Math.round((plays / maxPlays) * 100))}%` },
-                    ]}
-                  />
-                </View>
-              </View>
-              <SymbolView
-                name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
-                size={16}
-                tintColor={tc.textSecondary}
-              />
-            </PressableScale>
-          ))}
-        </View>
       )}
 
-      <View style={styles.statsActions}>
-        <Button label="Open full stats" size="lg" onPress={() => router.push('/stats')} />
-        {topTracks.length > 0 ? (
-          <Button
-            label="Open Your Top 50"
-            size="lg"
-            variant="secondary"
-            onPress={() =>
-              router.push({ pathname: '/playlist', params: { kind: 'top50', title: 'Your Top 50' } })
-            }
-          />
-        ) : null}
-      </View>
+      <Button
+        label="Open full stats"
+        size="lg"
+        onPress={() => router.push('/stats')}
+        style={styles.statsCta}
+      />
     </ScrollView>
   );
 }
@@ -715,32 +777,31 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   wrap: {
     flex: 1,
   },
-  segmentScroll: {
-    flexGrow: 0,
-    marginHorizontal: -spacing.lg,
-  },
-  segmentRow: {
-    paddingHorizontal: spacing.lg,
+  segmentGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   segment: {
+    flexGrow: 1,
+    flexBasis: '30%',
+    minHeight: control.touch,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    minHeight: 44,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radius.pill,
-    backgroundColor: c.surface,
+    justifyContent: 'center',
+    gap: spacing.xs2,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.md2,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
   segmentActive: {
     backgroundColor: c.accentSoft,
-    borderColor: c.accent,
+    borderColor: c.accentBorder,
   },
   segmentLabel: {
-    ...type.bodySm,
-    fontFamily: fonts.bodySemiBold,
+    ...type.caption,
     color: c.textSecondary,
   },
   segmentLabelActive: {
@@ -749,6 +810,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   segmentCount: {
     ...type.micro,
     color: c.textSecondary,
+    fontVariant: ['tabular-nums'],
   },
   segmentCountActive: {
     color: c.accent,
@@ -766,6 +828,15 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   listContent: {
     paddingBottom: BOTTOM_INSET,
+  },
+  listHeader: {
+    gap: spacing.xl,
+  },
+  listRow: {
+    marginTop: spacing.sm,
+  },
+  listFooter: {
+    marginTop: spacing.xl,
   },
   emptyListContent: {
     flexGrow: 1,
@@ -802,9 +873,6 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     ...type.bodySm,
     color: c.accent,
   },
-  rowList: {
-    gap: spacing.sm,
-  },
   hint: {
     ...type.bodySm,
     color: c.textSecondary,
@@ -812,12 +880,11 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.lg,
   },
   clearLabel: {
-    ...type.bodySm,
-    fontFamily: fonts.bodySemiBold,
+    ...type.bodySemiBold,
     color: c.accent,
   },
   downloadRow: {
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
@@ -855,87 +922,48 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     ...type.bodySm,
     color: c.textSecondary,
   },
-  statRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: spacing.xl,
+  highlightList: {
+    gap: spacing.sm,
   },
-  statCell: {
-    flex: 1,
-    gap: 2,
-  },
-  statValue: {
-    ...type.title,
-    color: c.text,
-  },
-  statLabel: {
-    ...type.label,
-    color: c.textSecondary,
-  },
-  statDivider: {
-    width: StyleSheet.hairlineWidth,
-    alignSelf: 'stretch',
-    backgroundColor: c.hairline,
-    marginHorizontal: spacing.md,
-  },
-  artistList: {
-    gap: spacing.xs,
-  },
-  artistRow: {
+  highlightCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    minHeight: 56,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.sm,
-    borderRadius: radius.sm,
+    minHeight: 76,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md2,
+    backgroundColor: c.surface1,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
   },
-  artistRank: {
-    ...type.timecode,
-    fontVariant: ['tabular-nums'],
-    color: c.textSecondary,
-    width: 22,
+  highlightIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: c.accentFaint,
   },
-  artistRankTop: {
-    color: c.accent,
-  },
-  artistMeta: {
+  highlightText: {
     flex: 1,
-    gap: 2,
     minWidth: 0,
+    gap: 1,
   },
-  artistTopLine: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: spacing.sm,
+  highlightEyebrow: {
+    ...type.overline,
+    color: c.accent,
+    letterSpacing: 1.1,
   },
-  artistName: {
-    ...type.bodyMedium,
+  highlightTitle: {
+    ...type.bodySemiBold,
     color: c.text,
-    flex: 1,
   },
-  artistPlays: {
-    ...type.timecode,
-    fontVariant: ['tabular-nums'],
+  highlightSub: {
+    ...type.caption,
     color: c.textSecondary,
   },
-  artistTracks: {
-    ...type.micro,
-    color: c.textSecondary,
-  },
-  barTrack: {
-    height: 2.5,
-    marginTop: 2,
-    borderRadius: radius.progress,
-    backgroundColor: c.hairlineSoft,
-    overflow: 'hidden',
-  },
-  barFill: {
-    height: '100%',
-    borderRadius: radius.progress,
-    backgroundColor: c.accent,
-  },
-  statsActions: {
-    gap: spacing.sm,
+  statsCta: {
+    marginTop: spacing.xs,
   },
 });

@@ -16,7 +16,7 @@ import type { ChatReplyImage } from '@/api/chat-ai';
 import { MarkdownText } from '@/components/markdown-text';
 import { PressableScale } from '@/components/pressable-scale';
 import { useToast } from '@/components/toast';
-import { fonts, radius, spacing } from '@/constants/tokens';
+import { colors, overlay, radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 type MediaLibraryModule = typeof import('expo-media-library/legacy');
@@ -111,7 +111,7 @@ function ImageCard({
       console.warn('Saving the chat image failed', error);
       toast(
         IN_EXPO_GO
-          ? 'Saving needs the app build - Expo Go cannot grant photo access.'
+          ? 'Saving images needs the full app build.'
           : 'Could not save the image.',
         'error',
       );
@@ -164,7 +164,7 @@ function ImageCard({
                   web: saving ? 'hourglass_empty' : 'file_download',
                 }}
                 size={13}
-                tintColor="#FFFFFF"
+                tintColor={colors.text}
               />
               <Text style={styles.saveChipText}>{saving ? 'Saving…' : 'Save'}</Text>
             </PressableScale>
@@ -185,7 +185,7 @@ function ImageCard({
           hitSlop={12}
           accessibilityRole="button"
           accessibilityLabel="Close image">
-          <SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }} size={18} tintColor="#FFFFFF" />
+          <SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }} size={18} tintColor={colors.text} />
         </Pressable>
       </Modal>
     </View>
@@ -308,7 +308,7 @@ const stylesFactory = (c: ThemeColors) =>
       borderRadius: radius.md,
       borderWidth: 1,
       borderColor: c.accentBorder,
-      backgroundColor: c.surfaceRaised,
+      backgroundColor: c.surface2,
       overflow: 'hidden',
       height: 240,
     },
@@ -316,7 +316,7 @@ const stylesFactory = (c: ThemeColors) =>
       borderRadius: radius.sm,
       borderWidth: 1,
       borderColor: c.hairlineSoft,
-      backgroundColor: c.surfaceRaised,
+      backgroundColor: c.surface2,
       overflow: 'hidden',
       height: 160,
     },
@@ -333,7 +333,7 @@ const stylesFactory = (c: ThemeColors) =>
       borderRadius: radius.md,
       borderWidth: 1,
       borderColor: c.hairlineSoft,
-      backgroundColor: c.surface,
+      backgroundColor: c.surface1,
       padding: spacing.xs,
     },
     galleryRow: {
@@ -345,26 +345,23 @@ const stylesFactory = (c: ThemeColors) =>
     },
     saveChip: {
       alignItems: 'center',
-      backgroundColor: 'rgba(15, 18, 34, 0.72)',
-      borderRadius: radius.xs + 4,
+      backgroundColor: overlay.sheet,
+      borderRadius: radius.sm,
       flexDirection: 'row',
       gap: spacing.xs,
       paddingHorizontal: spacing.sm,
-      paddingVertical: spacing.xs + 1,
+      paddingVertical: spacing.xs,
       position: 'absolute',
       right: spacing.sm,
       top: spacing.sm,
     },
     saveChipText: {
-      color: '#FFFFFF',
-      fontFamily: fonts.bodyMedium,
-      fontSize: 12,
+      ...type.bodySm,
+      color: colors.text,
     },
     caption: {
+      ...type.bodySm,
       color: c.textSecondary,
-      fontFamily: fonts.body,
-      fontSize: 12,
-      lineHeight: 17,
     },
     fallback: {
       alignItems: 'center',
@@ -375,16 +372,15 @@ const stylesFactory = (c: ThemeColors) =>
       flexDirection: 'row',
       gap: spacing.xs,
       paddingHorizontal: spacing.sm,
-      paddingVertical: spacing.xs + 2,
+      paddingVertical: spacing.xs2,
     },
     fallbackText: {
+      ...type.bodySm,
       color: c.text,
-      fontFamily: fonts.bodyMedium,
-      fontSize: 13,
     },
     viewerBackdrop: {
       alignItems: 'center',
-      backgroundColor: 'rgba(0,0,0,0.92)',
+      backgroundColor: overlay.viewer,
       flex: 1,
       justifyContent: 'center',
     },
@@ -394,8 +390,8 @@ const stylesFactory = (c: ThemeColors) =>
     },
     viewerClose: {
       alignItems: 'center',
-      backgroundColor: 'rgba(15, 18, 34, 0.94)',
-      borderRadius: 20,
+      backgroundColor: overlay.sheet,
+      borderRadius: radius.pill,
       height: 40,
       justifyContent: 'center',
       position: 'absolute',

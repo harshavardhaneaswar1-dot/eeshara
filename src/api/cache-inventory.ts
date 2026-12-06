@@ -84,7 +84,7 @@ export const JS_CACHES: CacheInfo[] = [
   {
     key: 'lyrics',
     label: 'Lyrics',
-    detail: 'Genius + JioSaavn + Gaana lyrics · demand-only · cap 20',
+    detail: 'LRCLib + Genius + JioSaavn + Gaana + lyrics.ovh · demand-only · cap 20',
     ...statsOf(lyricsCacheStats),
     clear: clearLyricsCache,
   },

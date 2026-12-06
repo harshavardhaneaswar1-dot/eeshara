@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -11,8 +12,10 @@ import {
 } from 'react-native';
 
 import { EmptyBlock } from '@/components/home/empty-block';
+import { SectionHeader } from '@/components/home/section-header';
 import { SkeletonRows } from '@/components/home/skeleton-shelf';
 import { PressableScale } from '@/components/pressable-scale';
+import { Button, Chip } from '@/components/ui';
 import { control, layout, radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
@@ -122,54 +125,72 @@ function FileRow({
     .join(' · ');
 
   return (
-    <PressableScale
-      onPress={() => {
-        // A completed long-press already opened the details sheet; ignore the
-        // release's tap so it does not also launch the viewer underneath.
-        if (longPressed.current) return;
-        openRecentFile(item);
-      }}
-      onLongPress={
-        onLongPress
-          ? () => {
-              longPressed.current = true;
-              haptics.medium();
-              onLongPress(item);
-            }
-          : undefined
-      }
-      onPressOut={() => {
-        if (!longPressed.current) return;
-        // Clear after the current event batch: onPress still fires on release
-        // and must see the flag, while the next tap must not.
-        setTimeout(() => {
-          longPressed.current = false;
-        }, 0);
-      }}
-      delayLongPress={500}
-      style={styles.row}
-      accessibilityRole="button"
-      accessibilityLabel={`Open ${item.name}`}
-      accessibilityHint={
-        onLongPress ? 'Hold for 0.5 seconds for file details and groups' : undefined
-      }>
-      <View style={[styles.fileIcon, { backgroundColor: visual.background }]}>
-        <SymbolView name={visual.icon} size={22} tintColor={visual.tint} />
-      </View>
-      <View style={styles.rowText}>
-        <Text numberOfLines={1} style={styles.fileName}>
-          {item.name}
-        </Text>
-        <Text numberOfLines={1} style={styles.fileMeta}>
-          {meta}
-        </Text>
-      </View>
-      <SymbolView
-        name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
-        size={18}
-        tintColor={tc.textSecondary}
-      />
-    </PressableScale>
+    <View style={styles.row}>
+      <PressableScale
+        onPress={() => {
+          // A completed long-press already opened the details sheet; ignore the
+          // release's tap so it does not also launch the viewer underneath.
+          if (longPressed.current) return;
+          openRecentFile(item);
+        }}
+        onLongPress={
+          onLongPress
+            ? () => {
+                longPressed.current = true;
+                haptics.medium();
+                onLongPress(item);
+              }
+            : undefined
+        }
+        onPressOut={() => {
+          if (!longPressed.current) return;
+          // Clear after the current event batch: onPress still fires on release
+          // and must see the flag, while the next tap must not.
+          setTimeout(() => {
+            longPressed.current = false;
+          }, 0);
+        }}
+        delayLongPress={500}
+        style={styles.rowMain}
+        accessibilityRole="button"
+        accessibilityLabel={`Open ${item.name}`}
+        accessibilityHint={
+          onLongPress ? 'Hold for file details, or use the Details button' : undefined
+        }>
+        <View style={[styles.fileIcon, { backgroundColor: visual.background }]}>
+          <SymbolView name={visual.icon} size={22} tintColor={visual.tint} />
+        </View>
+        <View style={styles.rowText}>
+          <Text numberOfLines={1} style={styles.fileName}>
+            {item.name}
+          </Text>
+          <Text numberOfLines={1} style={styles.fileMeta}>
+            {meta}
+          </Text>
+        </View>
+        <SymbolView
+          name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+          size={18}
+          tintColor={tc.textSecondary}
+        />
+      </PressableScale>
+      {onLongPress ? (
+        <Chip
+          label="Details"
+          onPress={() => {
+            haptics.light();
+            onLongPress(item);
+          }}
+          trailing={
+            <SymbolView
+              name={{ ios: 'info.circle', android: 'info', web: 'info' }}
+              size={14}
+              tintColor={tc.textSecondary}
+            />
+          }
+        />
+      ) : null}
+    </View>
   );
 }
 
@@ -182,7 +203,6 @@ function FilterBar({
   counts: Record<FilterKind, number>;
   onChange: (kind: FilterKind) => void;
 }) {
-  const tc = useThemedColors();
   const filterStyles = useThemedStyles(filterStylesFactory);
   return (
     <ScrollView
@@ -193,29 +213,20 @@ function FilterBar({
         const isActive = f.id === active;
         const count = counts[f.id];
         return (
-          <PressableScale
+          <Chip
             key={f.id}
+            label={f.label}
+            accessibilityLabel={`Filter by ${f.label}`}
+            selected={isActive}
             onPress={() => onChange(f.id)}
-            style={[filterStyles.chip, isActive && filterStyles.chipActive]}
-            accessibilityRole="button"
-            accessibilityState={{ selected: isActive }}
-            accessibilityLabel={`Filter by ${f.label}`}>
-            <SymbolView
-              name={f.icon}
-              size={15}
-              tintColor={isActive ? tc.accent : tc.textSecondary}
-            />
-            <Text style={[filterStyles.chipLabel, isActive && filterStyles.chipLabelActive]}>
-              {f.label}
-            </Text>
-            {count > 0 && (
-              <View style={[filterStyles.badge, isActive && filterStyles.badgeActive]}>
-                <Text style={[filterStyles.badgeText, isActive && filterStyles.badgeTextActive]}>
+            trailing={
+              count > 0 ? (
+                <Text style={[filterStyles.count, isActive && filterStyles.countActive]}>
                   {count}
                 </Text>
-              </View>
-            )}
-          </PressableScale>
+              ) : undefined
+            }
+          />
         );
       })}
     </ScrollView>
@@ -225,50 +236,16 @@ function FilterBar({
 const filterStylesFactory = (c: ThemeColors) => StyleSheet.create({
   bar: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: spacing.sm,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    paddingVertical: spacing.xs,
   },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 8,
-    borderRadius: radius.pill,
-    backgroundColor: c.surface,
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
-  },
-  chipActive: {
-    backgroundColor: c.accentFaint,
-    borderColor: c.accentBorder,
-  },
-  chipLabel: {
+  count: {
     ...type.label,
     color: c.textSecondary,
   },
-  chipLabelActive: {
-    color: c.accent,
-  },
-  badge: {
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: c.glassWeak,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-  },
-  badgeActive: {
-    backgroundColor: c.accentFaint,
-  },
-  badgeText: {
-    fontSize: 10,
-    color: c.textSecondary,
-    fontWeight: '600',
-  },
-  badgeTextActive: {
+  countActive: {
     color: c.accent,
   },
 });
@@ -280,7 +257,7 @@ export function FilesTab({
   reloadToken = 0,
 }: {
   sort?: FileSort;
-  /** Opens the file details sheet after a two-second hold. */
+  /** Opens the file details sheet from the Details chip or a short hold. */
   onFileLongPress?: (file: RecentFile) => void;
   /** Lets the route search every listed file without owning the loader. */
   onFilesChange?: (files: RecentFile[]) => void;
@@ -437,18 +414,18 @@ export function FilesTab({
         ? {
             icon: { ios: 'iphone', android: 'phone_android', web: 'phone_android' } as const,
             title: 'Android only',
-            body: 'Recent files are read from Android storage.',
+            body: 'Recent files are read from Android storage. Open a sample document here, or pick a file from the app that owns it.',
           }
         : support === 'android-version'
           ? {
               icon: { ios: 'arrow.down.circle', android: 'system_update', web: 'system_update' } as const,
               title: 'Android 11 required',
-              body: 'Automatic recent files need the "All files access" permission, which Android added in version 11.',
+              body: 'Automatic recent files need “All files access”, which Android 11 added. Open a sample document here, or open the file from its own app.',
             }
           : {
               icon: { ios: 'wrench.and.screwdriver', android: 'build', web: 'build' } as const,
-              title: 'Rebuild needed',
-              body: "This build doesn't include the file reader yet.",
+              title: 'File scan unavailable',
+              body: "This build doesn't include the file reader yet. Open a sample document now, or install a newer build to scan your device.",
             };
     return (
       <View style={styles.center}>
@@ -456,6 +433,8 @@ export function FilesTab({
           icon={copy.icon}
           title={copy.title}
           body={copy.body}
+          actionLabel="Open sample files"
+          onAction={() => router.push('/sample-files')}
         />
       </View>
     );
@@ -474,28 +453,27 @@ export function FilesTab({
           </View>
           <Text style={styles.permissionTitle}>Show recent files</Text>
           <Text style={styles.permissionBody}>
-            Eeshara needs “All files access” once, so this page can list every file on your
-            device automatically. Nothing is uploaded.
+            Turn on “All files access” for Eeshara in Android settings, then come back and tap
+            “I already allowed it”. Files stay on this phone.
           </Text>
-          <PressableScale
+          <Button
+            label="Allow access"
             onPress={openFileAccessSettings}
             style={styles.permissionButton}
-            accessibilityRole="button"
-            accessibilityLabel="Open Android file access settings">
-            <Text style={styles.permissionButtonLabel}>Allow access</Text>
-          </PressableScale>
-          <PressableScale
+            accessibilityHint="Opens Android settings for file access"
+          />
+          <Button
+            label="I already allowed it"
+            variant="ghost"
             onPress={() => void load('refresh')}
-            style={styles.permissionRetry}
-            accessibilityRole="button"
-            accessibilityLabel="Refresh after allowing access">
-            <SymbolView
-              name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }}
-              size={15}
-              tintColor={tc.textSecondary}
-            />
-            <Text style={styles.permissionRetryLabel}>I already allowed it</Text>
-          </PressableScale>
+            icon={
+              <SymbolView
+                name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }}
+                size={15}
+                tintColor={tc.textSecondary}
+              />
+            }
+          />
         </View>
       </View>
     );
@@ -535,14 +513,14 @@ export function FilesTab({
             onRefresh={() => void load('refresh')}
             tintColor={tc.accent}
             colors={[tc.accent]}
-            progressBackgroundColor={tc.surfaceRaised}
+            progressBackgroundColor={tc.surface2}
           />
         }
         ListEmptyComponent={
           <EmptyBlock
             icon={{ ios: 'doc.text.magnifyingglass', android: 'description', web: 'description' }}
             title="No files yet"
-            body="Documents you download — PDFs, sheets, text files and more — will appear here automatically."
+            body="PDFs, sheets and documents you save will appear here. Pull down to refresh after saving one."
             actionLabel="Refresh"
             onAction={() => void load('refresh')}
           />
@@ -565,17 +543,16 @@ export function FilesTab({
           onRefresh={() => void load('refresh')}
           tintColor={tc.accent}
           colors={[tc.accent]}
-          progressBackgroundColor={tc.surfaceRaised}
+          progressBackgroundColor={tc.surface2}
         />
       }
       ListHeaderComponent={
         <View>
-          <View style={styles.listHeader}>
-            <Text style={styles.listHeaderTitle}>Recent files</Text>
-            <Text style={styles.listHeaderCount}>
-              {filteredFiles.length} {filteredFiles.length === 1 ? 'file' : 'files'}
-            </Text>
-          </View>
+          <SectionHeader
+            title="Recent files"
+            caption={`${filteredFiles.length} ${filteredFiles.length === 1 ? 'file' : 'files'}`}
+            icon={{ ios: 'folder.fill', android: 'folder', web: 'folder' }}
+          />
           <FilterBar
             active={activeFilter}
             counts={filterCounts}
@@ -589,6 +566,7 @@ export function FilesTab({
               <PressableScale
                 onPress={() => void load('refresh')}
                 hitSlop={8}
+                style={styles.bannerButton}
                 accessibilityRole="button"
                 accessibilityLabel="Try reading files again">
                 <Text style={styles.bannerAction}>Try again</Text>
@@ -608,7 +586,7 @@ export function FilesTab({
             <EmptyBlock
               icon={FILTERS.find((f) => f.id === activeFilter)?.icon ?? { ios: 'doc', android: 'description', web: 'description' }}
               title={`No ${FILTERS.find((f) => f.id === activeFilter)?.label ?? ''} files`}
-              body="Nothing here yet. Try a different filter or pull to refresh."
+              body="Nothing here yet. Pick another type or pull down to refresh."
               actionLabel="Show all"
               onAction={() => setActiveFilter('all')}
             />
@@ -630,7 +608,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.xl,
     borderRadius: radius.lg,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -657,29 +635,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   permissionButton: {
     marginTop: spacing.sm,
-    height: control.md,
-    paddingHorizontal: spacing.xl,
-    borderRadius: radius.pill,
-    backgroundColor: c.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  permissionButtonLabel: {
-    ...type.button,
-    color: c.accentInk,
-  },
-  permissionRetry: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-    minHeight: control.md,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-  },
-  permissionRetryLabel: {
-    ...type.bodySm,
-    color: c.textSecondary,
+    alignSelf: 'stretch',
   },
   skeletonHost: {
     paddingTop: spacing.md,
@@ -694,21 +650,6 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     paddingBottom: layout.miniPlayer + spacing.xxl,
   },
-  listHeader: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    paddingBottom: spacing.xs,
-    paddingHorizontal: spacing.md,
-  },
-  listHeaderTitle: {
-    ...type.heading,
-    color: c.text,
-  },
-  listHeaderCount: {
-    ...type.bodySm,
-    color: c.textSecondary,
-  },
   accessBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -717,7 +658,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     marginTop: spacing.sm,
     padding: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -727,6 +668,10 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   errorBanner: {
     borderColor: c.danger,
+  },
+  bannerButton: {
+    minHeight: control.touch,
+    justifyContent: 'center',
   },
   bannerAction: {
     ...type.bodyMedium,
@@ -743,13 +688,21 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
-    padding: spacing.md,
+    gap: spacing.sm,
+    padding: spacing.sm,
     marginHorizontal: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
+  },
+  rowMain: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: control.touch,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
   },
   fileIcon: {
     width: 44,

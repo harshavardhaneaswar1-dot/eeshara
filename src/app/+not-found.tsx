@@ -1,20 +1,32 @@
 import { router } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { PressableScale } from '@/components/pressable-scale';
-import { control, radius, spacing, type } from '@/constants/tokens';
-import { type ThemeColors, useThemedStyles } from '@/theme';
+import { Button } from '@/components/ui';
+import { radius, spacing, type } from '@/constants/tokens';
+import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 /**
  * Catch-all for unknown or stale deep links. Without this, Expo Router falls
  * through to its own unstyled screen and the user has no route back.
+ *
+ * Styled with the same icon-disc + title + action pattern as `EmptyBlock`, so
+ * a dead link still looks like Eeshara rather than a browser error page.
  */
 export default function NotFoundScreen() {
+  const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   return (
     <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
       <View style={styles.content}>
+        <View style={styles.disc}>
+          <SymbolView
+            name={{ ios: 'questionmark', android: 'question_mark', web: 'question_mark' }}
+            size={36}
+            tintColor={tc.accent}
+          />
+        </View>
         <Text style={styles.code} accessibilityElementsHidden importantForAccessibility="no">
           404
         </Text>
@@ -24,13 +36,11 @@ export default function NotFoundScreen() {
         <Text style={styles.body}>
           The link may be old, or the song or playlist behind it is gone.
         </Text>
-        <PressableScale
+        <Button
+          label="Go to home"
           onPress={() => router.replace('/home')}
           style={styles.button}
-          accessibilityRole="button"
-          accessibilityLabel="Go to home">
-          <Text style={styles.buttonText}>Go to home</Text>
-        </PressableScale>
+        />
       </View>
     </SafeAreaView>
   );
@@ -46,11 +56,23 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.xl,
-    gap: spacing.md,
+    gap: spacing.sm,
+  },
+  disc: {
+    width: 88,
+    height: 88,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: c.accentFaint,
+    borderWidth: 1,
+    borderColor: c.accentLine,
+    marginBottom: spacing.sm,
   },
   code: {
-    ...type.hero,
-    color: c.accentFaint,
+    ...type.overline,
+    color: c.accent,
+    letterSpacing: 2,
   },
   title: {
     ...type.title,
@@ -64,15 +86,6 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     maxWidth: 300,
   },
   button: {
-    minHeight: control.md,
-    justifyContent: 'center',
     marginTop: spacing.lg,
-    paddingHorizontal: spacing.xl,
-    borderRadius: radius.pill,
-    backgroundColor: c.accent,
-  },
-  buttonText: {
-    ...type.button,
-    color: c.onAccent,
   },
 });

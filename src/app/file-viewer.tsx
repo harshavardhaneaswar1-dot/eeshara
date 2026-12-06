@@ -7,8 +7,6 @@ import mammoth from 'mammoth';
 import Papa from 'papaparse';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  ActivityIndicator,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,8 +17,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import * as XLSX from 'xlsx';
 
 import { PressableScale } from '@/components/pressable-scale';
+import { FileLoadingSkeleton } from '@/components/files/file-loading-skeleton';
 import PdfView from '@/components/files/pdf-view';
-import { fonts, radius, spacing, type } from '@/constants/tokens';
+import { Button } from '@/components/ui';
+import { radius, spacing, type } from '@/constants/tokens';
 import { fileKind, fileExtension } from '@/state/recent-files';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
@@ -224,49 +224,41 @@ export default function FileViewerScreen() {
         <View style={styles.searchBar}>
           <TextInput value={query} onChangeText={setQuery} placeholder="Find in file..." placeholderTextColor={tc.textSecondary} style={styles.searchInput} autoCapitalize="none" autoCorrect={false} />
           <Text style={styles.matchCount}>{matches.length ? `${safeCurrentMatch + 1}/${matches.length}` : '0/0'}</Text>
-          <Pressable onPress={prevMatch} style={styles.navBtn} accessibilityRole="button" accessibilityLabel="Previous match"><Text style={styles.navText}>↑</Text></Pressable>
-          <Pressable onPress={nextMatch} style={styles.navBtn} accessibilityRole="button" accessibilityLabel="Next match"><Text style={styles.navText}>↓</Text></Pressable>
+          <PressableScale onPress={prevMatch} style={styles.navBtn} accessibilityRole="button" accessibilityLabel="Previous match"><SymbolView name={{ ios: 'chevron.up', android: 'keyboard_arrow_up', web: 'keyboard_arrow_up' }} size={16} tintColor={tc.text} /></PressableScale>
+          <PressableScale onPress={nextMatch} style={styles.navBtn} accessibilityRole="button" accessibilityLabel="Next match"><SymbolView name={{ ios: 'chevron.down', android: 'keyboard_arrow_down', web: 'keyboard_arrow_down' }} size={16} tintColor={tc.text} /></PressableScale>
         </View>
       ) : null}
 
       {pdfLike && uri ? (
         PdfView ? (
-          <View style={styles.body}>
-            <PdfView
-              source={{ uri, cache: true }}
-              style={styles.pdf}
-              trustAllCerts={false}
-              onError={(e: any) => setError(e?.message ?? 'Could not open PDF')}
-            />
-            {error ? <Text style={styles.inlineError}>{error}</Text> : null}
-          </View>
+          <PdfPreview key={uri} uri={uri} onOpenExternal={openExternal} />
         ) : (
           <View style={styles.center}>
-            <Text style={styles.fallbackTitle}>PDF viewer needs rebuild</Text>
-            <Text style={styles.fallbackBody}>The native PDF viewer is installed but this build does not include it yet. Rebuild the app (EAS/dev build) to open PDFs in-app.</Text>
-            <PressableScale onPress={() => void openExternal()} style={styles.button} accessibilityRole="button" accessibilityLabel="Open externally"><Text style={styles.buttonText}>Open externally</Text></PressableScale>
+            <Text style={styles.fallbackTitle}>PDF preview isn&apos;t available</Text>
+            <Text style={styles.fallbackBody}>This PDF can&apos;t be previewed in this build. Open it in another app on your phone, or update Eeshara if you expect in-app preview.</Text>
+            <Button label="Open externally" onPress={() => void openExternal()} style={styles.button} />
           </View>
         )
       ) : kind === 'image' && uri ? (
         <View style={styles.imageWrap}><Image source={{ uri }} style={styles.image} contentFit="contain" /></View>
       ) : xlsxLike ? (
         <View style={styles.body}>
-          {loading ? <View style={styles.center}><ActivityIndicator color={tc.accent} /></View>
+          {loading ? <FileLoadingSkeleton kind="sheet" />
           : error ? <View style={styles.center}><Text style={styles.errorText}>{error}</Text></View>
           : (
             <>
               {sheets.length > 1 ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.sheetTabs} contentContainerStyle={styles.sheetTabsContent}>
                   {sheets.map((s, i) => (
-                    <Pressable key={s.name + i} onPress={() => setSheetIndex(i)} style={[styles.sheetTab, i === sheetIndex && styles.sheetTabActive]}>
+                    <PressableScale key={s.name + i} onPress={() => setSheetIndex(i)} style={[styles.sheetTab, i === sheetIndex && styles.sheetTabActive]} accessibilityRole="tab" accessibilityState={{ selected: i === sheetIndex }} accessibilityLabel={s.name}>
                       <Text style={[styles.sheetTabText, i === sheetIndex && styles.sheetTabTextActive]}>{s.name}</Text>
-                    </Pressable>
+                    </PressableScale>
                   ))}
                 </ScrollView>
               ) : null}
               <ScrollView horizontal>
                 <View style={styles.tableWrap}>
-                  <ScrollView contentContainerStyle={styles.tableContent}>
+                  <ScrollView contentContainerStyle={styles.tableContent} nestedScrollEnabled>
                     {(sheets[sheetIndex]?.rows ?? []).map((row, rIdx) => (
                       <View key={rIdx} style={[styles.tableRow, rIdx === 0 && styles.tableHeaderRow]}>
                         {row.map((cell, cIdx) => (
@@ -282,12 +274,12 @@ export default function FileViewerScreen() {
         </View>
       ) : csvLike ? (
         <View style={styles.body}>
-          {loading ? <View style={styles.center}><ActivityIndicator color={tc.accent} /></View>
+          {loading ? <FileLoadingSkeleton kind="sheet" />
           : error ? <View style={styles.center}><Text style={styles.errorText}>{error}</Text></View>
           : (
             <ScrollView horizontal>
               <View style={styles.tableWrap}>
-                <ScrollView contentContainerStyle={styles.tableContent}>
+                <ScrollView contentContainerStyle={styles.tableContent} nestedScrollEnabled>
                   {csvRows.map((row, rIdx) => (
                     <View key={rIdx} style={[styles.tableRow, rIdx === 0 && styles.tableHeaderRow]}>
                       {row.map((cell, cIdx) => (
@@ -302,7 +294,7 @@ export default function FileViewerScreen() {
         </View>
       ) : textLike || docxLike ? (
         <View style={styles.body}>
-          {loading ? <View style={styles.center}><ActivityIndicator color={tc.accent} /></View>
+          {loading ? <FileLoadingSkeleton kind="text" />
           : error ? <View style={styles.center}><Text style={styles.errorText}>{error}</Text></View>
           : <ScrollView contentContainerStyle={styles.textContent}><HighlightedText text={text ?? ''} query={query} current={safeCurrentMatch} /></ScrollView>}
         </View>
@@ -311,10 +303,79 @@ export default function FileViewerScreen() {
           <SymbolView name={{ ios: 'doc', android: 'description', web: 'description' }} size={28} tintColor={tc.textSecondary} />
           <Text style={styles.fallbackTitle}>Viewer not available yet</Text>
           <Text style={styles.fallbackBody}>This format is not in the current custom viewer set. PPTX and other formats can be opened externally.</Text>
-          <PressableScale onPress={() => void openExternal()} style={styles.button} accessibilityRole="button" accessibilityLabel="Open externally"><Text style={styles.buttonText}>Open externally</Text></PressableScale>
+          <Button label="Open externally" onPress={() => void openExternal()} style={styles.button} />
         </View>
       )}
     </SafeAreaView>
+  );
+}
+
+function PdfPreview({
+  uri,
+  onOpenExternal,
+}: {
+  uri: string;
+  onOpenExternal: () => Promise<void>;
+}) {
+  const tc = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [message, setMessage] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  if (status === 'error') {
+    return (
+      <View style={styles.center}>
+        <View style={styles.pdfErrorIcon}>
+          <SymbolView
+            name={{ ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' }}
+            size={26}
+            tintColor={tc.warning}
+          />
+        </View>
+        <Text style={styles.fallbackTitle}>Couldn&apos;t open this PDF</Text>
+        <Text style={styles.fallbackBody}>
+          {message ??
+            'The file may be corrupted or password-protected. You can still open it in another app.'}
+        </Text>
+        <View style={styles.pdfActions}>
+          <Button
+            label="Try again"
+            onPress={() => {
+              setMessage(null);
+              setStatus('loading');
+              setAttempt((value) => value + 1);
+            }}
+          />
+          <Button
+            label="Open externally"
+            variant="secondary"
+            onPress={() => void onOpenExternal()}
+          />
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.body}>
+      <PdfView
+        key={attempt}
+        source={{ uri, cache: true }}
+        style={styles.pdf}
+        trustAllCerts={false}
+        onLoadComplete={() => setStatus('ready')}
+        onError={(e: any) => {
+          setMessage(e?.message ?? 'Could not open PDF.');
+          setStatus('error');
+        }}
+      />
+      {status === 'loading' ? (
+        <View style={styles.pdfLoading}>
+          <FileLoadingSkeleton kind="pdf" />
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -325,38 +386,38 @@ const stylesFactory = (c: ThemeColors) =>
     headerText: { flex: 1 },
     title: { ...type.heading, color: c.text },
     subtitle: { ...type.bodySm, color: c.textSecondary, marginTop: 2 },
-    iconBtn: { width: 36, height: 36, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: c.surface },
+    iconBtn: { width: 44, height: 44, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: c.surface1 },
     searchBar: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.hairlineSoft },
-    searchInput: { flex: 1, height: 36, borderRadius: radius.sm, backgroundColor: c.surface, paddingHorizontal: spacing.sm, color: c.text, fontFamily: fonts.body },
+    searchInput: { flex: 1, height: 44, ...type.body, borderRadius: radius.sm, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.hairlineSoft, paddingHorizontal: spacing.sm, color: c.text },
     matchCount: { ...type.bodySm, color: c.textSecondary, minWidth: 42, textAlign: 'center' },
-    navBtn: { width: 30, height: 30, borderRadius: radius.sm, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center' },
-    navText: { color: c.text, fontSize: 14, fontFamily: fonts.bodyMedium },
+    navBtn: { width: 44, height: 44, borderRadius: radius.sm, backgroundColor: c.surface1, alignItems: 'center', justifyContent: 'center' },
     body: { flex: 1 },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.sm, padding: spacing.xl },
     textContent: { padding: spacing.md, paddingBottom: spacing.xxl },
-    text: { color: c.text, fontFamily: fonts.body, fontSize: 14, lineHeight: 22 },
+    text: { ...type.body, lineHeight: 22, color: c.text },
     match: { backgroundColor: c.accentFaint, color: c.text },
-    matchCurrent: { backgroundColor: c.accent, color: c.accentInk },
+    matchCurrent: { backgroundColor: c.accent, color: c.onAccent },
     imageWrap: { flex: 1, padding: spacing.md },
-    image: { flex: 1, width: '100%', borderRadius: radius.md, backgroundColor: c.surface },
+    image: { flex: 1, width: '100%', borderRadius: radius.md, backgroundColor: c.surface1 },
     errorText: { ...type.body, color: c.danger, textAlign: 'center' },
-    inlineError: { ...type.bodySm, color: c.danger, padding: spacing.sm },
     fallbackTitle: { ...type.heading, color: c.text, textAlign: 'center' },
     fallbackBody: { ...type.bodySm, color: c.textSecondary, textAlign: 'center' },
-    button: { marginTop: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderRadius: radius.pill, backgroundColor: c.accent },
-    buttonText: { ...type.button, color: c.accentInk },
+    button: { marginTop: spacing.sm, alignSelf: 'center' },
+    pdfActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.sm },
+    pdfErrorIcon: { width: 56, height: 56, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: c.warningSoft, borderWidth: 1, borderColor: c.warningBorder },
+    pdfLoading: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: c.bg },
     tableWrap: { minWidth: '100%' },
     tableContent: { padding: spacing.sm },
     tableRow: { flexDirection: 'row', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.hairlineSoft },
-    tableHeaderRow: { backgroundColor: c.surfaceRaised },
+    tableHeaderRow: { backgroundColor: c.surface2 },
     tableCell: { width: 140, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: c.hairlineSoft },
     tableCellText: { ...type.bodySm, color: c.text },
-    tableHeaderText: { fontFamily: fonts.bodyMedium, color: c.text },
-    sheetTabs: { maxHeight: 44, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.hairlineSoft },
+    tableHeaderText: { ...type.bodyMedium, color: c.text },
+    sheetTabs: { maxHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.hairlineSoft },
     sheetTabsContent: { paddingHorizontal: spacing.sm, gap: spacing.xs, alignItems: 'center' },
-    sheetTab: { paddingHorizontal: spacing.sm, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: c.surface },
+    sheetTab: { minHeight: 40, justifyContent: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.xs2, borderRadius: radius.pill, backgroundColor: c.surface1 },
     sheetTabActive: { backgroundColor: c.accentFaint },
     sheetTabText: { ...type.bodySm, color: c.textSecondary },
-    sheetTabTextActive: { color: c.accent, fontFamily: fonts.bodyMedium },
+    sheetTabTextActive: { color: c.accent },
     pdf: { flex: 1, width: '100%' },
   });

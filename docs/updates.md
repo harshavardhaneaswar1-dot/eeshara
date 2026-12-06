@@ -43,6 +43,12 @@ EAS Build.
 5. The Updates screen shows the running update ID, channel, runtime version and
    last check time, and offers **Restart & apply update** when one is pending.
 
+If the workflow secret is unavailable, publish from a clean local tree instead:
+
+```bash
+npx eas-cli update --channel production --environment production --message "..." --platform android --non-interactive
+```
+
 The manual **EAS Live Update** workflow dispatch accepts `preview` or
 `production`, so a build on the preview channel can be tested without touching
 production users.

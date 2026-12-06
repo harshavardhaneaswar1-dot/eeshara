@@ -17,8 +17,9 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { PressableScale } from '@/components/pressable-scale';
-import { easings, layers, motion, opacity, radius, spacing, type } from '@/constants/tokens';
-import { usePlayerActions, usePlayerPlayback, usePlayerTransport } from '@/state/player';import { playerReturnIsFresh } from '@/state/player-return';
+import { control, easings, layers, motion, opacity, radius, spacing, type } from '@/constants/tokens';
+import { usePlayerActions, usePlayerPlayback, usePlayerTransport } from '@/state/player';
+import { playerReturnIsFresh } from '@/state/player-return';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 import { rowArtwork } from '@/utils/thumb-artwork';
@@ -34,7 +35,7 @@ import { rowArtwork } from '@/utils/thumb-artwork';
  * - Gestures: tap opens the full player with the standard native slide; drag
  *   up hands the card to itself at the take-over mark (15% of screen), where
  *   the push commits and the card rides its whole journey, dissolving over
- *   the last 30%; drag down stops playback; swipe left/right changes song.
+ *   the last 30%; drag down stops playback; swipe left → next, right → previous.
  * - Arrival: the card rises out of the dock while fading up. A return from
  *   the full player runs nothing — the card is simply in its dock.
  */
@@ -222,7 +223,7 @@ export function NowPlayingBubble({ style, inline = false }: NowPlayingBubbleProp
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Swipe right → next song, left → previous; drag down → stop & dismiss.
+  // Swipe left → next song, right → previous; drag down → stop & dismiss.
   // Two axis-locked pans raced so a drag commits to the axis it crossed
   // first — a diagonal flick can only fire one action.
   const swipeHorizontal = useMemo(
@@ -233,10 +234,10 @@ export function NowPlayingBubble({ style, inline = false }: NowPlayingBubbleProp
         .onEnd((e) => {
           if (e.translationX > 50) {
             haptics.light();
-            next();
+            previous();
           } else if (e.translationX < -50) {
             haptics.light();
-            previous();
+            next();
           }
         })
         .runOnJS(true),
@@ -318,7 +319,7 @@ export function NowPlayingBubble({ style, inline = false }: NowPlayingBubbleProp
   // animation and an animated style write the same property on the same node.
   return (
     <Animated.View
-      exiting={FadeOutDown.duration(motion.fast)}
+      exiting={reduceMotion ? undefined : FadeOutDown.duration(motion.fast)}
       style={[styles.bubble, inline && styles.inline, style]}>
       <Animated.View style={liftStyle}>
         <Animated.View style={[styles.card, rideStyle]}>
@@ -378,7 +379,7 @@ export function NowPlayingBubble({ style, inline = false }: NowPlayingBubbleProp
                 accessibilityRole="button"
                 accessibilityLabel={playing ? 'Pause' : error ? 'Retry' : 'Play'}>
                 {showSpinner ? (
-                  <ActivityIndicator size="small" color={tc.accentInk} />
+                  <ActivityIndicator size="small" color={tc.onAccent} />
                 ) : (
                   <SymbolView
                     name={
@@ -389,7 +390,7 @@ export function NowPlayingBubble({ style, inline = false }: NowPlayingBubbleProp
                           : { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }
                     }
                     size={17}
-                    tintColor={tc.accentInk}
+                    tintColor={tc.onAccent}
                   />
                 )}
               </PressableScale>
@@ -419,7 +420,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   card: {
     borderRadius: radius.md,
-    backgroundColor: c.glassStrong,
+    backgroundColor: c.surface3,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     overflow: 'hidden',
@@ -453,7 +454,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: radius.sm,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
   },
   artFallback: {
     alignItems: 'center',
@@ -478,8 +479,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     color: c.danger,
   },
   playButton: {
-    width: 34,
-    height: 34,
+    width: control.touch,
+    height: control.touch,
     borderRadius: radius.pill,
     backgroundColor: c.accent,
     alignItems: 'center',

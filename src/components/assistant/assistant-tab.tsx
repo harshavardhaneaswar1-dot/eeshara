@@ -3,9 +3,7 @@ import type { DocumentPickerAsset } from 'expo-document-picker';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import * as WebBrowser from 'expo-web-browser';
 import {
-  memo,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -14,7 +12,6 @@ import {
   useState,
   type ComponentProps,
 } from 'react';
-import type { NativeScrollEvent, NativeSyntheticEvent, ScrollViewInstance } from 'react-native';
 import {
   AccessibilityInfo,
   Keyboard,
@@ -25,19 +22,6 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import Animated, {
-  Easing,
-  FadeInDown,
-  FadeOut,
-  cancelAnimation,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-  type SharedValue,
-} from 'react-native-reanimated';
-
 import {
   NoApiKeysError,
   requestChatReply,
@@ -57,7 +41,6 @@ import {
   type ChatPlaylistAction,
   type ChatQueueResult,
   type ChatSleepTimerAction,
-  type ChatSource,
   type ChatToolStatus,
 } from '@/api/chat-ai';
 import { isSupportedUpload, prepareChatAttachment } from '@/api/chat-attachments';
@@ -67,27 +50,15 @@ import { IS_WEB } from '@/api/web-proxy';
 import { searchYouTube } from '@/api/youtube';
 import { AnimatedSheet } from '@/components/animated-sheet';
 import { ChatPanel } from '@/components/chat/chat-panel';
+import { VoiceStatusCard } from '@/components/assistant/voice-status-card';
 import { FilePickSheet } from '@/components/files/file-pick-sheet';
-import { MarkdownText } from '@/components/markdown-text';
-import {
-  InlineReplyImages,
-  ReplyImages,
-} from '@/components/chat/image-block';
 import { ModelPicker } from '@/components/model-picker';
 import { NowPlayingBubble } from '@/components/now-playing-bubble';
 import { PressableScale } from '@/components/pressable-scale';
 import { TabScreen } from '@/components/tabs/tab-screen';
 import { useToast } from '@/components/toast';
 import { TrackMenuButton } from '@/components/track-menu-button';
-import {
-    fonts,
-    motion,
-    opacity,
-    radius,
-    shadow,
-    spacing,
-    type,
-} from '@/constants/tokens';
+import { control, radius, spacing, type } from '@/constants/tokens';
 import { runSearch } from '@/hooks/use-track-search';
 import { fetchPlaylistTracks } from '@/hooks/use-playlist-tracks';
 import { useSpeech } from '@/hooks/use-speech';
@@ -96,6 +67,7 @@ import {
   PROVIDERS,
   getAllApiKeys,
   getAvailableApiKeys,
+  type ProviderId,
   type ProviderKeys,
 } from '@/state/api-keys';
 import {
@@ -146,32 +118,6 @@ function trimChatHistory(messages: ChatMessage[]): ChatMessage[] {
   return kept;
 }
 
-/** The empty-conversation greeting; also restored by the sheet's New chat. */
-const CHAT_WELCOME: ChatMessage = {
-  role: 'bot',
-  text:
-    'Hey — what are we listening to?\n\n' +
-    'Name a song, a **mood**, or a *film*, or paste a link. I can play it, queue it, ' +
-    'skip it, and pull the lyrics.',
-};
-
-/** Chat composer: drafts grow to five lines, then the field scrolls. */
-const CHAT_INPUT_LINE_HEIGHT = 22;
-const CHAT_INPUT_LINES = 5;
-const CHAT_INPUT_MAX_HEIGHT = CHAT_INPUT_LINE_HEIGHT * CHAT_INPUT_LINES + 20;
-const CHAT_INPUT_MIN_HEIGHT = 44;
-
-/**
- * Example prompts the composer's typewriter placeholder cycles through
- * (translated from the 21st.dev liquid-glass PromptComposer).
- */
-const COMPOSER_PROMPTS = [
-  'Play retro Ilaiyaraaja for a rainy evening…',
-  'Build me a 45-minute workout mix, Telugu bangers only…',
-  'Queue lo-fi beats for a late-night study session…',
-  'What is trending in Telugu indie right now?',
-];
-
 /** One pick can carry up to seven attachments. */
 const MAX_UPLOAD_FILES = 7;
 
@@ -179,28 +125,6 @@ const MAX_UPLOAD_FILES = 7;
 function formatHost(url: string): string {
   const match = /^https?:\/\/([^/]+)/i.exec(url);
   return match ? match[1].replace(/^www\./i, '') : url;
-}
-
-/**
- * Fallback line count for the composer height while the mirror Text has not
- * reported (some Android builds skip onTextLayout lines). Assumes ~30
- * characters per wrapped line at the field's width — erring taller rather
- * than clipping the draft.
- */
-function estimateDraftLines(text: string): number {
-  return text
-    .split('\n')
-    .reduce((total, segment) => total + Math.max(1, Math.ceil(segment.length / 30)), 0);
-}
-
-/**
- * Failed turns are stored as a leading ⚠️ line, so an old error still reads as
- * an error after a reload. Returns the human part without the emoji.
- */
-function chatErrorDetail(message: ChatMessage): string | null {
-  if (message.role !== 'bot') return null;
-  const match = /^⚠️\s*([\s\S]+)$/.exec(message.text);
-  return match?.[1]?.trim() || null;
 }
 
 type NotesReplyParts = {
@@ -399,11 +323,6 @@ function toLibraryPlaylist(playlist: SavedPlaylist): ChatLibraryPlaylist {
   };
 }
 
-function formatVoiceDuration(ms: number): string {
-  const seconds = Math.min(60, Math.max(0, Math.floor(ms / 1000)));
-  return `0:${String(seconds).padStart(2, '0')}`;
-}
-
 function toolStatusText(status: ChatToolStatus): string {
   if (status.kind === 'search') {
     return `Searching the web for “${status.query}”…`;
@@ -419,6 +338,9 @@ function toolStatusText(status: ChatToolStatus): string {
   }
   if (status.kind === 'read') {
     return `Opening ${formatHost(status.url)}…`;
+  }
+  if (status.kind === 'image_search') {
+    return `Finding images for “${status.query}”…`;
   }
   if (status.kind === 'lyrics') {
     return 'Fetching the lyrics…';
@@ -550,127 +472,6 @@ function SheetAction({
   );
 }
 
-/** One dot of the pending-reply pulse; the phase keeps the three out of sync. */
-function TypingDot({ progress, phase }: { progress: SharedValue<number>; phase: number }) {
-  const styles = useThemedStyles(stylesFactory);
-  const reduceMotion = useReducedMotion();
-  const dotStyle = useAnimatedStyle(() => {
-    if (reduceMotion) return { opacity: opacity.muted };
-    const lift = Math.sin(((progress.value + phase) % 1) * Math.PI);
-    return {
-      opacity: 0.3 + lift * 0.7,
-      transform: [{ translateY: -lift * 3 }],
-    };
-  });
-  return <Animated.View style={[styles.typingDot, dotStyle]} />;
-}
-
-/** Three breathing dots while the assistant works — quieter than a spinner. */
-function TypingDots() {
-  const styles = useThemedStyles(stylesFactory);
-  const reduceMotion = useReducedMotion();
-  const progress = useSharedValue(0);
-
-  useEffect(() => {
-    if (reduceMotion) return;
-    progress.value = withRepeat(
-      withTiming(1, { duration: 900, easing: Easing.inOut(Easing.quad) }),
-      -1,
-      false,
-    );
-    return () => cancelAnimation(progress);
-  }, [progress, reduceMotion]);
-
-  return (
-    <View
-      style={styles.typingDots}
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants">
-      <TypingDot progress={progress} phase={0} />
-      <TypingDot progress={progress} phase={0.33} />
-      <TypingDot progress={progress} phase={0.66} />
-    </View>
-  );
-}
-
-/** Quiet text action under a reply. 32pt visual, 44pt effective target. */
-function TranscriptAction({
-  label,
-  icon,
-  onPress,
-  accent = false,
-  accessibilityHint,
-}: {
-  label: string;
-  icon: ComponentProps<typeof SymbolView>['name'];
-  onPress: () => void;
-  accent?: boolean;
-  accessibilityHint?: string;
-}) {
-  const tc = useThemedColors();
-  const styles = useThemedStyles(stylesFactory);
-  return (
-    <PressableScale
-      onPress={onPress}
-      haptic={false}
-      hitSlop={6}
-      style={[styles.msgAction, accent && styles.msgActionAccent]}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityHint={accessibilityHint}>
-      <SymbolView
-        name={icon}
-        size={12}
-        tintColor={accent ? tc.accent : tc.textSecondary}
-      />
-      <Text style={[styles.msgActionLabel, accent && styles.msgActionLabelAccent]}>
-        {label}
-      </Text>
-    </PressableScale>
-  );
-}
-
-/** Tappable pages behind a web answer, opened in the in-app browser. */
-function SourceCards({
-  sources,
-  onOpen,
-}: {
-  sources: ChatSource[];
-  onOpen: (source: ChatSource) => void;
-}) {
-  const tc = useThemedColors();
-  const styles = useThemedStyles(stylesFactory);
-  return (
-    <View style={styles.sourceList}>
-      <Text style={styles.sourceHeading}>Sources</Text>
-      {sources.map((source) => (
-        <PressableScale
-          key={source.url}
-          onPress={() => onOpen(source)}
-          haptic={false}
-          style={styles.sourceCard}
-          accessibilityRole="link"
-          accessibilityLabel={`Open source: ${source.title}`}
-          accessibilityHint={formatHost(source.url)}>
-          <View style={styles.sourceBody}>
-            <Text numberOfLines={1} style={styles.sourceTitle}>
-              {source.title}
-            </Text>
-            <Text numberOfLines={1} style={styles.sourceHost}>
-              {formatHost(source.url)}
-            </Text>
-          </View>
-          <SymbolView
-            name={{ ios: 'arrow.up.right', android: 'open_in_new', web: 'open_in_new' }}
-            size={13}
-            tintColor={tc.textSecondary}
-          />
-        </PressableScale>
-      ))}
-    </View>
-  );
-}
-
 /**
  * Chat models occasionally answer with HTML fragments — inline `<font>` or
  * `<br>` tags especially. The clipboard should carry the words, not the
@@ -695,7 +496,7 @@ function markupToPlainText(text: string): string {
 export function AssistantTab() {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
-  const [messages, setMessages] = useState<ChatMessage[]>([CHAT_WELCOME]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   // True while a provider request is in flight — drives the typing row and
   // blocks a second send until the reply lands.
   const [busy, setBusy] = useState(false);
@@ -721,45 +522,9 @@ export function AssistantTab() {
   const [renameDraft, setRenameDraft] = useState('');
   const deferredHistoryQuery = useDeferredValue(historyQuery);
   const [draft, setDraft] = useState('');
-  // Focus is a plain border-colour state now. The animated glass glow and the
-  // breathing send halo were cut to keep the box simple — extra Reanimated
-  // layers that re-rendered on every keystroke and added nothing the colour
-  // change doesn't say.
-  const [composerFocused, setComposerFocused] = useState(false);
-  const composerMotion = useReducedMotion();
-
-  const handleComposerFocus = () => setComposerFocused(true);
-  const handleComposerBlur = () => setComposerFocused(false);
-  // Android (new architecture) never populates contentSizeHeight on
-  // onContentSizeChange, and Yoga's own auto-measure collapses the multiline
-  // field back to one line on every keystroke. So the draft is measured in
-  // JS: an invisible mirror Text wraps exactly like the field, and its line
-  // count sets the height (1..5 lines, then the field scrolls internally).
-  const [composerLines, setComposerLines] = useState(1);
-  // Some Android builds never populate onTextLayout lines; until the mirror
-  // proves it reports, the height falls back to a wrap estimate so a pasted
-  // paragraph opens the box instead of pinning it to one line.
-  const [mirrorSeen, setMirrorSeen] = useState(false);
-  const draftLines = useMemo(() => {
-    if (draft.length === 0) return 1;
-    if (mirrorSeen) return composerLines;
-    return Math.max(composerLines, estimateDraftLines(draft));
-  }, [composerLines, draft, mirrorSeen]);
-  const composerHeightStyle = useMemo(() => {
-    const height = Math.min(
-      Math.max(draftLines * CHAT_INPUT_LINE_HEIGHT + 20, CHAT_INPUT_MIN_HEIGHT),
-      CHAT_INPUT_MAX_HEIGHT,
-    );
-    return { height };
-  }, [draftLines]);
-  const handleMirrorLines = (event: { nativeEvent: { lines?: unknown[] } }) => {
-    const lines = event.nativeEvent.lines?.length ?? 0;
-    if (lines > 0) {
-      setMirrorSeen(true);
-      setComposerLines(lines);
-    }
-  };
   const [modelChoice, setModelChoice] = useState<ChatModelId>('auto');
+  // The banner waits for both async reads so it never names the wrong provider.
+  const [modelLoaded, setModelLoaded] = useState(false);
   const [lastModel, setLastModel] = useState<ChatModelId | null>(null);
   const [apiKeys, setApiKeys] = useState<ProviderKeys | null>(null);
   const [pendingAttachments, setPendingAttachments] = useState<DocumentPickerAsset[]>([]);
@@ -767,13 +532,17 @@ export function AssistantTab() {
   // whose MIUI "Recent" view hides most files.
   const [attachSheetVisible, setAttachSheetVisible] = useState(false);
   const [sheetVisible, setSheetVisible] = useState(false);
-  const [needsKey, setNeedsKey] = useState(false);
-  const logRef = useRef<ScrollViewInstance | null>(null);
-  // Auto-follow: new content sticks to the bottom only while the reader is
-  // already there. Scrolling up pauses follow and surfaces the jump button.
-  const atBottomRef = useRef(true);
-  const [showScrollDown, setShowScrollDown] = useState(false);
+  // A failed request can still flag a provider whose stored key was rejected;
+  // focus/key edits clear it, and the availability check below owns the rest.
+  const [keyErrorProvider, setKeyErrorProvider] = useState<ProviderId | null>(null);
 
+  const requiredProvider: ProviderId = modelChoice === NVIDIA_MODEL_ID ? 'nvidia' : 'gemini';
+  const keyProviderName =
+    PROVIDERS.find((item) => item.id === requiredProvider)?.name ?? 'Gemini';
+  const needsKey =
+    apiKeys !== null &&
+    modelLoaded &&
+    (!apiKeys[requiredProvider] || keyErrorProvider === requiredProvider);
   const player = usePlayerActions();
   const toast = useToast();
   const favorites = useFavorites();
@@ -820,22 +589,6 @@ export function AssistantTab() {
     resumePlayback: () => player.resume(),
   });
 
-  const handleChatScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    const distanceFromBottom =
-      contentSize.height - layoutMeasurement.height - contentOffset.y;
-    const atBottom = distanceFromBottom < 64;
-    if (atBottom === atBottomRef.current) return;
-    atBottomRef.current = atBottom;
-    setShowScrollDown(!atBottom);
-  };
-
-  const scrollChatToEnd = useCallback(() => {
-    atBottomRef.current = true;
-    setShowScrollDown(false);
-    logRef.current?.scrollToEnd({ animated: true });
-  }, []);
-
   // Copy a cleaned version of the source text — markup stripped so the
   // clipboard reads clean, while links and list markers stay useful when
   // the reply is pasted somewhere else.
@@ -849,31 +602,10 @@ export function AssistantTab() {
     }
   };
 
-  // Returning to the tab should land on the newest message instead of a stale
-  // "scrolled up" state.
-  useFocusEffect(
-    useCallback(() => {
-      atBottomRef.current = true;
-      const frame = requestAnimationFrame(() => {
-        setShowScrollDown(false);
-        logRef.current?.scrollToEnd({ animated: false });
-      });
-      return () => cancelAnimationFrame(frame);
-    }, []),
-  );
-
   useEffect(() => {
     if (!busy || !toolStatus) return;
     AccessibilityInfo.announceForAccessibility(toolStatusText(toolStatus));
   }, [busy, toolStatus]);
-
-  // Keyboard lift removed for SDK 58: Android's edge-to-edge IME handling now
-  // pushes the app chrome (tab bar included) above the keyboard by itself.
-  // The old manual compensation — needed on SDK 57 when the keyboard simply
-  // overlayed the composer — double-counts on the new behavior and floats the
-  // composer mid-screen. If a surface ever stops resizing for the IME again,
-  // reintroduce a lift measured from the real window shrink, not from the
-  // reported keyboard height.
 
   // Load saved conversations once so the sheet has history on first open.
   useEffect(() => {
@@ -890,7 +622,10 @@ export function AssistantTab() {
   useEffect(() => {
     let cancelled = false;
     loadChatModel().then((choice) => {
-      if (!cancelled) setModelChoice(choice);
+      if (!cancelled) {
+        setModelChoice(choice);
+        setModelLoaded(true);
+      }
     });
     return () => {
       cancelled = true;
@@ -928,7 +663,10 @@ export function AssistantTab() {
     useCallback(() => {
       let cancelled = false;
       getAvailableApiKeys().then((keys) => {
-        if (!cancelled) setApiKeys(keys);
+        if (!cancelled) {
+          setApiKeys(keys);
+          setKeyErrorProvider(null);
+        }
       });
       return () => {
         cancelled = true;
@@ -951,13 +689,11 @@ export function AssistantTab() {
     speech.stop();
     lastAttachmentsRef.current = [];
     setActiveSessionId(createChatSessionId());
-    setMessages([CHAT_WELCOME]);
+    setMessages([]);
     setDraft('');
     setPendingAttachments([]);
     setLastModel(null);
-    setNeedsKey(false);
-    atBottomRef.current = true;
-    setShowScrollDown(false);
+    setKeyErrorProvider(null);
   };
 
   // Closing the sheet abandons an in-progress rename instead of leaving a
@@ -992,10 +728,8 @@ export function AssistantTab() {
     setDraft('');
     setPendingAttachments([]);
     setLastModel(null);
-    setNeedsKey(false);
+    setKeyErrorProvider(null);
     closeChatSheet();
-    atBottomRef.current = true;
-    setShowScrollDown(false);
   };
 
   // A visible per-row delete action, confirmed like every other destructive
@@ -1078,6 +812,7 @@ export function AssistantTab() {
 
   const chooseModel = (choice: ChatModelId) => {
     setModelChoice(choice);
+    setKeyErrorProvider(null);
     saveChatModel(choice);
   };
 
@@ -1848,16 +1583,6 @@ export function AssistantTab() {
     return { action: action.action, ok: true, detail: 'Sleep timer cleared.' };
   };
 
-  // Open a cited page without leaving the app.
-  const openSource = async (source: ChatSource) => {
-    haptics.light();
-    try {
-      await WebBrowser.openBrowserAsync(source.url);
-    } catch {
-      toast('That link could not be opened.', 'error');
-    }
-  };
-
   const handleVoicePress = async () => {
     // Read-aloud and recording both own the microphone/speaker; end speech
     // first so the recorder does not capture the assistant's own voice.
@@ -1881,11 +1606,11 @@ export function AssistantTab() {
     const controller = new AbortController();
     abortRef.current = controller;
     setBusy(true);
-    setNeedsKey(false);
+    setKeyErrorProvider(null);
     try {
       const keys = await getAllApiKeys();
-      // The canned welcome is a UI greeting, not something the model said —
-      // drop it so the request history starts with the user's own words.
+      // The request starts at the first user turn; assistant-led history is
+      // kept only when a saved conversation genuinely begins with one.
       const firstUser = nextMessages.findIndex((message) => message.role === 'user');
       const history = firstUser > 0 ? nextMessages.slice(firstUser) : nextMessages;
       // Keep the newest turns inside the 2,000-token prompt budget.
@@ -1938,12 +1663,12 @@ export function AssistantTab() {
       AccessibilityInfo.announceForAccessibility(`Assistant: ${spoken.slice(0, 300)}`);
     } catch (error) {
       if (requestRef.current !== requestToken) return;
-      if (error instanceof NoApiKeysError) setNeedsKey(true);
+      if (error instanceof NoApiKeysError) setKeyErrorProvider(requiredProvider);
       const message =
         error instanceof NoApiKeysError
           ? modelChoice === NVIDIA_MODEL_ID
-            ? 'I need an NVIDIA API key first. Add one below, or switch to Gemini Auto.'
-            : 'I need a Gemini API key first. Add one below, then ask me again.'
+            ? 'I need an NVIDIA API key first. Add one above, or switch to Gemini Auto.'
+            : 'I need a Gemini API key first. Add one above, then ask me again.'
           : `⚠️ ${error instanceof Error ? error.message : 'Something went wrong. Try again.'}`;
       setMessages((previous) => [...previous, { role: 'bot', text: message }]);
       AccessibilityInfo.announceForAccessibility(message);
@@ -1963,8 +1688,6 @@ export function AssistantTab() {
     // A new turn supersedes whatever the assistant was reading aloud. The
     // speech hook's onEnd also restores music it paused for the reading.
     speech.stop();
-    atBottomRef.current = true;
-    setShowScrollDown(false);
     const text = rawText.trim();
     if (!text && picked.length === 0) return;
     haptics.light();
@@ -2006,10 +1729,6 @@ export function AssistantTab() {
     setPendingAttachments([]);
 
     await runChatRequest(nextMessages, prepared);
-  };
-
-  const sendChat = async () => {
-    await submitChat(draft, pendingAttachments);
   };
 
   // A failed turn leaves a trailing ⚠️ line. Drop that line and replay the same
@@ -2066,20 +1785,9 @@ export function AssistantTab() {
     setPendingAttachments((previous) => previous.filter((_, i) => i !== index));
   };
 
-  // A send tap while busy or empty was a silent no-op; gate it visually and
-  // hand the state to the screen reader too.
-  const canSend =
-    !busy &&
-    !voice.starting &&
-    !voice.recording &&
-    !voice.transcribing &&
-    (draft.trim().length > 0 || pendingAttachments.length > 0);
   const lastMessage = messages[messages.length - 1];
   const canRetryLast =
-    !busy &&
-    lastMessage !== undefined &&
-    lastMessage.role === 'bot' &&
-    lastMessage.text !== CHAT_WELCOME.text;
+    !busy && lastMessage !== undefined && lastMessage.role === 'bot';
   // History search is local: at most 30 sessions are ever persisted, so a
   // case-insensitive sweep of titles and message text is cheap. Deferring the
   // query keeps typing responsive while the list re-filters.
@@ -2264,7 +1972,7 @@ export function AssistantTab() {
                 />
               </PressableScale>
               <Text numberOfLines={1} style={styles.title} accessibilityRole="header">
-                Chat
+                Assistant
               </Text>
             </View>
             <ModelPicker
@@ -2282,46 +1990,41 @@ export function AssistantTab() {
               onPress={() => router.push('/api-keys')}
               style={styles.addKey}
               accessibilityRole="button"
-              accessibilityLabel="Add an API key">
-              <SymbolView
-                name={{ ios: 'key.fill', android: 'key', web: 'key' }}
-                size={16}
-                tintColor={tc.accent}
-              />
-              <Text style={styles.addKeyLabel}>Add an API key</Text>
-              <SymbolView
-                name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
-                size={14}
-                tintColor={tc.textSecondary}
-              />
+              accessibilityLabel={`Add a ${keyProviderName} API key`}>
+              <View style={styles.addKeyHead}>
+                <SymbolView
+                  name={{ ios: 'key.fill', android: 'key', web: 'key' }}
+                  size={16}
+                  tintColor={tc.accent}
+                />
+                <Text style={styles.addKeyLabel}>{keyProviderName} key needed</Text>
+                <SymbolView
+                  name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                  size={14}
+                  tintColor={tc.textSecondary}
+                />
+              </View>
+              <Text style={styles.addKeyBody}>
+                Chat uses {keyProviderName} for this model. Add a key, or switch to{' '}
+                {modelChoice === NVIDIA_MODEL_ID ? 'Gemini Auto' : 'NVIDIA'} above.
+              </Text>
             </PressableScale>
           )}
           {!IS_WEB && (voice.starting || voice.recording || voice.transcribing) && (
-            <View
-              style={styles.voiceStatus}
-              accessibilityLiveRegion="polite"
-              accessibilityLabel={
-                voice.starting
-                  ? 'Opening the microphone'
-                  : voice.recording
-                    ? `Recording voice message, ${formatVoiceDuration(voice.durationMs)} elapsed`
-                    : 'Transcribing voice message'
-              }>
-              <View style={[styles.voiceDot, voice.recording && styles.voiceDotLive]} />
-              <Text style={styles.voiceStatusText}>
-                {voice.starting
-                  ? 'Opening the microphone…'
-                  : voice.recording
-                    ? `Listening… ${formatVoiceDuration(voice.durationMs)} · tap the mic to stop`
-                    : 'Transcribing your voice note…'}
-              </Text>
-            </View>
+            <VoiceStatusCard
+              starting={voice.starting}
+              recording={voice.recording}
+              transcribing={voice.transcribing}
+              durationMs={voice.durationMs}
+              onStop={() => void voice.stop()}
+            />
           )}
           <ChatPanel
             messages={messages}
             onSend={(text) => void submitChat(text, pendingAttachments)}
+            draft={draft}
+            onDraftChange={setDraft}
             loading={busy}
-            greeting="Ask me anything. I'm ready to help."
             onAttach={() => setAttachSheetVisible(true)}
             onMicPress={() => void handleVoicePress()}
             micActive={voice.starting || voice.recording || voice.transcribing}
@@ -2363,13 +2066,13 @@ export function AssistantTab() {
                           <PressableScale
                             onPress={() => removePendingAttachment(index)}
                             haptic={false}
-                            hitSlop={6}
+                            hitSlop={8}
                             style={styles.attachmentRemove}
                             accessibilityRole="button"
                             accessibilityLabel={`Remove ${file.name}`}>
                             <SymbolView
                               name={{ ios: 'xmark', android: 'close', web: 'close' }}
-                              size={10}
+                              size={14}
                               tintColor={tc.text}
                             />
                           </PressableScale>
@@ -2391,10 +2094,10 @@ export function AssistantTab() {
         maxHeight="82%">
         <View style={styles.sheetHead}>
           <Text style={styles.sheetTitle} accessibilityRole="header">
-            Assistant
+            Assistant menu
           </Text>
           <Text style={styles.sheetCaption}>
-            {recentSessions.length} {recentSessions.length === 1 ? 'recent chat' : 'recent chats'}
+            Recent chats, memory, persona and keys
           </Text>
         </View>
 
@@ -2424,7 +2127,7 @@ export function AssistantTab() {
         <View style={styles.sheetDivider} />
 
         <View style={styles.historyHead}>
-          <Text style={styles.sheetSection}>Recent chats</Text>
+          <Text style={styles.sheetSection}>Recent conversations</Text>
           {historyNeedle ? (
             <Text style={styles.historyCount}>
               {filteredSessions.length} of {recentSessions.length}
@@ -2521,85 +2224,6 @@ export function AssistantTab() {
   );
 }
 
-/**
- * The composer's typewriter placeholder: types an example prompt out, holds
- * it, deletes it, and moves to the next — with a blinking accent caret.
- * Translated from the 21st.dev liquid-glass PromptComposer. Mounted only
- * while the field is empty and unfocused; reduced motion never mounts it and
- * the static TextInput placeholder shows instead.
- */
-const COMPOSER_TYPE_MS = 34;
-const COMPOSER_HOLD_MS = 2100;
-const COMPOSER_ERASE_MS = 14;
-const COMPOSER_ERASE_GAP_MS = 380;
-
-function TypingPlaceholderImpl({
-  prompts,
-  accent,
-}: {
-  prompts: string[];
-  accent: string;
-}) {
-  const styles = useThemedStyles(stylesFactory);
-  const [typed, setTyped] = useState('');
-  const caret = useSharedValue(1);
-  const caretStyle = useAnimatedStyle(() => ({ opacity: caret.value }));
-
-  useEffect(() => {
-    if (prompts.length === 0) return;
-    let index = 0;
-    let count = 0;
-    let deleting = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const tick = () => {
-      const full = prompts[index % prompts.length] ?? '';
-      if (!deleting) {
-        count += 1;
-        setTyped(full.slice(0, count));
-        if (count >= full.length) {
-          deleting = true;
-          timer = setTimeout(tick, COMPOSER_HOLD_MS);
-          return;
-        }
-        timer = setTimeout(tick, COMPOSER_TYPE_MS + Math.random() * 24);
-        return;
-      }
-      count = Math.max(0, count - 3);
-      setTyped(full.slice(0, count));
-      if (count === 0) {
-        deleting = false;
-        index += 1;
-        timer = setTimeout(tick, COMPOSER_ERASE_GAP_MS);
-        return;
-      }
-      timer = setTimeout(tick, COMPOSER_ERASE_MS);
-    };
-    timer = setTimeout(tick, 900);
-    return () => {
-      if (timer) clearTimeout(timer);
-    };
-  }, [prompts]);
-
-  useEffect(() => {
-    // Shared values are mutable by design - the caret blink is a fire-and-
-    // forget loop started on mount.
-    // eslint-disable-next-line react-hooks/immutability
-    caret.value = withRepeat(withTiming(0, { duration: 850 }), -1, true);
-  }, [caret]);
-
-  return (
-    <View
-      style={styles.typingOverlay}
-      pointerEvents="none"
-      importantForAccessibility="no-hide-descendants">
-      <Text style={styles.typingText}>{typed}</Text>
-      <Animated.View style={[styles.typingCaret, { backgroundColor: accent }, caretStyle]} />
-    </View>
-  );
-}
-
-const TypingPlaceholder = memo(TypingPlaceholderImpl);
-
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
@@ -2614,8 +2238,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     flex: 1,
   },
   headerButton: {
-    width: 44,
-    height: 44,
+    width: control.touch,
+    height: control.touch,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.pill,
@@ -2628,259 +2252,6 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     flex: 1,
     justifyContent: 'flex-end',
   },
-  chatLog: {
-    flex: 1,
-  },
-  chatLogContent: {
-    paddingTop: spacing.md,
-    paddingBottom: spacing.sm,
-    gap: spacing.lg,
-  },
-  chatLogWrap: {
-    flex: 1,
-    position: 'relative',
-  },
-  chatScrollDownDock: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: spacing.sm,
-    alignItems: 'center',
-  },
-  chatScrollDownButton: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.pill,
-    backgroundColor: c.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...shadow.bubble,
-  },
-  msgRow: {
-    flexDirection: 'row',
-    justifyContent: 'flex-start',
-  },
-  msgRowUser: {
-    justifyContent: 'flex-end',
-  },
-  msgBubble: {
-    // Bot replies render as free text — no filled box, just the words.
-    maxWidth: '100%',
-  },
-  msgBubbleUser: {
-    maxWidth: '82%',
-    backgroundColor: c.glassWeak,
-    borderRadius: 20,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 10,
-  },
-  msgBubbleNotes: {
-    // The notes card owns its own border and padding; it fills the row instead
-    // of hugging the text so the box reads as a writing surface.
-    flex: 1,
-    gap: spacing.md,
-  },
-  msgText: {
-    ...type.bodyLg,
-    color: c.text,
-  },
-  msgTextUser: {
-    color: c.text,
-  },
-  // Combined user bubble: attachments stack above the caption text.
-  userContent: {
-    gap: 8,
-  },
-  msgImages: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  msgImage: {
-    width: 96,
-    height: 96,
-    borderRadius: radius.md,
-    borderCurve: 'continuous',
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
-    backgroundColor: c.glassWeak,
-  },
-  msgFileChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 6,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 6,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
-    backgroundColor: c.glassWeak,
-  },
-  msgFileChipText: {
-    ...type.label,
-    color: c.text,
-    flexShrink: 1,
-  },
-  msgActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  msgAction: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    minHeight: 32,
-    paddingHorizontal: spacing.sm,
-    borderRadius: radius.pill,
-    backgroundColor: c.glassWeak,
-  },
-  msgActionAccent: {
-    backgroundColor: c.accentFaint,
-    borderWidth: 1,
-    borderColor: c.accentLine,
-  },
-  msgActionLabel: {
-    ...type.label,
-    color: c.textSecondary,
-  },
-  msgActionLabelAccent: {
-    color: c.accent,
-  },
-  notesCard: {
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
-    borderRadius: radius.lg,
-    backgroundColor: c.glassWeak,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.lg,
-  },
-  notesHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    paddingBottom: spacing.sm,
-    marginBottom: spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: c.hairlineSoft,
-  },
-  notesActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  sourceList: {
-    marginTop: spacing.sm,
-    gap: spacing.xs,
-  },
-  sourceHeading: {
-    ...type.micro,
-    color: c.textSecondary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-  },
-  sourceCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 8,
-    borderRadius: radius.md,
-    backgroundColor: c.glassWeak,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: c.hairlineSoft,
-  },
-  sourceBody: {
-    flex: 1,
-    gap: 1,
-  },
-  sourceTitle: {
-    ...type.bodySm,
-    color: c.text,
-  },
-  sourceHost: {
-    ...type.micro,
-    color: c.textSecondary,
-  },
-  notesTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  notesLabel: {
-    ...type.label,
-    color: c.accent,
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-  },
-  errorCard: {
-    gap: spacing.xs,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: c.dangerSoft,
-    borderWidth: 1,
-    borderColor: c.dangerBorder,
-  },
-  errorHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  errorTitle: {
-    ...type.bodySemiBold,
-    color: c.danger,
-  },
-  errorBody: {
-    ...type.body,
-    color: c.text,
-  },
-  errorActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginTop: spacing.xs,
-  },
-  thinkingRow: {
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.xs,
-  },
-  thinkingText: {
-    ...type.bodySm,
-    color: c.textSecondary,
-    flexShrink: 1,
-  },
-  typingDots: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    height: 20,
-    paddingHorizontal: 2,
-  },
-  typingDot: {
-    width: 6,
-    height: 6,
-    borderRadius: radius.pill,
-    backgroundColor: c.accent,
-  },
-  thinkingStop: {
-    marginLeft: 'auto',
-    paddingHorizontal: spacing.sm,
-    minHeight: 32,
-    justifyContent: 'center',
-    borderRadius: radius.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: c.glass,
-    backgroundColor: c.surface,
-  },
-  thinkingStopText: {
-    ...type.label,
-    color: c.text,
-  },
   attachmentRow: {
     flexGrow: 0,
     marginBottom: spacing.xs,
@@ -2891,10 +2262,10 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
   },
   attachmentChip: {
-    width: 64,
-    height: 64,
+    width: 72,
+    height: 72,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -2917,159 +2288,42 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   attachmentRemove: {
     position: 'absolute',
-    top: -6,
-    right: -6,
-    width: 20,
-    height: 20,
+    top: -8,
+    right: -8,
+    width: 32,
+    height: 32,
     borderRadius: radius.pill,
-    backgroundColor: c.glassStrong,
+    backgroundColor: c.surface3,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
   addKey: {
+    gap: spacing.xs,
+    marginBottom: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    // Neutral surface with an accent icon, not a full accent card: the banner
+    // has to be seen, but it should not outshout the conversation below it.
+    backgroundColor: c.surface1,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+  },
+  addKeyHead: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    minHeight: 44,
-    marginBottom: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: c.accentFaint,
-    borderWidth: 1,
-    borderColor: c.accentLine,
   },
   addKeyLabel: {
     ...type.bodyMedium,
     color: c.accent,
     flex: 1,
   },
-  composer: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: spacing.sm,
-  },
-  composerField: {
-    flex: 1,
-    flexDirection: 'row',
-    // Icons ride the bottom edge so they stay with the last text line as the
-    // field grows; the input's own padding keeps them centered when it is 1
-    // line tall.
-    alignItems: 'flex-end',
-    gap: spacing.sm,
-    paddingLeft: spacing.md,
-    paddingRight: spacing.sm,
-    borderRadius: radius.lg,
-    backgroundColor: c.surface,
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
-    ...shadow.bubble,
-  },
-  composerFieldFocused: {
-    borderColor: c.accentLine,
-  },
-  fieldTopLight: {
-    position: 'absolute',
-    top: 0,
-    left: spacing.md,
-    right: spacing.md,
-    height: 1,
-    borderRadius: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
-  },
-  inputWrap: {
-    flex: 1,
-  },
-  typingOverlay: {
-    ...StyleSheet.absoluteFill,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingTop: 10,
-    paddingBottom: 10,
-  },
-  typingText: {
-    flexShrink: 1,
-    fontSize: 16,
-    lineHeight: 22,
-    fontFamily: fonts.body,
+  addKeyBody: {
+    ...type.bodySm,
     color: c.textSecondary,
-  },
-  typingCaret: {
-    width: 2,
-    height: 14,
-    borderRadius: 1,
-    backgroundColor: c.accent,
-  },
-  input: {
-    color: c.text,
-    // 16 also keeps iOS from zooming the field on focus.
-    fontSize: 16,
-    fontFamily: fonts.body,
-    padding: 0,
-  },
-  chatInput: {
-    // Grows with the draft up to five lines, then scrolls inside the field.
-    // Height comes from composerHeightStyle (JS line measurement above):
-    // Yoga's auto-measure collapses this field to one line on Android.
-    flex: 0,
-    lineHeight: CHAT_INPUT_LINE_HEIGHT,
-    paddingTop: 10,
-    paddingBottom: 10,
-  },
-  composerMirror: {
-    // Invisible twin of chatInput used to count wrapped lines — same font,
-    // size and line height, same width, out of the layout flow.
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 10,
-    opacity: 0,
-    fontSize: 16,
-    lineHeight: CHAT_INPUT_LINE_HEIGHT,
-    fontFamily: fonts.body,
-    padding: 0,
-  },
-  composerSend: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  composerSendFace: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: c.accent,
-    overflow: 'hidden',
-  },
-  composerSendBusy: {
-    opacity: 0.45,
-  },
-  voiceStatus: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.sm,
-    paddingBottom: spacing.xs,
-  },
-  voiceDot: {
-    width: 7,
-    height: 7,
-    borderRadius: radius.pill,
-    backgroundColor: c.textSecondary,
-  },
-  voiceDotLive: {
-    backgroundColor: c.danger,
-  },
-  voiceStatusText: {
-    ...type.micro,
-    color: c.textSecondary,
-    flexShrink: 1,
   },
   sheetHead: {
     gap: 2,
@@ -3096,7 +2350,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -3140,7 +2394,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -3246,7 +2500,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: spacing.sm,
     borderRadius: radius.sm,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.accentBorder,
   },

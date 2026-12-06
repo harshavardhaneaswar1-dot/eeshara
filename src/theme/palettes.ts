@@ -140,13 +140,10 @@ function palette(id: ThemeId, label: string, seed: Seed, midnight: readonly [str
       // The surface tiers wash the palette over the page — panels follow the
       // theme instead of staying indigo on a green or rose bg. Aurora stays
       // byte-exact: surface is the midnight stop at 0.45, raised is ambient at 0.28.
-      surface: alpha(midnight[0], 0.45),
-      surfaceRaised: alpha(ambient, 0.28),
       surface1: alpha(midnight[0], 0.45),
       surface2: alpha(ambient, 0.28),
       accent,
       accentSoft: alpha(accent, 0.18),
-      accentInk: ink,
       onAccent: ink,
       focusRing: accent,
       accentFaint: alpha(accent, 0.12),
@@ -437,8 +434,23 @@ function access(p: Palette): ThemeAccess {
   return { ...colors, id, label, fade, gradients, shadow, overlay };
 }
 
+/**
+ * One flat accessor per palette OBJECT (not per id) — scoped palettes such as
+ * the player's artwork-derived one have their own identity, and hooks/consumers
+ * can still memoise on the stable result.
+ */
+const ACCESS_BY_PALETTE = new WeakMap<Palette, ThemeAccess>();
+
+export function themeAccess(p: Palette): ThemeAccess {
+  const cached = ACCESS_BY_PALETTE.get(p);
+  if (cached) return cached;
+  const value = access(p);
+  ACCESS_BY_PALETTE.set(p, value);
+  return value;
+}
+
 export const THEME_ACCESS: Record<ThemeId, ThemeAccess> = Object.fromEntries(
-  (Object.entries(THEMES) as [ThemeId, Palette][]).map(([id, p]) => [id, access(p)]),
+  (Object.entries(THEMES) as [ThemeId, Palette][]).map(([id, p]) => [id, themeAccess(p)]),
 ) as Record<ThemeId, ThemeAccess>;
 
 /** Picker order: matches `BACKDROP_PALETTES`, Aurora (the shipped look) first. */

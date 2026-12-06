@@ -128,7 +128,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
     borderRadius: radius.pill,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairline,
     alignSelf: 'flex-start',

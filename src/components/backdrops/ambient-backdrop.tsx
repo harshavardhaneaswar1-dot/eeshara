@@ -36,6 +36,7 @@ import {
   type BackdropRibbon,
   type BackdropPaletteId,
 } from '@/constants/backdrops';
+import { overlay } from '@/constants/tokens';
 
 type AmbientBackdropProps = {
   /** Palette id from `BACKDROP_PALETTES`. Defaults to the brand aurora. */
@@ -152,10 +153,10 @@ export function AmbientBackdrop({
           ))}
 
           <LinearGradient id={`${uid}-vignette`} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor="#04050E" stopOpacity="0.55" />
-            <Stop offset="0.24" stopColor="#04050E" stopOpacity="0" />
-            <Stop offset="0.7" stopColor="#04050E" stopOpacity="0" />
-            <Stop offset="1" stopColor="#04050E" stopOpacity="0.5" />
+            <Stop offset="0" stopColor={overlay.vignette} stopOpacity="0.55" />
+            <Stop offset="0.24" stopColor={overlay.vignette} stopOpacity="0" />
+            <Stop offset="0.7" stopColor={overlay.vignette} stopOpacity="0" />
+            <Stop offset="1" stopColor={overlay.vignette} stopOpacity="0.5" />
           </LinearGradient>
         </Defs>
 

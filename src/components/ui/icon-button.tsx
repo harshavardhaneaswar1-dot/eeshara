@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 import { PressableScale } from '@/components/pressable-scale';
-import { control, radius } from '@/constants/tokens';
+import { control, opacity, radius } from '@/constants/tokens';
 import { type ThemeColors, useThemedStyles } from '@/theme';
 
 type IconButtonProps = {
@@ -10,7 +10,7 @@ type IconButtonProps = {
   label: string;
   children: ReactNode;
   onPress?: () => void;
-  /** Visual diameter. The touch target is always at least 44pt. */
+  /** Visual diameter. The touch target is always at least 48dp. */
   size?: number;
   active?: boolean;
   disabled?: boolean;
@@ -19,10 +19,10 @@ type IconButtonProps = {
 };
 
 /**
- * Square icon control with a guaranteed 44pt hit area.
+ * Square icon control with a guaranteed 48dp hit area.
  *
  * Small visual sizes get hitSlop derived from the difference, so a 28pt glyph
- * still behaves like a 44pt target.
+ * still behaves like a 48dp target.
  */
 export function IconButton({
   label,
@@ -35,7 +35,7 @@ export function IconButton({
   accessibilityHint,
 }: IconButtonProps) {
   const styles = useThemedStyles(stylesFactory);
-  const inset = Math.max(0, (control.md - size) / 2);
+  const inset = Math.max(0, (control.touch - size) / 2);
 
   return (
     <PressableScale
@@ -47,7 +47,6 @@ export function IconButton({
       accessibilityHint={accessibilityHint}
       accessibilityState={{ disabled, selected: active }}
       haptic={false}
-      pressedOpacity={true}
       style={[
         styles.base,
         { width: size, height: size, borderRadius: size / 2 },
@@ -69,7 +68,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     backgroundColor: c.accentSoft,
   },
   disabled: {
-    opacity: 0.4,
+    opacity: opacity.disabled,
   },
 });
 

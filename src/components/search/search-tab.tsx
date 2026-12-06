@@ -1,6 +1,5 @@
-import { useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -8,11 +7,9 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
-  type TextInputInstance,
 } from 'react-native';
-import Animated, { FadeInDown } from 'react-native-reanimated';
+import Animated, { FadeInDown, useReducedMotion } from 'react-native-reanimated';
 
 import { getAllTrendingSongs } from '@/api/jiosaavn';
 import { isMusicLinkQuery, resolveMusicLink } from '@/api/music-link';
@@ -24,7 +21,8 @@ import { PressableScale } from '@/components/pressable-scale';
 import { TabScreen } from '@/components/tabs/tab-screen';
 import { TrackRow } from '@/components/track-row';
 import { useToast } from '@/components/toast';
-import { control, fonts, layout, motion, radius, spacing, type } from '@/constants/tokens';
+import { Chip, SearchField } from '@/components/ui';
+import { control, layout, motion, radius, spacing, type } from '@/constants/tokens';
 import { useTrackSearch, type SearchSource } from '@/hooks/use-track-search';
 import { usePlayerActions } from '@/state/player';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
@@ -59,11 +57,12 @@ function isOfflineError(message: string | null): boolean {
 export function SearchTab() {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
-  const [searchFocused, setSearchFocused] = useState(false);
   const [pickerTrack, setPickerTrack] = useState<Track | null>(null);
   const [trendingTerms, setTrendingTerms] = useState<string[]>([]);
-  const inputRef = useRef<TextInputInstance>(null);
-  const focusedOnce = useRef(false);
+  const reduceMotion = useReducedMotion();
+  const enter = reduceMotion ? undefined : FadeInDown.duration(motion.entrance);
+  const enterStaggered = (index: number) =>
+    reduceMotion ? undefined : FadeInDown.duration(motion.entrance).delay(index * motion.stagger);
 
   const search = useTrackSearch();
   const player = usePlayerActions();
@@ -137,23 +136,6 @@ export function SearchTab() {
     [search.query, search.submit, search.setQuery, player, toast],
   );
 
-  // Native tabs mount every route eagerly, so the field may not steal focus at
-  // launch. Raise the keyboard only when the user first lands on Search.
-  useFocusEffect(
-    useCallback(() => {
-      const timer = focusedOnce.current
-        ? null
-        : setTimeout(() => {
-            focusedOnce.current = true;
-            inputRef.current?.focus();
-          }, 250);
-      return () => {
-        if (timer) clearTimeout(timer);
-        Keyboard.dismiss();
-      };
-    }, []),
-  );
-
   // Trending chips for the empty search state — module-cached, so this costs
   // nothing when Home has already warmed the feed.
   useEffect(() => {
@@ -192,23 +174,18 @@ export function SearchTab() {
               <EmptyBlock
                 icon={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
                 title="Find your next song"
-                body="Search for artists, albums, or tracks in any language."
+                body="Search artists, albums or tracks in any language — or paste a JioSaavn or YouTube link to play it."
               />
               {trendingTerms.length > 0 && (
                 <View style={styles.suggestWrap}>
                   <Text style={styles.suggestLabel}>Trending now</Text>
                   <View style={styles.suggestRow}>
                     {trendingTerms.map((item) => (
-                      <PressableScale
+                      <Chip
                         key={item}
+                        label={item}
                         onPress={() => handleSearchPick(item)}
-                        style={styles.suggestChip}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Search ${item}`}>
-                        <Text numberOfLines={1} style={styles.suggestText}>
-                          {item}
-                        </Text>
-                      </PressableScale>
+                      />
                     ))}
                   </View>
                 </View>
@@ -292,8 +269,8 @@ export function SearchTab() {
               title={offline ? "You're offline" : 'Search failed'}
               body={
                 offline
-                  ? 'Check your connection and try again.'
-                  : (search.error ?? 'Something went wrong.')
+                  ? 'No connection right now. Your search text is kept — retry when you are back online.'
+                  : `${search.error ?? 'Something went wrong.'} Your search text is kept.`
               }
               actionLabel="Retry search"
               onAction={search.retry}
@@ -321,24 +298,21 @@ export function SearchTab() {
           <View style={styles.emptyCard}>
             <EmptyBlock
               icon={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
-              title={`No results for “${search.query.trim()}”`}
-              body="Try another spelling or search a different source."
+              title="No results found"
+              body="Try another spelling, a recent search, or retry this search."
+              actionLabel="Retry search"
+              onAction={search.retry}
             />
             {suggestions.length > 0 && (
               <View style={styles.suggestWrap}>
                 <Text style={styles.suggestLabel}>Try a recent search</Text>
                 <View style={styles.suggestRow}>
                   {suggestions.map((item) => (
-                    <PressableScale
+                    <Chip
                       key={item}
+                      label={item}
                       onPress={() => handleSearchPick(item)}
-                      style={styles.suggestChip}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Search ${item}`}>
-                      <Text numberOfLines={1} style={styles.suggestText}>
-                        {item}
-                      </Text>
-                    </PressableScale>
+                    />
                   ))}
                 </View>
               </View>
@@ -381,6 +355,15 @@ export function SearchTab() {
           onViewableItemsChanged={searchArt.onViewableItemsChanged}
           onEndReached={search.loadMore}
           onEndReachedThreshold={0.4}
+          ListHeaderComponent={
+            <View style={styles.resultsHeader}>
+              <Text style={styles.resultsHeading}>Top results</Text>
+              <Text style={styles.resultsCount}>
+                {search.tracks.length}
+                {search.hasMore ? '+' : ''} {search.tracks.length === 1 ? 'song' : 'songs'}
+              </Text>
+            </View>
+          }
           ListFooterComponent={
             search.loadingMore ? (
               <View style={styles.moreFooter}>
@@ -405,91 +388,69 @@ export function SearchTab() {
   };
 
   const visibleSuggestions = search.suggestions.slice(0, 5);
+  // The source explainer is useful once, at the empty first-visit state. Once
+  // there is history, a typed suggestion or results, it is just noise.
+  const showSourceHint =
+    search.status === 'idle' &&
+    search.history.length === 0 &&
+    visibleSuggestions.length === 0 &&
+    !linkState;
 
   return (
     <>
       <TabScreen
-        compactHeader
         header={
-          <Animated.View style={styles.searchBlock} entering={FadeInDown.duration(motion.entrance)}>
-            <View style={[styles.searchField, searchFocused && styles.searchFieldFocused]}>
-              <SymbolView
-                name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
-                size={16}
-                tintColor={tc.textSecondary}
-              />
-              <TextInput
-                ref={inputRef}
-                style={styles.searchInput}
-                value={search.query}
-                onChangeText={(text) => {
-                  // Any edit invalidates the link result — it describes the
-                  // text that was submitted, not what's typed now.
-                  setLinkState(null);
-                  search.setQuery(text);
-                }}
-                placeholder="Search songs, albums..."
-                placeholderTextColor={tc.textSecondary}
-                accessibilityLabel="Search songs and albums"
-                returnKeyType="search"
-                onSubmitEditing={() => handleSubmit()}
-                onFocus={() => setSearchFocused(true)}
-                onBlur={() => setSearchFocused(false)}
-              />
-              {search.hasPending && (
-                <PressableScale
-                  onPress={() => handleSubmit()}
-                  hitSlop={10}
-                  style={styles.searchGo}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Search for ${search.query.trim()}`}>
-                  <SymbolView
-                    name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
-                    size={15}
-                    tintColor={tc.accentInk}
-                  />
-                </PressableScale>
-              )}
-              {search.query.length > 0 && (
-                <PressableScale
-                  onPress={() => {
-                    setLinkState(null);
-                    search.setQuery('');
-                  }}
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel="Clear search text">
-                  <SymbolView
-                    name={{ ios: 'xmark.circle.fill', android: 'close', web: 'close' }}
-                    size={18}
-                    tintColor={tc.textSecondary}
-                  />
-                </PressableScale>
-              )}
+          <Animated.View style={styles.headerBlock} entering={enter}>
+            <View style={styles.titleRow}>
+              <Text style={styles.title} accessibilityRole="header">
+                Search
+              </Text>
+              <Text style={styles.titleCaption}>Songs, artists, albums</Text>
             </View>
-            <View style={styles.sourceRow} accessibilityRole="tablist">
-              {SOURCE_OPTIONS.map((option) => {
-                const active = search.source === option.key;
-                return (
+            <SearchField
+              value={search.query}
+              onChangeText={(text) => {
+                // Any edit invalidates the link result — it describes the
+                // text that was submitted, not what's typed now.
+                setLinkState(null);
+                search.setQuery(text);
+              }}
+              placeholder="Search songs, albums, artists"
+              accessibilityLabel="Search songs and albums"
+              onSubmit={() => handleSubmit()}
+              trailing={
+                search.hasPending ? (
                   <PressableScale
-                    key={option.key}
-                    onPress={() => search.setSource(option.key)}
-                    hitSlop={10}
-                    style={[styles.sourcePill, active && styles.sourcePillActive]}
-                    accessibilityRole="tab"
-                    accessibilityLabel={`Search ${option.label}. ${option.hint}`}
-                    accessibilityHint={option.hint}
-                    accessibilityState={{ selected: active }}>
-                    <Text style={[styles.sourcePillLabel, active && styles.sourcePillLabelActive]}>
-                      {option.label}
-                    </Text>
+                    onPress={() => handleSubmit()}
+                    style={styles.searchGo}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Search for ${search.query.trim()}`}>
+                    <SymbolView
+                      name={{ ios: 'arrow.right', android: 'arrow_forward', web: 'arrow_forward' }}
+                      size={16}
+                      tintColor={tc.onAccent}
+                    />
                   </PressableScale>
-                );
-              })}
+                ) : undefined
+              }
+            />
+            <View style={styles.sourceRow} accessibilityRole="group">
+              {SOURCE_OPTIONS.map((option) => (
+                <Chip
+                  key={option.key}
+                  label={option.label}
+                  accessibilityLabel={`Search ${option.label}`}
+                  accessibilityHint={option.hint}
+                  selected={search.source === option.key}
+                  onPress={() => search.setSource(option.key)}
+                />
+              ))}
             </View>
-            <Text style={styles.sourceHint}>
-              {SOURCE_OPTIONS.find((o) => o.key === search.source)?.hint}
-            </Text>
+            {showSourceHint ? (
+              <Text style={styles.sourceHint}>
+                {SOURCE_OPTIONS.find((o) => o.key === search.source)?.hint}
+              </Text>
+            ) : null}
           </Animated.View>
         }>
         <View style={styles.body}>
@@ -535,7 +496,7 @@ export function SearchTab() {
               {visibleSuggestions.map((item, index) => (
                 <Animated.View
                   key={item}
-                  entering={FadeInDown.duration(motion.entrance).delay(index * motion.stagger)}>
+                  entering={enterStaggered(index)}>
                   <PressableScale
                     onPress={() => handleSearchPick(item)}
                     style={styles.suggestItem}
@@ -567,37 +528,30 @@ export function SearchTab() {
 }
 
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
-  searchBlock: {
+  headerBlock: {
     gap: spacing.sm,
     width: '100%',
   },
-  searchField: {
+  titleRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    height: control.md,
-    borderRadius: radius.lg,
-    paddingHorizontal: 14,
-    backgroundColor: c.surface,
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: spacing.md,
   },
-  searchFieldFocused: {
-    borderColor: c.accent,
-  },
-  searchInput: {
-    flex: 1,
+  title: {
+    ...type.display,
     color: c.text,
-    // 16 also keeps iOS from zooming the field on focus.
-    fontSize: 16,
-    fontFamily: fonts.body,
-    padding: 0,
+  },
+  titleCaption: {
+    ...type.bodySm,
+    color: c.textSecondary,
+    paddingBottom: spacing.xxs,
   },
   // The tappable search button — only rendered while the box holds text that
   // hasn't been searched yet, so it never shows up as a dead control.
   searchGo: {
-    width: 30,
-    height: 30,
+    width: 36,
+    height: 36,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -610,7 +564,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.lg,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     marginBottom: spacing.md,
@@ -623,39 +577,16 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     gap: 2,
   },
   linkBannerTitle: {
+    ...type.bodyMedium,
     color: c.text,
-    fontSize: 14,
-    fontFamily: fonts.body,
   },
   linkBannerSubtitle: {
+    ...type.bodySm,
     color: c.textSecondary,
-    fontSize: 12,
-    fontFamily: fonts.body,
   },
   sourceRow: {
     flexDirection: 'row',
     gap: spacing.sm,
-  },
-  sourcePill: {
-    paddingHorizontal: 14,
-    minHeight: 44,
-    borderRadius: radius.pill,
-    justifyContent: 'center',
-    backgroundColor: c.surface,
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
-  },
-  sourcePillActive: {
-    backgroundColor: c.accentSoft,
-    borderColor: c.accent,
-  },
-  sourcePillLabel: {
-    color: c.textSecondary,
-    ...type.bodySm,
-    fontFamily: fonts.bodySemiBold,
-  },
-  sourcePillLabelActive: {
-    color: c.accent,
   },
   sourceHint: {
     ...type.bodySm,
@@ -671,7 +602,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    minHeight: 44,
+    minHeight: control.touch,
     paddingHorizontal: spacing.sm,
     borderRadius: radius.sm,
   },
@@ -742,35 +673,36 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.sm,
   },
-  suggestChip: {
-    minHeight: 44,
-    justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
-    borderRadius: radius.pill,
-    backgroundColor: c.surface,
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
-    maxWidth: '100%',
-  },
-  suggestText: {
-    ...type.bodySm,
-    color: c.text,
-  },
   resultsWrap: {
     flex: 1,
   },
   resultsScroll: {
     flex: 1,
   },
-  resultsList: {
+  resultsHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
     paddingTop: spacing.sm,
+    paddingBottom: spacing.xs,
+  },
+  resultsHeading: {
+    ...type.sectionTitle,
+    color: c.text,
+  },
+  resultsCount: {
+    ...type.metadata,
+    color: c.textSecondary,
+  },
+  resultsList: {
+    paddingTop: spacing.xs,
     paddingBottom: layout.miniPlayer + spacing.xxl,
   },
   moreFooter: {
     paddingVertical: spacing.lg,
     paddingHorizontal: spacing.lg,
     alignItems: 'center',
-    gap: 4,
+    gap: spacing.xs,
   },
   moreFooterText: {
     ...type.bodySm,

@@ -11,7 +11,6 @@ import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -32,7 +31,7 @@ import { EmptyBlock } from '@/components/home/empty-block';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { useToast } from '@/components/toast';
-import { control, fonts, radius, spacing } from '@/constants/tokens';
+import { control, radius, spacing, type } from '@/constants/tokens';
 import { runSearch } from '@/hooks/use-track-search';
 import { useLiveSession, type LiveToolHandlers } from '@/hooks/use-live-session';
 import { getAllApiKeys } from '@/state/api-keys';
@@ -296,16 +295,18 @@ export default function LiveScreen() {
             onSubmitEditing={handleSendText}
             returnKeyType="send"
           />
-          <Pressable
+          <PressableScale
             onPress={handleSendText}
             disabled={!isLive || typed.trim().length === 0}
-            style={styles.sendButton}>
+            style={styles.sendButton}
+            accessibilityRole="button"
+            accessibilityLabel="Send typed message">
             <SymbolView
               name={{ ios: 'arrow.up', android: 'arrow_upward', web: 'arrow_upward' }}
               size={16}
               tintColor={!isLive || typed.trim().length === 0 ? tc.textSecondary : tc.onAccent}
             />
-          </Pressable>
+          </PressableScale>
         </View>
 
         <View style={styles.transcriptCard}>
@@ -370,22 +371,24 @@ const stylesFactory = (c: ThemeColors) =>
     dotBusy: { backgroundColor: c.textSecondary },
     dotError: { backgroundColor: c.danger },
     dotIdle: { backgroundColor: c.textSecondary },
-    statusText: { color: c.textSecondary, fontFamily: fonts.body, fontSize: 14 },
+    statusText: { ...type.body, color: c.textSecondary },
     buttonRow: { flexDirection: 'row', justifyContent: 'center', gap: spacing.md },
     primaryButton: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm,
+      minHeight: control.touch,
       backgroundColor: c.accent,
       paddingHorizontal: spacing.xl,
       paddingVertical: control.sm,
       borderRadius: radius.pill,
     },
-    primaryLabel: { color: c.onAccent, fontFamily: fonts.bodyBold, fontSize: 16 },
+    primaryLabel: { ...type.bodyBold, fontSize: 16, lineHeight: 20, color: c.onAccent },
     secondaryButton: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.xs,
+      minHeight: control.touch,
       borderWidth: 1,
       borderColor: c.hairline,
       paddingHorizontal: spacing.lg,
@@ -393,38 +396,40 @@ const stylesFactory = (c: ThemeColors) =>
       borderRadius: radius.pill,
     },
     secondaryActive: { backgroundColor: c.danger, borderColor: c.danger },
-    secondaryLabel: { color: c.text, fontFamily: fonts.body, fontSize: 14 },
+    secondaryLabel: { ...type.body, color: c.text },
     secondaryLabelActive: { color: c.onAccent },
     stopButton: {
+      minHeight: control.touch,
+      alignItems: 'center',
+      justifyContent: 'center',
       backgroundColor: c.danger,
       paddingHorizontal: spacing.xl,
       paddingVertical: control.sm,
       borderRadius: radius.pill,
     },
-    stopLabel: { color: c.onAccent, fontFamily: fonts.bodyBold, fontSize: 14 },
+    stopLabel: { ...type.bodySemiBold, color: c.onAccent },
     composerRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center' },
     composer: {
       flex: 1,
+      ...type.body,
       color: c.text,
-      backgroundColor: c.surface,
+      backgroundColor: c.surface1,
       borderColor: c.hairline,
       borderWidth: 1,
       borderRadius: radius.md,
       paddingHorizontal: spacing.md,
       paddingVertical: control.sm * 0.7,
-      fontFamily: fonts.body,
-      fontSize: 15,
     },
     sendButton: {
-      width: 42,
-      height: 42,
+      width: control.touch,
+      height: control.touch,
       borderRadius: radius.pill,
       backgroundColor: c.accent,
       alignItems: 'center',
       justifyContent: 'center',
     },
     transcriptCard: {
-      backgroundColor: c.surface,
+      backgroundColor: c.surface1,
       borderColor: c.hairline,
       borderWidth: 1,
       borderRadius: radius.xl,
@@ -432,15 +437,14 @@ const stylesFactory = (c: ThemeColors) =>
       gap: spacing.md,
     },
     sectionTitle: {
-      color: c.textSecondary,
-      fontFamily: fonts.bodyBold,
-      fontSize: 12,
+      ...type.overline,
       letterSpacing: 1.2,
       textTransform: 'uppercase',
+      color: c.textSecondary,
     },
     linesWrap: { gap: spacing.sm },
-    lineText: { color: c.text, fontFamily: fonts.body, fontSize: 15, lineHeight: 22 },
-    youLabel: { color: c.text, fontFamily: fonts.bodyBold },
-    geminiLabel: { color: c.accent, fontFamily: fonts.bodyBold },
-    hint: { color: c.textSecondary, fontFamily: fonts.body, fontSize: 12, textAlign: 'center' },
+    lineText: { ...type.bodyLg, lineHeight: 22, color: c.text },
+    youLabel: { ...type.bodyBold, color: c.text },
+    geminiLabel: { ...type.bodyBold, color: c.accent },
+    hint: { ...type.caption, color: c.textSecondary, textAlign: 'center' },
   });

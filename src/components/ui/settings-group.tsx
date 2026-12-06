@@ -1,25 +1,18 @@
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import type { ReactNode } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 
 import { PressableScale } from '@/components/pressable-scale';
-import { control, icon as iconSize, radius, spacing, type } from '@/constants/tokens';
+import { ListGroup } from '@/components/ui/surface';
+import { control, icon as iconSize, opacity, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 /**
- * One settings section. Owns the card chrome so screens only describe content;
- * a second "settings card" style is how hubs drift apart.
+ * One settings section. Owns the flat group chrome so screens only describe
+ * content; stacking outlined cards is how hubs drift apart.
  */
 export function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
-  const styles = useThemedStyles(stylesFactory);
-  return (
-    <View style={styles.group}>
-      <Text style={styles.groupTitle} accessibilityRole="header">
-        {title}
-      </Text>
-      {children}
-    </View>
-  );
+  return <ListGroup title={title}>{children}</ListGroup>;
 }
 
 export type SettingsRowProps = {
@@ -55,11 +48,9 @@ export function SettingsRow({
       accessibilityLabel={label}
       accessibilityState={{
         checked: role === 'switch' ? checked : undefined,
-        selected: role !== 'switch' ? checked : undefined,
         disabled,
       }}
-      haptic={false}
-      pressedOpacity={true}>
+      haptic={false}>
       <SymbolView
         name={icon}
         size={iconSize.sm}
@@ -78,37 +69,19 @@ export function SettingsRow({
 }
 
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
-  group: {
-    borderRadius: radius.md,
-    backgroundColor: c.surface,
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
-    padding: spacing.lg,
-    gap: spacing.sm,
-  },
-  groupTitle: {
-    ...type.title,
-    color: c.text,
-    marginBottom: spacing.xs,
-  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    minHeight: control.md,
+    minHeight: control.touch,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
-    borderRadius: radius.sm,
-    backgroundColor: c.glass,
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
   },
   rowDanger: {
     backgroundColor: c.dangerSoft,
-    borderColor: c.dangerBorder,
   },
   rowDisabled: {
-    opacity: 0.5,
+    opacity: opacity.disabled,
   },
   rowLabel: {
     ...type.bodyMedium,

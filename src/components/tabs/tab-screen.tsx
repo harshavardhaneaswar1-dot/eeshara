@@ -1,12 +1,12 @@
-import { LinearGradient } from 'expo-linear-gradient';
 import type { ReactNode } from 'react';
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ArtworkVisibilityProvider } from '@/components/artwork-visibility';
+import { TabBackdrop } from '@/components/backdrops/tab-backdrop';
 import { NowPlayingBubble } from '@/components/now-playing-bubble';
 import { layout, spacing } from '@/constants/tokens';
-import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
+import { type ThemeColors, useThemedStyles } from '@/theme';
 
 type TabScreenProps = {
   children: ReactNode;
@@ -27,6 +27,9 @@ type TabScreenProps = {
  * the native tab bar: Android's native-tabs host already insets the screen
  * above it, while on iOS the screen extends behind the bar and needs the
  * measured bar height.
+ *
+ * The cover wash from the player carries across every tab, so the shell and
+ * the player share one atmosphere instead of a flat page colour.
  */
 export function TabScreen({
   children,
@@ -36,32 +39,13 @@ export function TabScreen({
   contentStyle,
 }: TabScreenProps) {
   const styles = useThemedStyles(stylesFactory);
-  const tc = useThemedColors();
-  // Home's ambient light, layered behind every tab: a violet wash that fades
-  // into the flat background by mid-screen, plus a faint glow behind the
-  // greeting. Re-derived from the palette on every theme switch.
-  const ambientTop: [string, string] = [tc.ambientVioletSoft, tc.fade.violet];
-  const ambientGlow: [string, string] = [tc.accentFaint, tc.fade.accent];
   const insets = useSafeAreaInsets();
   const bubbleBottom = Platform.OS === 'ios' ? layout.tabBar + insets.bottom : 0;
 
   return (
     <ArtworkVisibilityProvider>
       <SafeAreaView style={styles.safeArea} edges={['top']}>
-        <LinearGradient
-          pointerEvents="none"
-          colors={ambientTop}
-          start={{ x: 0.5, y: 0 }}
-          end={{ x: 0.5, y: 1 }}
-          style={styles.ambientTop}
-        />
-        <LinearGradient
-          pointerEvents="none"
-          colors={ambientGlow}
-          start={{ x: 0.5, y: 0 }}
-          end={{ x: 0.5, y: 1 }}
-          style={styles.ambientGlow}
-        />
+        <TabBackdrop />
         {header ? (
           <View style={[styles.header, compactHeader && styles.headerCompact]}>{header}</View>
         ) : null}
@@ -82,20 +66,6 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: c.bg,
-  },
-  ambientTop: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-    height: 420,
-  },
-  ambientGlow: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-    height: 220,
   },
   header: {
     minHeight: 76,

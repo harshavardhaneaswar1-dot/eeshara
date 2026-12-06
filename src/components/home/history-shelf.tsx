@@ -88,7 +88,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     gap: spacing.md,
     paddingHorizontal: spacing.sm,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -96,7 +96,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: radius.sm,
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface2,
   },
   artFallback: {
     alignItems: 'center',

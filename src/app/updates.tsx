@@ -59,7 +59,7 @@ function toneStyles(c: ThemeColors): Record<Tone, { tint: string; background: st
     },
     neutral: {
       tint: c.textSecondary,
-      background: c.surface,
+      background: c.surface1,
       border: c.hairlineSoft,
     },
   };
@@ -255,7 +255,7 @@ export default function UpdatesScreen() {
     icon = ICONS.info;
     title = 'Updates live in the installed app';
     body =
-      'Expo Go and development builds always load the newest JavaScript from your machine. Install an EAS build to receive over-the-air updates from the production channel.';
+      'Updates are available in the installed app. This preview build won’t receive them here, so there’s nothing to download.';
     action = null;
   } else if (isRestarting) {
     tone = 'accent';
@@ -319,7 +319,7 @@ export default function UpdatesScreen() {
     buttonHint = 'Downloads the update so it can be applied on restart';
   } else if (action === null) {
     buttonDisabled = true;
-    buttonHint = enabled ? undefined : 'Install an EAS build to enable over-the-air updates';
+    buttonHint = enabled ? undefined : 'Updates are available in the installed app';
   }
 
   if (isDownloading) {
@@ -345,6 +345,12 @@ export default function UpdatesScreen() {
   const updateId = currentlyRunning.updateId ?? Updates.updateId;
   const createdAt = currentlyRunning.createdAt ?? Updates.createdAt;
   const isEmbedded = currentlyRunning.isEmbeddedLaunch;
+  const version = Constants.expoConfig?.version ?? '1.0.0';
+  const buildContext = !enabled
+    ? 'This build'
+    : isEmbedded
+      ? 'Installed build'
+      : 'Over-the-air update';
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
@@ -390,17 +396,26 @@ export default function UpdatesScreen() {
           />
         </View>
 
+        <Card title="About this version">
+          <Text style={styles.versionLine}>
+            Eeshara {version} · {buildContext}
+          </Text>
+          <InfoRow label="Version" value={version} />
+          <InfoRow label="Channel" value={channel ?? 'Default'} />
+          <Text style={styles.detailTitle}>Recent improvements</Text>
+          <Step>Clearer file details, search and settings.</Step>
+          <Step>Smoother charts, artists and playlists.</Step>
+          <Step>Small fixes and performance improvements.</Step>
+          <Text style={styles.aboutNote}>Your library and downloads stay on this device.</Text>
+        </Card>
+
         <Card title="How updates work">
           <Step>
-            Eeshara checks EAS Update when the app starts and when you open this screen. You can
-            also tap <Text style={styles.emphasis}>Check for updates</Text> any time.
+            Updates arrive quietly while you listen. You can also tap{' '}
+            <Text style={styles.emphasis}>Check for updates</Text> any time.
           </Step>
           <Step>
-            A new version downloads quietly in the background, so you can keep listening while it
-            arrives.
-          </Step>
-          <Step>
-            Restart Eeshara to apply it. Your library and downloads stay on the device.
+            When one is ready, restart Eeshara to apply it. Nothing in your library is removed.
           </Step>
         </Card>
 
@@ -408,18 +423,18 @@ export default function UpdatesScreen() {
           <PressableScale
             onPress={() => setShowTechnical((value) => !value)}
             accessibilityRole="button"
-            accessibilityLabel="Technical details"
+            accessibilityLabel="Diagnostics"
             accessibilityHint={
               showTechnical
-                ? 'Hides build, channel and update information'
-                : 'Shows build, channel and update information'
+                ? 'Hides build IDs and update logs'
+                : 'Shows build IDs and update logs'
             }
             accessibilityState={{ expanded: showTechnical }}
             style={styles.disclosureHeader}>
             <View style={styles.disclosureTitles}>
-              <Text style={[styles.cardTitle, styles.disclosureTitle]}>Technical details</Text>
+              <Text style={[styles.cardTitle, styles.disclosureTitle]}>Diagnostics</Text>
               <Text style={styles.disclosureSubtitle}>
-                Build, channel and update information
+                Build IDs, channel and update logs
               </Text>
             </View>
             <SymbolView
@@ -438,7 +453,7 @@ export default function UpdatesScreen() {
                 label="Source"
                 value={
                   !enabled
-                    ? 'Expo Go / dev server'
+                    ? 'Development build'
                     : isEmbedded
                       ? 'Built-in bundle'
                       : 'Downloaded update'
@@ -531,7 +546,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   card: {
     padding: spacing.lg,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     gap: spacing.sm,
@@ -540,6 +555,14 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     ...type.heading,
     color: c.text,
     marginBottom: spacing.xs,
+  },
+  versionLine: {
+    ...type.bodyMedium,
+    color: c.text,
+  },
+  aboutNote: {
+    ...type.bodySm,
+    color: c.textSecondary,
   },
   infoRow: {
     flexDirection: 'row',

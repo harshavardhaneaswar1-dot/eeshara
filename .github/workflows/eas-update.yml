@@ -1,0 +1,72 @@
+name: EAS Update
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'src/**'
+      - 'assets/**'
+      - '.github/workflows/eas-update.yml'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Update channel'
+        required: true
+        default: 'production'
+        type: choice
+        options:
+          - preview
+          - production
+
+# A newer push always wins; never publish two updates for the same ref.
+concurrency:
+  group: eas-update-${{ github.ref }}-${{ github.event.inputs.channel || 'production' }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish JS update
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Enable Corepack and pin npm
+        run: |
+          corepack enable
+          corepack prepare npm@11.16.0 --activate
+
+      - name: Install dependencies
+        run: npm ci
+
+      # expo-env.d.ts is gitignored and generated locally by `expo start`. tsc
+      # needs the global Expo types it references, so recreate it here.
+      - name: Generate Expo env types
+        run: printf '/// <reference types="expo/types" />\n' > expo-env.d.ts
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Publish EAS Update
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          CHANNEL: ${{ github.event.inputs.channel || 'production' }}
+          UPDATE_MESSAGE: ${{ github.event.head_commit.message || 'Manual EAS Update' }}
+        run: |
+          npx eas-cli@latest update \
+            --channel "$CHANNEL" \
+            --environment "$CHANNEL" \
+            --platform android \
+            --message "$UPDATE_MESSAGE" \
+            --non-interactive

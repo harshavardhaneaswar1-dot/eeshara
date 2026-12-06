@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
@@ -8,7 +9,7 @@ import {
   View,
   type ListRenderItemInfo,
 } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { chartToCard, getCharts, type ChartRef, type MediaCard } from '@/api/jiosaavn';
@@ -17,7 +18,7 @@ import { MediaSquareCard } from '@/components/home/cards';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { SkeletonGrid } from '@/components/home/skeleton-shelf';
 import { ScreenHeader } from '@/components/screen-header';
-import { motion, spacing, type } from '@/constants/tokens';
+import { motion, radius, spacing, type } from '@/constants/tokens';
 import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
@@ -35,6 +36,8 @@ type ChartsState = {
 export default function ChartsScreen() {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
+  const reduceMotion = useReducedMotion();
+  const enter = reduceMotion ? undefined : FadeIn.duration(motion.standard);
   useClearImagesOnBlur();
   const bottomInset = useMiniPlayerInset();
   const chartArt = useArtworkReporter<ChartRef>((item) => chartToCard(item).artwork);
@@ -107,7 +110,7 @@ export default function ChartsScreen() {
         />
 
         {status === 'loading' && (
-          <Animated.View key="loading" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
+          <Animated.View key="loading" style={styles.fill} entering={enter}>
             <View style={styles.loadingContent}>
               <SkeletonGrid count={6} />
             </View>
@@ -115,7 +118,7 @@ export default function ChartsScreen() {
         )}
 
         {status === 'error' && (
-          <Animated.View key="error" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
+          <Animated.View key="error" style={styles.fill} entering={enter}>
             <View style={styles.centered}>
               <View style={styles.emptyWrap}>
                 <EmptyBlock
@@ -132,7 +135,7 @@ export default function ChartsScreen() {
         )}
 
         {status === 'ready' && (
-          <Animated.View key="ready" style={styles.fill} entering={FadeIn.duration(motion.standard)}>
+          <Animated.View key="ready" style={styles.fill} entering={enter}>
             <FlatList
               data={charts}
               keyExtractor={(item) => item.id}
@@ -149,13 +152,31 @@ export default function ChartsScreen() {
               onViewableItemsChanged={chartArt.onViewableItemsChanged}
               ListHeaderComponent={
                 charts.length > 0 ? (
-                  <View style={styles.listHeader}>
-                    <Text style={styles.listTitle} accessibilityRole="header">
-                      Trending now
-                    </Text>
-                    <Text style={styles.listCount}>
-                      {charts.length} {charts.length === 1 ? 'chart' : 'charts'}
-                    </Text>
+                  <View style={styles.listHeaderWrap}>
+                    <View style={styles.intro}>
+                      <View style={styles.introIcon}>
+                        <SymbolView
+                          name={{ ios: 'chart.line.uptrend.xyaxis', android: 'trending_up', web: 'trending_up' }}
+                          size={18}
+                          tintColor={tc.accent}
+                        />
+                      </View>
+                      <View style={styles.introText}>
+                        <Text style={styles.introTitle}>What&apos;s moving</Text>
+                        <Text style={styles.introBody}>
+                          JioSaavn&apos;s current charts. Open one to see its songs, or pull down to
+                          refresh.
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.listHeader}>
+                      <Text style={styles.listTitle} accessibilityRole="header">
+                        Trending now
+                      </Text>
+                      <Text style={styles.listCount}>
+                        {charts.length} {charts.length === 1 ? 'chart' : 'charts'}
+                      </Text>
+                    </View>
                   </View>
                 ) : undefined
               }
@@ -229,11 +250,46 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingTop: spacing.md,
     paddingBottom: spacing.xxl,
   },
+  listHeaderWrap: {
+    gap: spacing.md,
+    marginBottom: spacing.xs,
+  },
+  intro: {
+    flexDirection: 'row',
+    gap: spacing.md,
+    padding: spacing.md,
+    borderRadius: radius.md2,
+    backgroundColor: c.surface1,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+  },
+  introIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: c.accentFaint,
+    borderWidth: 1,
+    borderColor: c.accentLine,
+  },
+  introText: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  introTitle: {
+    ...type.bodySemiBold,
+    color: c.text,
+  },
+  introBody: {
+    ...type.bodySm,
+    color: c.textSecondary,
+  },
   listHeader: {
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'space-between',
-    marginBottom: spacing.md,
     paddingTop: spacing.xs,
   },
   listTitle: {

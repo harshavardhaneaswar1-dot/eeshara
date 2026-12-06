@@ -16,6 +16,8 @@ type ButtonProps = {
   size?: ButtonSize;
   disabled?: boolean;
   loading?: boolean;
+  /** Explicit selection only — the primary variant is never "selected" by default. */
+  selected?: boolean;
   /** Optional leading glyph — pass a rendered SymbolView. */
   icon?: ReactNode;
   fullWidth?: boolean;
@@ -24,7 +26,7 @@ type ButtonProps = {
 };
 
 const HEIGHT: Record<ButtonSize, number> = {
-  md: control.md,
+  md: control.touch,
   lg: control.lg,
 };
 
@@ -32,7 +34,7 @@ const HEIGHT: Record<ButtonSize, number> = {
  * The single primary action primitive.
  *
  * Replaces accent pills that were 40, 44, 46 and 56pt on different screens.
- * Every size meets the 44pt minimum touch target.
+ * Every size meets the 48dp Android touch target.
  */
 export function Button({
   label,
@@ -41,6 +43,7 @@ export function Button({
   size = 'md',
   disabled = false,
   loading = false,
+  selected,
   icon,
   fullWidth = false,
   style,
@@ -68,12 +71,15 @@ export function Button({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint={accessibilityHint}
-      accessibilityState={{ disabled: inactive, busy: loading, selected: variant === 'primary' }}
+      accessibilityState={{
+        disabled: inactive,
+        busy: loading,
+        ...(selected !== undefined ? { selected } : {}),
+      }}
       haptic={variant === 'primary' || variant === 'danger'}
-      pressedOpacity={true}
       style={[
         styles.base,
-        { height: HEIGHT[size] },
+        { minHeight: HEIGHT[size] },
         container,
         fullWidth && styles.fullWidth,
         inactive && styles.inactive,

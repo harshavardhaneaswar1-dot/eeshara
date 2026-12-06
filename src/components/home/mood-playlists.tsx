@@ -78,7 +78,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     width: CARD_WIDTH,
     height: CARD_WIDTH,
     borderRadius: radius.md,
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface2,
     marginBottom: spacing.sm,
   },
   artFallback: {

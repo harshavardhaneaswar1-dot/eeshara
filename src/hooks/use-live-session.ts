@@ -324,7 +324,7 @@ export function useLiveSession(options: UseLiveSessionOptions) {
       }
       if (!playbackCtor) {
         throw new Error(
-          'Voice needs a development build — run npx expo run:android (Expo Go cannot play model audio).',
+          'Voice needs the full app build — update Eeshara or install the latest APK, then try again.',
         );
       }
       const micPermission = await requestRecordingPermissionsAsync();

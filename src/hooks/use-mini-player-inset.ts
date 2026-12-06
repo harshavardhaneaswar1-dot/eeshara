@@ -12,7 +12,6 @@ const HIDDEN_BUBBLE_ROUTES = [
   '/setup',
   '/player',
   '/lyrics',
-  '/queue',
   '/file-viewer',
 ] as const;
 

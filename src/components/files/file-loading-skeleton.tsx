@@ -13,13 +13,14 @@ import Animated, {
 import { radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedStyles } from '@/theme';
 
-type SkeletonKind = 'text' | 'sheet';
+type SkeletonKind = 'text' | 'sheet' | 'pdf';
 
 /** Uneven line widths read as a paragraph instead of a uniform ladder. */
 const TEXT_WIDTHS = ['100%', '96%', '88%', '100%', '92%', '72%', '100%', '84%'] as const;
 const TEXT_PARAGRAPHS = [7, 4] as const;
 const SHEET_COLUMNS = 4;
 const SHEET_ROWS = 6;
+const PDF_WIDTHS = ['100%', '94%', '88%', '100%', '91%', '97%', '76%', '100%', '86%'] as const;
 
 /** Same pulse rhythm as SkeletonShelf/SkeletonRows, kept local to the viewer. */
 function usePulse() {
@@ -88,6 +89,25 @@ function SheetSkeleton() {
   );
 }
 
+/** A blank page outline so a slow PDF reads as “paper loading”, not a crash. */
+function PdfSkeleton() {
+  const styles = useThemedStyles(stylesFactory);
+  return (
+    <View style={styles.pdfPage}>
+      <View style={styles.pdfTitle} />
+      <View style={styles.pdfLines}>
+        {Array.from({ length: 9 }, (_, line) => (
+          <View
+            key={line}
+            style={[styles.pdfLine, { width: PDF_WIDTHS[line % PDF_WIDTHS.length] }]}
+          />
+        ))}
+      </View>
+      <View style={styles.pdfFooter} />
+    </View>
+  );
+}
+
 /**
  * Placeholder shown while a text file or spreadsheet is read. It mirrors the
  * shape of the content that is about to appear, so the layout does not jump
@@ -96,13 +116,18 @@ function SheetSkeleton() {
 export function FileLoadingSkeleton({ kind }: { kind: SkeletonKind }) {
   const styles = useThemedStyles(stylesFactory);
   const pulse = usePulse();
-  const label = kind === 'sheet' ? 'Loading spreadsheet' : 'Loading text file';
+  const label =
+    kind === 'sheet'
+      ? 'Loading spreadsheet'
+      : kind === 'pdf'
+        ? 'Loading PDF'
+        : 'Loading text file';
 
   return (
     <View style={styles.host} accessible accessibilityRole="progressbar" accessibilityLabel={label}>
       <Text style={styles.label}>Opening file…</Text>
       <Animated.View style={pulse}>
-        {kind === 'sheet' ? <SheetSkeleton /> : <TextSkeleton />}
+        {kind === 'sheet' ? <SheetSkeleton /> : kind === 'pdf' ? <PdfSkeleton /> : <TextSkeleton />}
       </Animated.View>
     </View>
   );
@@ -129,7 +154,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   line: {
     height: 12,
     borderRadius: radius.xs,
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface2,
   },
   sheetBody: {
     gap: spacing.xs,
@@ -145,6 +170,36 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     backgroundColor: c.glassWeak,
   },
   sheetHeaderCell: {
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface2,
+  },
+  pdfPage: {
+    flex: 1,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+    backgroundColor: c.surface1,
+    padding: spacing.xl,
+    gap: spacing.xl,
+  },
+  pdfTitle: {
+    width: '58%',
+    height: 18,
+    borderRadius: radius.xs,
+    backgroundColor: c.surface2,
+  },
+  pdfLines: {
+    gap: spacing.md,
+  },
+  pdfLine: {
+    height: 10,
+    borderRadius: radius.xs,
+    backgroundColor: c.glassWeak,
+  },
+  pdfFooter: {
+    width: '28%',
+    height: 10,
+    marginTop: 'auto',
+    borderRadius: radius.xs,
+    backgroundColor: c.surface2,
   },
 });

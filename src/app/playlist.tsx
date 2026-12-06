@@ -13,7 +13,7 @@ import {
   View,
   type ListRenderItemInfo,
 } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { getAlbumTracks, getFeaturedPlaylists, getLanguagePlaylists, getPlaylistTracks, getTrending, type MediaCard } from '@/api/jiosaavn';
@@ -29,7 +29,7 @@ import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { useToast } from '@/components/toast';
 import { TrackRow } from '@/components/track-row';
-import { motion, radius, spacing, type } from '@/constants/tokens';
+import { control, motion, radius, spacing, type } from '@/constants/tokens';
 import { useClearImagesOnBlur } from '@/hooks/use-clear-images-on-blur';
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import { usePicks } from '@/hooks/use-picks';
@@ -135,6 +135,8 @@ type RemoteState = {
 function CardListScreen({ kind, title }: { kind: CardKind; title: string }) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
+  const reduceMotion = useReducedMotion();
+  const enter = reduceMotion ? undefined : FadeIn.duration(motion.standard);
   const player = usePlayerActions();
   useClearImagesOnBlur();
   const bottomInset = useMiniPlayerInset();
@@ -224,7 +226,7 @@ function CardListScreen({ kind, title }: { kind: CardKind; title: string }) {
         <Animated.View
           key="loading"
           style={styles.body}
-          entering={FadeIn.duration(motion.standard)}>
+          entering={enter}>
           <View style={styles.gridContent}>
             <SkeletonGrid count={6} />
           </View>
@@ -235,7 +237,7 @@ function CardListScreen({ kind, title }: { kind: CardKind; title: string }) {
         <Animated.View
           key="error"
           style={styles.body}
-          entering={FadeIn.duration(motion.standard)}>
+          entering={enter}>
           <View style={styles.centered}>
             <EmptyBlock
               tone="danger"
@@ -253,7 +255,7 @@ function CardListScreen({ kind, title }: { kind: CardKind; title: string }) {
         <Animated.View
           key="ready"
           style={styles.body}
-          entering={FadeIn.duration(motion.standard)}>
+          entering={enter}>
           <FlatList
             data={cards}
             keyExtractor={(item) => `${item.kind}-${item.id}`}
@@ -323,6 +325,8 @@ function TrackListScreen({
 }) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
+  const reduceMotion = useReducedMotion();
+  const enter = reduceMotion ? undefined : FadeIn.duration(motion.standard);
   const player = usePlayerActions();
   const { favorites } = useFavorites();
   const { downloadedTracks, activeTracks, progress, toggleDownload, status: downloadStatus, downloadMany } =
@@ -558,7 +562,7 @@ function TrackListScreen({
         <Animated.View
           key="loading"
           style={styles.body}
-          entering={FadeIn.duration(motion.standard)}>
+          entering={enter}>
           <View style={styles.listContent}>
             <SkeletonRows count={8} />
           </View>
@@ -568,7 +572,7 @@ function TrackListScreen({
 
     if (status === 'error' || isPickError) {
       return (
-        <Animated.View key="error" style={styles.body} entering={FadeIn.duration(motion.standard)}>
+        <Animated.View key="error" style={styles.body} entering={enter}>
           <View style={styles.centered}>
             <EmptyBlock
               tone="danger"
@@ -587,7 +591,7 @@ function TrackListScreen({
     }
 
     return (
-      <Animated.View key="ready" style={styles.body} entering={FadeIn.duration(motion.standard)}>
+      <Animated.View key="ready" style={styles.body} entering={enter}>
         <FlatList
         data={tracks ?? []}
         keyExtractor={(item) => item.id}
@@ -641,9 +645,6 @@ function TrackListScreen({
                 />
               </View>
             )}
-            <Text numberOfLines={2} style={styles.heroTitle}>
-              {title}
-            </Text>
             {subtitle ? (
               <Text numberOfLines={2} style={styles.heroSubtitle}>
                 {subtitle}
@@ -738,7 +739,7 @@ function TrackListScreen({
                 <SymbolView
                   name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
                   size={18}
-                  tintColor={tc.accentInk}
+                  tintColor={tc.onAccent}
                 />
                 <Text style={styles.playAllLabel}>Play all</Text>
               </PressableScale>
@@ -867,36 +868,6 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   body: {
     flex: 1,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    minHeight: 48,
-  },
-  headerButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.lg,
-  },
-  headerText: {
-    flex: 1,
-  },
-  headerTitle: {
-    ...type.heading,
-    color: c.text,
-  },
-  headerSubtitle: {
-    ...type.bodySm,
-    color: c.textSecondary,
-    marginTop: 1,
-  },
-  headerSpacer: {
-    width: 44,
-  },
   centered: {
     flex: 1,
     justifyContent: 'center',
@@ -930,18 +901,13 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     width: 168,
     height: 168,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
   },
   heroArtFallback: {
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: c.hairline,
-  },
-  heroTitle: {
-    ...type.display,
-    color: c.text,
-    textAlign: 'center',
   },
   heroSubtitle: {
     ...type.bodySm,
@@ -973,23 +939,23 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    height: 44,
+    minHeight: control.touch,
     paddingHorizontal: 22,
     borderRadius: radius.pill,
     backgroundColor: c.accent,
   },
   playAllLabel: {
     ...type.bodySemiBold,
-    color: c.accentInk,
+    color: c.onAccent,
   },
   shuffle: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    height: 44,
+    minHeight: control.touch,
     paddingHorizontal: 22,
     borderRadius: radius.pill,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -1002,10 +968,10 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    height: 44,
+    minHeight: control.touch,
     paddingHorizontal: 14,
     borderRadius: radius.pill,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -1023,10 +989,10 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
   },
   manageButton: {
-    height: 36,
+    minHeight: control.md,
     paddingHorizontal: 18,
     borderRadius: radius.pill,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     alignItems: 'center',
@@ -1045,7 +1011,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   renameInput: {
     flex: 1,
-    height: 44,
+    minHeight: control.md,
     borderRadius: radius.sm,
     paddingHorizontal: spacing.md,
     backgroundColor: c.glass,

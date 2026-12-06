@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { router } from 'expo-router';
+import { useCallback, useState } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -10,7 +11,7 @@ import { SymbolView } from 'expo-symbols';
 
 import { AnimatedSheet } from '@/components/animated-sheet';
 import { PressableScale } from '@/components/pressable-scale';
-import { fonts, radius, spacing, type } from '@/constants/tokens';
+import { control, fonts, radius, spacing, type } from '@/constants/tokens';
 import type { ProviderKeys } from '@/state/api-keys';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import {
@@ -42,8 +43,8 @@ function isAvailable(
 }
 
 function missingKeyHint(option: ChatModelOption): string {
-  if (option.provider === 'gemini') return 'Add a Gemini key in ☰ → API keys';
-  if (option.provider === 'nvidia') return 'Add an NVIDIA key in ☰ → API keys';
+  if (option.provider === 'gemini') return 'Add a Gemini key in API keys.';
+  if (option.provider === 'nvidia') return 'Add an NVIDIA key in API keys.';
   return '';
 }
 
@@ -75,12 +76,17 @@ export function ModelPicker({
     onChange(option.id);
     setOpen(false);
   };
+  const openApiKeys = useCallback(() => {
+    setOpen(false);
+    router.push('/api-keys');
+  }, []);
+  const needsKey = visibleModels.some((option) => !isAvailable(option, keys));
 
   return (
     <>
       <PressableScale
         onPress={() => setOpen(true)}
-        haptic={false}
+        haptic
         hitSlop={8}
         style={styles.chip}
         accessibilityRole="button"
@@ -157,6 +163,23 @@ export function ModelPicker({
           })}
         </ScrollView>
 
+        {needsKey && (
+          <PressableScale
+            onPress={openApiKeys}
+            haptic
+            style={styles.keyLink}
+            accessibilityRole="button"
+            accessibilityLabel="Open API keys"
+            accessibilityHint="Add the key for an unavailable model">
+            <Text style={styles.keyLinkText}>Open API keys</Text>
+            <SymbolView
+              name={{ ios: 'arrow.up.right', android: 'open_in_new', web: 'open_in_new' }}
+              size={14}
+              tintColor={tc.accent}
+            />
+          </PressableScale>
+        )}
+
         {value === 'auto' && last && (
           <Text style={styles.foot}>Last reply came from {last.label}.</Text>
         )}
@@ -170,10 +193,10 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    height: 34,
+    height: control.md,
     paddingHorizontal: 12,
     borderRadius: radius.pill,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     flexShrink: 0,
@@ -181,7 +204,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   chipText: {
     ...type.label,
     color: c.textSecondary,
-    maxWidth: 110,
+    maxWidth: 150,
   },
   chipTextActive: {
     color: c.accent,
@@ -204,10 +227,11 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     gap: spacing.xs,
   },
   row: {
+    minHeight: control.md,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    paddingVertical: 10,
+    paddingVertical: spacing.xs,
     paddingHorizontal: spacing.md,
     borderRadius: radius.sm,
     borderWidth: 1,
@@ -220,7 +244,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   rowDisabled: {
     // No group opacity: it dropped the "add a key" hint to 2.72:1. The row is
     // inert via `disabled`, and the hint text already explains why.
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderColor: c.hairlineSoft,
   },
   rowBody: {
@@ -238,6 +262,20 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   rowHint: {
     ...type.caption,
     color: c.textSecondary,
+  },
+  keyLink: {
+    minHeight: control.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.sm,
+    backgroundColor: c.accentSoft,
+  },
+  keyLinkText: {
+    ...type.bodySemiBold,
+    color: c.accent,
   },
   foot: {
     ...type.caption,

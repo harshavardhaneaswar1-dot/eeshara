@@ -30,7 +30,10 @@ const ALLOWED_HOSTS = new Set([
   'genius.com',
   'gaana.com',
   'www.gaana.com',
+  'api.lyrics.ovh',
   'api.tavily.com',
+  'commons.wikimedia.org',
+  'api.openverse.org',
 ]);
 
 function cors(res) {
@@ -140,6 +143,33 @@ const server = http.createServer(async (req, res) => {
         'Cache-Control': 'public, max-age=86400',
       });
       res.end(out.buf);
+      return;
+    }
+
+    // GET /api?url=<encoded> for keyless JSON APIs on web (host allowlisted).
+    // Native calls these hosts directly; only the browser needs the proxy.
+    if (reqUrl.pathname === '/api' && req.method === 'GET') {
+      const target = reqUrl.searchParams.get('url') || '';
+      let fullHost = '';
+      let host = '';
+      try {
+        fullHost = new URL(target).hostname.toLowerCase();
+        host = fullHost.replace(/^www\./, '');
+      } catch {
+        send(res, 400, 'Bad url', 'text/plain');
+        return;
+      }
+      if (!ALLOWED_HOSTS.has(fullHost) && !ALLOWED_HOSTS.has(host)) {
+        send(res, 403, 'Host not allowed', 'text/plain');
+        return;
+      }
+      const out = await forward(target, {
+        headers: {
+          'User-Agent': UA,
+          Accept: req.headers.accept || 'application/json',
+        },
+      });
+      send(res, out.status, out.buf, out.contentType);
       return;
     }
 

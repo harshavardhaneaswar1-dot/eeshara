@@ -1,5 +1,5 @@
 import { File, Paths } from 'expo-file-system';
-import { Platform } from 'react-native';
+import * as LegacyFileSystem from 'expo-file-system/legacy';
 
 export type SampleFile = {
   name: string;
@@ -44,7 +44,7 @@ export const SAMPLE_FILES: SampleFile[] = [
   {
     name: 'sample.pdf',
     mimeType: 'application/pdf',
-    description: 'Minimal PDF sample (needs native PDF build in Expo Go)',
+    description: 'Minimal PDF sample',
     base64:
       'JVBERi0xLjEKMSAwIG9iago8PC9UeXBlIC9DYXRhbG9nIC9QYWdlcyAyIDAgUj4+CmVuZG9iagoyIDAgb2JqCjw8L1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDE+PgplbmRvYmoKMyAwIG9iago8PC9UeXBlIC9QYWdlIC9QYXJlbnQgMiAwIFIgL01lZGlhQm94IFswIDAgMzAwIDE0NF0gL0NvbnRlbnRzIDQgMCBSIC9SZXNvdXJjZXMgPDwvRm9udCA8PC9GMSA1IDAgUj4+Pj4+CmVuZG9iago0IDAgb2JqCjw8L0xlbmd0aCA0ND4+CnN0cmVhbQpCVAovRjEgMTggVGYKNzIgMTAwIFRkCihTYW1wbGUgUERGIGZpbGUpIFRqCkVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PC9UeXBlIC9Gb250IC9TdWJ0eXBlIC9UeXBlMSAvQmFzZUZvbnQgL0hlbHZldGljYT4+CmVuZG9iagp4cmVmCjAgNgowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTAgMDAwMDAgbiAKMDAwMDAwMDA2MiAwMDAwMCBuIAowMDAwMDAwMTE5IDAwMDAwIG4gCjAwMDAwMDAyMzAgMDAwMDAgbiAKMDAwMDAwMDMyMyAwMDAwMCBuIAp0cmFpbGVyCjw8L1Jvb3QgMSAwIFIgL1NpemUgNj4+CnN0YXJ0eHJlZgozOTEKJSVFT0YK',
   },
@@ -55,30 +55,27 @@ export async function ensureSampleFile(sample: SampleFile): Promise<string> {
   try { if (!dir.exists) dir.create({ intermediates: true }); } catch {}
   const file = new File(dir, sample.name);
   try {
-    // Newer expo-file-system File API supports write with base64? Fallback to write string/bytes.
-    const anyFile = file as any;
-    if (typeof anyFile.write === 'function') {
-      // Try writing Uint8Array
-      const bin = atob(sample.base64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      anyFile.write(bytes);
-    } else {
-      throw new Error('write unavailable');
-    }
+    const bin = atob(sample.base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    await file.write(bytes);
+    return file.uri;
   } catch {
-    // fallback: write as base64 text file not ideal; try legacy API
-    const Legacy = require('expo-file-system/legacy');
-    const path = `${Legacy.cacheDirectory}sample-files/${sample.name}`;
-    await Legacy.makeDirectoryAsync(`${Legacy.cacheDirectory}sample-files/`, { intermediates: true }).catch(() => undefined);
-    await Legacy.writeAsStringAsync(path, sample.base64, { encoding: Legacy.EncodingType.Base64 });
+    // Fallback for runtimes where the newer File.write is unavailable.
+    const path = `${LegacyFileSystem.cacheDirectory}sample-files/${sample.name}`;
+    await LegacyFileSystem.makeDirectoryAsync(
+      `${LegacyFileSystem.cacheDirectory}sample-files/`,
+      { intermediates: true },
+    ).catch(() => undefined);
+    await LegacyFileSystem.writeAsStringAsync(path, sample.base64, {
+      encoding: LegacyFileSystem.EncodingType.Base64,
+    });
     return path;
   }
-  return file.uri;
 }
 
-export function isSampleSupportedInExpoGo(name: string): boolean {
+export function isSampleSupported(name: string): boolean {
   const lower = name.toLowerCase();
-  if (lower.endsWith('.pdf')) return false; // react-native-pdf needs native build
+  if (lower.endsWith('.pdf')) return false; // PDF preview needs the full app
   return true;
 }

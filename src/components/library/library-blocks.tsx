@@ -6,7 +6,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
 import { TrackMenuButton, type MenuOption } from '@/components/track-menu-button';
-import { fonts, radius, spacing, type } from '@/constants/tokens';
+import { radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
@@ -145,34 +145,31 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
   },
   quick: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
     flexGrow: 1,
     flexBasis: 0,
-    minHeight: 64,
+    alignItems: 'flex-start',
+    gap: spacing.xs2,
+    minHeight: 92,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    paddingVertical: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
   quickIcon: {
-    width: 36,
-    height: 36,
+    width: 32,
+    height: 32,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
   quickText: {
-    flex: 1,
-    minWidth: 0,
+    width: '100%',
     gap: 1,
   },
   quickLabel: {
-    ...type.body,
-    fontFamily: fonts.bodyMedium,
+    ...type.bodySemiBold,
     color: c.text,
   },
   quickHint: {
@@ -184,7 +181,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     minHeight: THUMB + spacing.sm * 2,
     borderRadius: radius.md,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -201,7 +198,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     width: THUMB,
     height: THUMB,
     borderRadius: radius.sm,
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface2,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -215,8 +212,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     gap: 2,
   },
   rowTitle: {
-    ...type.body,
-    fontFamily: fonts.bodyMedium,
+    ...type.bodyMedium,
     color: c.text,
   },
   rowSubtitle: {

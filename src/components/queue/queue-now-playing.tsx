@@ -133,7 +133,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: radius.md2,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
   },
   artFallback: {
     alignItems: 'center',

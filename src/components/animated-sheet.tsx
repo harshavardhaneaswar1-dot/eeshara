@@ -1,9 +1,6 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  Keyboard,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   StyleSheet,
   useWindowDimensions,
@@ -11,6 +8,7 @@ import {
   type DimensionValue,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useKeyboardHandler } from 'react-native-keyboard-controller';
 import Animated, {
   Easing,
   Extrapolation,
@@ -24,7 +22,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { motion, radius, spacing, springs } from '@/constants/tokens';
+import { control, motion, radius, spacing, springs } from '@/constants/tokens';
 import { type ThemeColors, useThemedStyles } from '@/theme';
 
 type AnimatedSheetProps = {
@@ -61,27 +59,65 @@ export function AnimatedSheet({
   const reduceMotion = useReducedMotion();
   const [mounted, setMounted] = useState(visible);
   const translateY = useSharedValue(windowHeight);
+  /** Positive, frame-synced IME height. Never added to the safe-area inset. */
+  const imeHeight = useSharedValue(0);
+  /** True from the moment a dismissal is requested until it settles. */
+  const closingRef = useRef(false);
 
-  // Edge-to-edge Android never resizes the window for the keyboard, so
-  // KeyboardAvoidingView (which has no behaviour there) stays a no-op and the
-  // sheet ends up underneath the keys. Track the keyboard directly and lift
-  // the sheet above it by the reported height.
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
-  useEffect(() => {
-    if (Platform.OS !== 'android') return;
-    const show = Keyboard.addListener('keyboardDidShow', (event) =>
-      setKeyboardHeight(event.endCoordinates.height),
-    );
-    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardHeight(0));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
+  // KeyboardProvider feeds frame-synced move events on both platforms. One
+  // positive height drives the sheet's margin, so Android never gets both a
+  // resized window and a manual lift.
+  useKeyboardHandler(
+    {
+      onStart: (event) => {
+        'worklet';
+        imeHeight.value = Math.max(0, event.height);
+      },
+      onMove: (event) => {
+        'worklet';
+        imeHeight.value = Math.max(0, event.height);
+      },
+      onInteractive: (event) => {
+        'worklet';
+        imeHeight.value = Math.max(0, event.height);
+      },
+      onEnd: (event) => {
+        'worklet';
+        imeHeight.value = Math.max(0, event.height);
+      },
+    },
+    [imeHeight],
+  );
+
+  const keyboardStyle = useAnimatedStyle(() => ({
+    // Either the IME or the system inset, never their sum.
+    marginBottom:
+      imeHeight.value > 0
+        ? imeHeight.value + spacing.sm
+        : Math.max(insets.bottom, spacing.lg),
+  }));
+
+  // The drag's onEnd commits the close; its following onFinalize must not
+  // spring the sheet back over that committed exit. Reading the ref on JS
+  // keeps the flag out of the worklet boundary.
+  const requestClose = useCallback(() => {
+    if (!dismissible || closingRef.current) return;
+    closingRef.current = true;
+    onClose();
+  }, [dismissible, onClose]);
+
+  const settleAfterDrag = useCallback(() => {
+    if (!closingRef.current && translateY.value > 0) {
+      // eslint-disable-next-line react-hooks/immutability
+      translateY.value = withSpring(0, springs.gentle);
+    }
+  }, [translateY]);
 
   useEffect(() => {
+    closingRef.current = !visible;
     if (visible) {
       if (!mounted) {
+        // eslint-disable-next-line react-hooks/immutability
         translateY.value = windowHeight;
         // Deferred to avoid a synchronous setState inside the effect.
         const timer = setTimeout(() => setMounted(true), 0);
@@ -130,11 +166,14 @@ export function AnimatedSheet({
           // eslint-disable-next-line react-hooks/immutability
           translateY.value = Math.max(0, event.translationY);
         })
+        // The close callback deliberately reads a ref to avoid crossing the UI
+        // thread boundary; this gesture is created with that JS callback.
+        // eslint-disable-next-line react-hooks/refs
         .onEnd((event) => {
           const shouldClose =
             event.translationY > CLOSE_DISTANCE || event.velocityY > CLOSE_VELOCITY;
           if (shouldClose) {
-            runOnJS(onClose)();
+            runOnJS(requestClose)();
           } else {
             // eslint-disable-next-line react-hooks/immutability
             translateY.value = withSpring(0, springs.gentle);
@@ -142,16 +181,14 @@ export function AnimatedSheet({
         })
         // Cancelled gestures never reach onEnd. Without this the sheet could
         // stay parked halfway up the screen until the next open/close.
+        // eslint-disable-next-line react-hooks/refs
         .onFinalize(() => {
-          if (translateY.value > 0) {
-            // eslint-disable-next-line react-hooks/immutability
-            translateY.value = withSpring(0, springs.gentle);
-          }
+          runOnJS(settleAfterDrag)();
         }),
     // Shared value is a stable ref; the gesture only needs to rebuild when
     // dismissal is disabled or the close callback changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dismissible, onClose],
+    [dismissible, requestClose, settleAfterDrag],
   );
 
   return (
@@ -163,14 +200,12 @@ export function AnimatedSheet({
       // Android's back button. Must respect `dismissible`, otherwise a sheet
       // that intentionally blocks closing during a request (add-playlist)
       // still disappears when the user presses back.
-      onRequestClose={() => {
-        if (dismissible) onClose();
-      }}>
+      onRequestClose={requestClose}>
       <GestureHandlerRootView style={styles.root}>
         <Animated.View style={[styles.backdrop, backdropStyle]}>
           <Pressable
             style={StyleSheet.absoluteFill}
-            onPress={dismissible ? onClose : undefined}
+            onPress={dismissible ? requestClose : undefined}
             accessibilityRole={dismissible ? 'button' : undefined}
             accessibilityLabel={dismissible ? 'Dismiss' : undefined}
             // When the sheet cannot be dismissed the backdrop is inert — it
@@ -181,20 +216,9 @@ export function AnimatedSheet({
           />
         </Animated.View>
 
-        <KeyboardAvoidingView
-          style={styles.keyboard}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          pointerEvents="box-none">
+        <View style={styles.keyboard} pointerEvents="box-none">
           <Animated.View
-            style={[
-              styles.sheet,
-              {
-                maxHeight,
-                marginBottom:
-                  keyboardHeight > 0 ? keyboardHeight : Math.max(insets.bottom, spacing.lg),
-              },
-              sheetStyle,
-            ]}
+            style={[styles.sheet, { maxHeight }, keyboardStyle, sheetStyle]}
             // Traps VoiceOver focus inside the sheet. The role is deliberately
             // absent: these sheets contain forms and pickers, so "menu" was
             // both wrong and misleading to screen readers.
@@ -209,13 +233,13 @@ export function AnimatedSheet({
                 accessibilityHint={
                   dismissible ? 'Drag down, or double tap to close' : undefined
                 }
-                onAccessibilityTap={dismissible ? onClose : undefined}>
+                onAccessibilityTap={dismissible ? requestClose : undefined}>
                 <View style={styles.handle} />
               </View>
             </GestureDetector>
             {children}
           </Animated.View>
-        </KeyboardAvoidingView>
+        </View>
       </GestureHandlerRootView>
     </Modal>
   );
@@ -244,14 +268,14 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingBottom: spacing.lg,
     gap: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: c.glassStrong,
+    backgroundColor: c.surface3,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
   handleArea: {
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.xs,
+    height: control.md,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   handle: {
     width: 42,

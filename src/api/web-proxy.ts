@@ -28,6 +28,11 @@ export function pageProxyUrl(targetUrl: string): string {
   return `${WEB_PROXY_BASE}/page?url=${encodeURIComponent(targetUrl)}`;
 }
 
+/** Web-only JSON forwarding for keyless APIs that otherwise fail CORS. */
+export function apiProxyUrl(targetUrl: string): string {
+  return `${WEB_PROXY_BASE}/api?url=${encodeURIComponent(targetUrl)}`;
+}
+
 /**
  * Web-only artwork routing (planned — not wired into list rendering yet).
  * On native returns the URL unchanged; on web points it at the local

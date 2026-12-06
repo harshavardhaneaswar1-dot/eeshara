@@ -12,16 +12,17 @@
  */
 import { Platform } from 'react-native';
 
-import { normalizeText, SOUNDTRACK_TAG } from '@/utils/track-text';
+import { normalizeText } from '@/utils/track-text';
 
+import { fuzzyMatchScore, titleCandidates } from './lyrics-fuzzy';
 import type { Track } from './types';
 
 const SEARCH_API = 'https://lrclib.net/api/search';
 const TIMEOUT_MS = 8_000;
 /** A lyric sheet is never this long; the cap only guards a malformed payload. */
 const MAX_SYNCED_LINES = 400;
-/** Title-match floor: below this the row is a different song, not a variant. */
-const MIN_SCORE = 8;
+/** Title-match floor: 6 allows a safe fuzzy variant, never artist alone. */
+const MIN_SCORE = 6;
 
 export type TimedLyricLine = {
   /** Seconds from the start of the track, already offset-corrected. */
@@ -51,36 +52,14 @@ const OFFSET_TAG = /\[offset:\s*([+-]?\d+)\s*\]/i;
 const WORD_TAG = /<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/g;
 
 /**
- * YouTube uploads decorate real song titles with marketing copy:
- * `Kesariya - Official Video | Brahmastra | Ranbir Kapoor | ...`. Those words
- * are poison for a token search — LRCLib indexes the song, not the film cast —
- * so they are stripped before a query is built and before a hit is scored.
- * Only bracket groups that contain a known marketing word are removed, which
- * leaves genuine variants like `(Lofi Flip)` or `(Live)` in place.
- */
-const NOISE_BRACKET =
-  /\([^)]*\b(?:official|lyrical?|video|audio|music|full|hd|4k|8k|remaster(?:ed)?|lyrics?|song)\b[^)]*\)|\[[^\]]*\b(?:official|lyrical?|video|audio|music|full|hd|4k|8k|remaster(?:ed)?|lyrics?|song)\b[^\]]*\]/gi;
-/** A dash-separated segment that is only marketing, e.g. `- Lyrical Video`. */
-const ONLY_NOISE =
-  /^(?:(?:the\s+)?official\s+)?(?:(?:music|lyric|lyrical|full|hd|4k|8k)\s+)*(?:video|audio|song|lyrics?|remaster(?:ed)?)(?:\s+(?:video|song|version|lyrics?|hd|4k|8k))*$/i;
-const DASH_SEGMENT = /\s+[-–—]\s+/;
-
-/**
- * Cleaned, normalized search/match titles for one name. The full cleaned title
- * comes first; when a dash still splits it, the leading segment is offered as
- * a second, tighter candidate (`Kesariya - Brahmastra` → `Kesariya`).
+ * Cleaned, normalized search/match titles for one name. The shared helper does
+ * the same cleanup for lyrics.ovh; LRCLib's search endpoint still needs plain
+ * keys rather than display strings.
  */
 function titleVariants(value: string): string[] {
-  const stripped = value.replace(SOUNDTRACK_TAG, ' ').replace(NOISE_BRACKET, ' ');
-  // Everything after the first pipe is a credit roll, not the song name.
-  const head = stripped.split('|')[0] ?? '';
-  const parts = head.split(DASH_SEGMENT);
-  const kept = parts.filter((part, index) => index === 0 || !ONLY_NOISE.test(part.trim()));
-  const full = kept.join(' ').replace(/\s+/g, ' ').trim();
-  const lead = (kept[0] ?? '').trim();
-  const variants = [full];
-  if (lead.length >= 3 && lead !== full) variants.push(lead);
-  return variants.map(normalizeText).filter(Boolean);
+  return [
+    ...new Set(titleCandidates(value).map((candidate) => normalizeText(candidate)).filter(Boolean)),
+  ];
 }
 
 
@@ -174,33 +153,22 @@ function durationBoost(row: LrclibRow, track: Track): number {
 
 /**
  * Score a search hit against the playing track. Title relationship is the
- * gate; artist and duration break ties and guard against covers. A synced
- * sheet outranks a plain one at the same match quality.
+ * hard gate — artist, duration and timing can only break ties among rows that
+ * already look like the same song. A synced sheet outranks a plain one at the
+ * same match quality.
  */
 function scoreRow(row: LrclibRow, track: Track): number {
   const wantedTitles = titleVariants(track.title);
   const rowTitles = titleVariants(row.trackName ?? '');
   if (wantedTitles.length === 0 || rowTitles.length === 0) return -1;
 
-  let titleScore = -1;
+  let titleScore = 0;
   for (const wanted of wantedTitles) {
     for (const found of rowTitles) {
-      if (wanted === found) {
-        titleScore = Math.max(titleScore, 8);
-      } else if (
-        (wanted.length >= 4 && found.includes(wanted)) ||
-        (found.length >= 4 && wanted.includes(found))
-      ) {
-        // Partial containment beats no match but must sit below an exact
-        // title, otherwise a remix or a film-name suffix could outrank the
-        // real sheet. Two- and three-letter titles only match exactly —
-        // substring matching on them pulls unrelated songs from a fuzzy
-        // search.
-        titleScore = Math.max(titleScore, 6);
-      }
+      titleScore = Math.max(titleScore, fuzzyMatchScore(wanted, found));
     }
   }
-  if (titleScore < 0) return -1;
+  if (titleScore === 0) return -1;
 
   let score = titleScore;
   const artist = normalizeText(primaryArtist(track));

@@ -7,6 +7,7 @@ import { HomeTab } from '@/components/home/home-tab';
 import { SleepTimerSheet } from '@/components/home/sleep-timer-sheet';
 import { PressableScale } from '@/components/pressable-scale';
 import { TabScreen } from '@/components/tabs/tab-screen';
+import { TrackMenuButton } from '@/components/track-menu-button';
 import { control, radius, spacing, type } from '@/constants/tokens';
 import { useNow } from '@/hooks/use-now';
 import { usePlayerPrefs } from '@/state/player';
@@ -82,38 +83,40 @@ export default function HomeRoute() {
             </View>
             <View style={styles.actions}>
               <PressableScale
-                onPress={() => router.push('/connections')}
-                style={styles.headerButton}
-                accessibilityRole="button"
-                accessibilityLabel="Open connections">
-                <SymbolView
-                  name={{ ios: 'link', android: 'link', web: 'link' }}
-                  size={20}
-                  tintColor={tc.textSecondary}
-                />
-              </PressableScale>
-              <PressableScale
                 onPress={() => setTimerVisible(true)}
-                style={styles.headerButton}
+                style={[styles.timerPill, sleepActive && styles.timerPillActive]}
                 accessibilityRole="button"
                 accessibilityLabel={sleepLabel}>
                 <SymbolView
                   name={{ ios: 'moon.zzz.fill', android: 'bedtime', web: 'bedtime' }}
-                  size={20}
+                  size={16}
                   tintColor={sleepActive ? tc.accent : tc.textSecondary}
                 />
+                <Text style={[styles.timerLabel, sleepActive && styles.timerLabelActive]}>
+                  {sleepActive
+                    ? sleepEndOfTrack
+                      ? 'At track end'
+                      : `${sleepMinutes ?? 0}m left`
+                    : 'Timer'}
+                </Text>
               </PressableScale>
-              <PressableScale
-                onPress={() => router.push('/settings')}
-                style={styles.headerButton}
-                accessibilityRole="button"
-                accessibilityLabel="Open settings">
-                <SymbolView
-                  name={{ ios: 'gearshape.fill', android: 'settings', web: 'settings' }}
-                  size={20}
-                  tintColor={tc.textSecondary}
-                />
-              </PressableScale>
+              <TrackMenuButton
+                accessibilityLabel="Home options"
+                options={[
+                  {
+                    key: 'connections',
+                    label: 'Connections',
+                    icon: { ios: 'link', android: 'link', web: 'link' },
+                    onSelect: () => router.push('/connections'),
+                  },
+                  {
+                    key: 'settings',
+                    label: 'Settings',
+                    icon: { ios: 'gearshape.fill', android: 'settings', web: 'settings' },
+                    onSelect: () => router.push('/settings'),
+                  },
+                ]}
+              />
             </View>
           </View>
         }>
@@ -149,14 +152,26 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: spacing.xs,
   },
-  headerButton: {
-    width: control.md,
-    height: control.md,
+  timerPill: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 6,
+    minHeight: control.md,
+    paddingHorizontal: spacing.sm,
     borderRadius: radius.pill,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
+  },
+  timerPillActive: {
+    backgroundColor: c.accentFaint,
+    borderColor: c.accentLine,
+  },
+  timerLabel: {
+    ...type.label,
+    color: c.textSecondary,
+  },
+  timerLabelActive: {
+    color: c.accent,
   },
 });

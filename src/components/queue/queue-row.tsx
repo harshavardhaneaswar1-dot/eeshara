@@ -1,5 +1,4 @@
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { memo, useCallback, useMemo } from 'react';
 import {
@@ -10,14 +9,16 @@ import {
   type AccessibilityActionEvent,
 } from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import { useReorderableDrag } from 'react-native-reorderable-list';
+import {
+  useIsActive,
+  useReorderableDrag,
+} from 'react-native-reorderable-list';
 
 import { formatTime } from '@/api/jiosaavn';
 import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
-import { TrackMenuButton, type MenuOption } from '@/components/track-menu-button';
-import { radius, spacing, type } from '@/constants/tokens';
+import { radius, shadow, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 import { rowArtwork } from '@/utils/thumb-artwork';
@@ -29,7 +30,7 @@ import { rowArtwork } from '@/utils/thumb-artwork';
  */
 export const QUEUE_ROW_HEIGHT = 64;
 
-const GRIP = 40;
+const GRIP = 44;
 
 type QueueRowProps = {
   track: Track;
@@ -43,20 +44,13 @@ type QueueRowProps = {
   onPlay: (track: Track) => void;
   onRemove: (track: Track) => void;
   onMove: (from: number, to: number) => void;
-  /** Phase-2 gate: rows mount with fallback art until the artwork is warm. */
-  artEnabled?: boolean;
   /**
    * Only songs ahead of the playing one can be removed: the player refuses to
    * orphan playback by deleting history or the current track.
    */
   removable?: boolean;
-  /** The playing row gets the accent card wash — colour only, same size. */
+  /** The playing row's title uses the accent colour, same layout and size. */
   isCurrent?: boolean;
-  /**
-   * Absolute slot "Play next" moves a track into — one past the playing row.
-   * The track is already in the queue, so this is a move, not a re-queue.
-   */
-  nextSlot: number;
   /** Width of the swipe-to-remove panel; 45% of the row, set by the screen. */
   actionWidth: number;
 };
@@ -69,10 +63,8 @@ function QueueRowImpl({
   onPlay,
   onRemove,
   onMove,
-  artEnabled = false,
   removable = true,
   isCurrent = false,
-  nextSlot,
   actionWidth,
 }: QueueRowProps) {
   const tc = useThemedColors();
@@ -88,72 +80,10 @@ function QueueRowImpl({
   const canMoveUp = displayIndex > 1;
   const canMoveDown = displayIndex < total;
   const drag = useReorderableDrag();
-
-  // Rows are a control surface: the overflow menu mirrors the swipe (remove)
-  // and the drag (move) while adding the two jumps a song usually wants.
-  // "Play next" is a MOVE — addToQueue/playNext reject a track that already
-  // exists in the order, and that duplicate guard is what keeps row ids unique.
-  // A menu appears per row, built only when its inputs change.
-  const menuOptions = useMemo<MenuOption[]>(() => {
-    const options: MenuOption[] = [];
-    // `nextSlot` must be a real slot: with the last song playing there is no
-    // position one past it, and moveOrder would reject the no-op.
-    if (!isCurrent && position !== nextSlot && nextSlot < total) {
-      options.push({
-        key: 'play-next',
-        label: 'Play next',
-        icon: { ios: 'forward.end.fill', android: 'skip_next', web: 'skip_next' },
-        onSelect: () => onMove(position, nextSlot),
-      });
-    }
-    options.push({
-      key: 'go-to-artist',
-      label: 'Go to artist',
-      icon: { ios: 'person', android: 'person', web: 'person' },
-      section: 'Go to',
-      onSelect: () => router.push({ pathname: '/artist', params: { name: track.artist } }),
-    });
-    // Album ids only exist on JioSaavn rows; YouTube rows skip the entry
-    // rather than opening an empty playlist page.
-    const albumId = track.albumId;
-    if (albumId) {
-      options.push({
-        key: 'go-to-album',
-        label: 'Go to album',
-        icon: { ios: 'square.stack', android: 'album', web: 'album' },
-        section: 'Go to',
-        onSelect: () =>
-          router.push({
-            pathname: '/playlist',
-            params: { albumId, title: track.album, artwork: track.artwork },
-          }),
-      });
-    }
-    if (removable) {
-      options.push({
-        key: 'remove',
-        label: 'Remove from queue',
-        icon: { ios: 'trash', android: 'delete', web: 'delete' },
-        tone: 'danger',
-        // Shares the swipe path's callback so the screen's Undo toast still
-        // appears — removeFromQueue reports the index it dropped.
-        onSelect: handleRemove,
-      });
-    }
-    return options;
-  }, [
-    handleRemove,
-    isCurrent,
-    nextSlot,
-    onMove,
-    position,
-    removable,
-    total,
-    track.album,
-    track.albumId,
-    track.artist,
-    track.artwork,
-  ]);
+  // Plain boolean from the reorderable cell. The library already scales the
+  // dragged cell; this drives the row's own card treatment (accent border,
+  // lifted shadow, highlighted grip) so "picked up" reads before first move.
+  const isDragging = useIsActive();
 
   // Dragging is the fast path, but it is not the only path: WCAG 2.2 requires
   // a single-pointer alternative, so the same row exposes move actions on the
@@ -183,19 +113,31 @@ function QueueRowImpl({
   const visibleArtwork = useVisibleArtwork(artworkUri);
 
   // The panel width is driven by the screen so it stays at 45% of the row on
-  // every device; the height fills the fixed 64pt row.
+  // every device; the height fills the fixed 64pt row. It used to be an empty
+  // View, so swiping revealed blank space and then deleted the row — now the
+  // gesture shows what it is about to do.
   const renderTrash = useCallback(
     () => (
       <View
-        style={{ width: actionWidth, height: '100%' }}
+        style={[styles.trash, { width: actionWidth, height: '100%', opacity: 0 }]}
         accessibilityElementsHidden>
+        <SymbolView
+          name={{ ios: 'trash.fill', android: 'delete', web: 'delete' }}
+          size={20}
+          tintColor={tc.danger}
+        />
+        <Text style={styles.trashLabel}>Remove</Text>
       </View>
     ),
-    [actionWidth],
+    [actionWidth, styles, tc.danger],
   );
 
   const rowBody = (
-    <View style={[styles.rowWrap, isCurrent && styles.rowWrapCurrent]}>
+    <View
+      style={[
+        styles.rowWrap,
+        isDragging && styles.rowWrapDragging,
+      ]}>
       <PressableScale
         onPress={handlePress}
         style={styles.row}
@@ -214,7 +156,7 @@ function QueueRowImpl({
         onAccessibilityAction={handleAccessibilityAction}>
         <Text style={styles.position}>{displayIndex}</Text>
 
-        {visibleArtwork && artEnabled ? (
+        {visibleArtwork ? (
           <Image
             source={{ uri: visibleArtwork }}
             style={styles.art}
@@ -234,7 +176,7 @@ function QueueRowImpl({
         )}
 
         <View style={styles.meta}>
-          <Text numberOfLines={1} style={styles.title}>
+          <Text numberOfLines={1} style={[styles.title, isCurrent && styles.titleCurrent]}>
             {track.title}
           </Text>
           <Text numberOfLines={1} style={styles.artist}>
@@ -245,27 +187,24 @@ function QueueRowImpl({
 
         <Text style={styles.duration}>{formatTime(track.duration)}</Text>
       </PressableScale>
-
-      <TrackMenuButton
-        trigger="tap"
-        options={menuOptions}
-        accessibilityLabel={`More options for ${track.title}`}
-      />
     </View>
   );
 
   const grip = (
     <Pressable
-      onLongPress={drag}
+      onLongPress={() => {
+        haptics.medium();
+        drag();
+      }}
       delayLongPress={500}
-      style={styles.grip}
+      style={[styles.grip, isDragging && styles.gripDragging]}
       accessibilityRole="button"
       accessibilityLabel={`Reorder ${track.title}`}
       accessibilityHint="Long press and drag to reorder this song">
       <SymbolView
         name={{ ios: 'line.3.horizontal', android: 'drag_handle', web: 'drag_handle' }}
-        size={16}
-        tintColor={isCurrent ? tc.accent : tc.textSecondary}
+        size={18}
+        tintColor={isDragging ? tc.onAccent : tc.textSecondary}
       />
     </Pressable>
   );
@@ -316,32 +255,37 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: spacing.sm,
     borderRadius: radius.md2,
-    // A quiet tile instead of a bordered card. The gap between rows is what
-    // makes each one read as a separate, draggable piece.
-    backgroundColor: c.surface,
+    // Borderless and transparent at rest: rows sit directly on the panel's
+    // glass instead of reading as their own tiles.
   },
-  rowWrapCurrent: {
-    // Same card dimensions and layout — only the fill changes, matching the
-    // accent treatment the playing song had before the flat-order redesign.
-    backgroundColor: c.accentFaint,
+  rowWrapDragging: {
+    backgroundColor: c.surface2,
+    ...shadow.floating,
   },
   trash: {
-    // Width is set per-device from the row width (40%); height fills the row.
+    // Width is set per-device from the row width (45%); height fills the row.
     alignItems: 'center',
     justifyContent: 'center',
+    gap: spacing.xxs,
     backgroundColor: c.dangerSoft,
     borderWidth: 1,
     borderColor: c.dangerBorder,
     borderRadius: radius.md2,
   },
+  trashLabel: {
+    ...type.caption,
+    color: c.danger,
+  },
   grip: {
     width: GRIP,
-    // Track the parent instead of the fixed constant: the 1px border shrinks
-    // the content box, and fixed heights would overflow it by 2px.
-    height: '100%',
+    height: GRIP,
     alignItems: 'center',
     justifyContent: 'center',
     marginLeft: spacing.xs,
+    borderRadius: radius.pill,
+  },
+  gripDragging: {
+    backgroundColor: c.accent,
   },
   row: {
     flex: 1,
@@ -361,7 +305,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: radius.sm,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
   },
   artFallback: {
     alignItems: 'center',
@@ -377,6 +321,9 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   title: {
     ...type.bodySemiBold,
     color: c.text,
+  },
+  titleCurrent: {
+    color: c.accent,
   },
   artist: {
     ...type.bodySm,

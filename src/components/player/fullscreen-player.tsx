@@ -6,7 +6,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { formatTime } from '@/api/jiosaavn';
 import { ArtworkVisibilityProvider } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
-import { radius, spacing, type } from '@/constants/tokens';
+import { control, radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 type NitroTrack = {
@@ -82,8 +82,8 @@ export function FullscreenPlayer() {
     return (
       <View style={styles.root} accessibilityLabel="Full screen player unavailable">
         <Text style={styles.empty}>
-          Full screen player needs a development build. Run `npx expo run:android` (or
-          `eas build --profile development`) once, then open this page again.
+          Full screen player needs the full app build. Update Eeshara or install the
+          latest APK, then open this page again.
         </Text>
       </View>
     );
@@ -236,8 +236,8 @@ const stylesFactory = (c: ThemeColors) =>
       marginTop: spacing.lg,
     },
     iconButton: {
-      width: 40,
-      height: 40,
+      width: control.touch,
+      height: control.touch,
       alignItems: 'center',
       justifyContent: 'center',
       borderRadius: radius.pill,

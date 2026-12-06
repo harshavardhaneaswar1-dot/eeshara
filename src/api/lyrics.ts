@@ -2,13 +2,15 @@ import { getGaanaLyrics } from './gaana';
 import { getGeniusLyrics } from './genius';
 import { getJiosaavnLyrics } from './jiosaavn';
 import { getLrclibLyrics, type TimedLyricLine } from './lrclib';
+import { getLyricsOvh } from './lyrics-ovh';
 import type { Track } from './types';
 
 /**
  * One lyrics lookup for the whole app. LRCLib is tried first because it can
  * return words AND timing in a single keyless request; Genius, JioSaavn and
- * Gaana then fill the gaps with plain sheets. A hit from any source is cached
- * in memory, and the screen decides between the synced and plain views.
+ * Gaana then fill the gaps with plain sheets, with keyless lyrics.ovh as the
+ * final fuzzy fallback. A hit from any source is cached in memory, and the
+ * screen decides between the synced and plain views.
  *
  * DEMAND-ONLY. The cache below is written only when a user opens the lyrics
  * page or asks the chat for words. There is deliberately no prefetch, no
@@ -19,7 +21,7 @@ import type { Track } from './types';
 
 export type { TimedLyricLine } from './lrclib';
 
-export type LyricsSource = 'lrclib' | 'genius' | 'jiosaavn' | 'gaana';
+export type LyricsSource = 'lrclib' | 'genius' | 'jiosaavn' | 'gaana' | 'lyricsovh';
 
 /** Display names for the lyrics footer and the chat tool result. */
 export const LYRICS_SOURCE_LABELS: Record<LyricsSource, string> = {
@@ -27,6 +29,7 @@ export const LYRICS_SOURCE_LABELS: Record<LyricsSource, string> = {
   genius: 'Genius',
   jiosaavn: 'JioSaavn',
   gaana: 'Gaana',
+  lyricsovh: 'lyrics.ovh',
 };
 
 export type LyricsPayload = {
@@ -58,6 +61,7 @@ const PROVIDERS: LyricsProvider[] = [
   { source: 'genius', fetch: getGeniusLyrics },
   { source: 'jiosaavn', fetch: getJiosaavnLyrics },
   { source: 'gaana', fetch: getGaanaLyrics },
+  { source: 'lyricsovh', fetch: getLyricsOvh },
 ];
 
 /** Bounded so a long session can't grow the cache without limit. */
@@ -99,7 +103,7 @@ export async function getLyrics(track: Track, signal?: AbortSignal): Promise<Lyr
   let lastError: unknown = null;
 
   // Timed source first: one keyless request can supply both the words and
-  // their timing. A miss or an outage falls through to the plain scrapers.
+  // their timing. A miss or an outage falls through to the plain providers.
   if (signal?.aborted) return EMPTY_LYRICS;
   try {
     const timed = await getLrclibLyrics(track, signal);

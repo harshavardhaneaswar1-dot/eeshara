@@ -19,9 +19,16 @@
  *   }
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type ScrollViewInstance } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type AccessibilityActionEvent,
+  type LayoutChangeEvent,
+  type ScrollViewInstance,
+} from 'react-native';
 import Svg, {
   Circle,
   G,
@@ -32,8 +39,9 @@ import Svg, {
   Text as SvgText,
 } from 'react-native-svg';
 
-import { fonts, radius, spacing } from '@/constants/tokens';
+import { chartSeries, control, fonts, radius, spacing } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
+import { haptics } from '@/utils/haptics';
 
 type ChartKind = 'line' | 'area' | 'bar' | 'scatter' | 'pie';
 type Datum = { label: string; value: number };
@@ -52,16 +60,7 @@ const MIND_DIRECTIONS = new Set<MindDirection>(['left', 'right', 'up', 'down']);
  * The lead entries follow the active accent; status/series colours stay fixed.
  */
 function seriesPalette(c: ThemeColors): string[] {
-  return [
-    c.accent,
-    '#8B7BF7',
-    c.success,
-    c.warning,
-    c.danger,
-    '#38BDF8',
-    '#F472B6',
-    '#A3E635',
-  ];
+  return [c.accent, ...chartSeries, c.success, c.warning, c.danger];
 }
 
 const SVG_HEIGHT = 200;
@@ -71,6 +70,16 @@ const PAD_LEFT = 44;
 const PAD_RIGHT = 12;
 const PAD_TOP = 14;
 const PAD_BOTTOM = 26;
+/**
+ * Guardrails for model-generated trees. A model can emit a very deep or very
+ * wide outline; left unchecked it creates a huge SVG (and a quadratic collision
+ * pass) that can kill the renderer. Anything beyond these limits falls back to
+ * the raw code block instead of taking the chat down.
+ */
+const MIND_MAX_NODES = 64;
+const MIND_MAX_DEPTH = 8;
+const MIND_MAX_CHILDREN = 16;
+const MIND_MAX_CANVAS = 6000;
 
 export function isChartLanguage(language: string | undefined): boolean {
   return language !== undefined && CHART_LANGUAGES.has(language);
@@ -203,18 +212,22 @@ function readMindDirection(value: unknown): MindDirection | undefined {
 
 function fromJsonNode(raw: unknown, depth = 0): MindNode | null {
   if (typeof raw === 'string') return { label: raw, children: [] };
+  // The depth check has to cover arrays too: a model can emit deeply nested
+  // arrays and recursion would otherwise blow the JS stack during render.
+  if (!raw || typeof raw !== 'object' || depth > MIND_MAX_DEPTH) return null;
   if (Array.isArray(raw)) {
     const children = raw
+      .slice(0, MIND_MAX_CHILDREN)
       .map((child) => fromJsonNode(child, depth + 1))
       .filter((child): child is MindNode => child !== null);
     return children.length > 0 ? { label: '', children } : null;
   }
-  if (!raw || typeof raw !== 'object' || depth > 12) return null;
   const obj = raw as Record<string, unknown>;
   const label = String(obj.label ?? obj.name ?? obj.title ?? obj.text ?? '').trim();
   const kidsRaw = obj.children ?? obj.nodes ?? obj.branches ?? obj.items;
   const children = Array.isArray(kidsRaw)
     ? kidsRaw
+        .slice(0, MIND_MAX_CHILDREN)
         .map((child) => fromJsonNode(child, depth + 1))
         .filter((child): child is MindNode => child !== null)
     : [];
@@ -224,6 +237,21 @@ function fromJsonNode(raw: unknown, depth = 0): MindNode | null {
     children,
     direction: readMindDirection(obj.direction ?? obj.side ?? obj.dir),
   };
+}
+
+/** Keeps an outline-parsed tree inside the same node/depth budget as JSON. */
+function limitMindTree(node: MindNode): MindNode | null {
+  const budget = { count: 0 };
+  const visit = (current: MindNode, depth: number): MindNode | null => {
+    if (depth > MIND_MAX_DEPTH || budget.count >= MIND_MAX_NODES) return null;
+    budget.count += 1;
+    const children = current.children
+      .slice(0, MIND_MAX_CHILDREN)
+      .map((child) => visit(child, depth + 1))
+      .filter((child): child is MindNode => child !== null);
+    return { ...current, children };
+  };
+  return visit(node, 0);
 }
 
 /**
@@ -244,11 +272,12 @@ function parseMindMap(source: string): MindMap | null {
       const rootRaw =
         container?.root ?? container?.tree ?? container?.mindmap ?? container?.nodes ?? json;
       const root = fromJsonNode(rootRaw);
-      if (root) {
+      const limited = root ? limitMindTree(root) : null;
+      if (limited) {
         return {
           title:
             container && typeof container.title === 'string' ? container.title : undefined,
-          root,
+          root: limited,
         };
       }
     } catch {
@@ -258,6 +287,7 @@ function parseMindMap(source: string): MindMap | null {
 
   const entries: { indent: number; label: string; direction?: MindDirection }[] = [];
   for (const rawLine of source.replace(/\r\n?/g, '\n').split('\n')) {
+    if (entries.length >= MIND_MAX_NODES * 2) break;
     const line = rawLine.replace(/\t/g, '  ');
     if (!line.trim()) continue;
     const indent = line.length - line.trimStart().length;
@@ -285,7 +315,8 @@ function parseMindMap(source: string): MindMap | null {
     stack[stack.length - 1].node.children.push(node);
     stack.push({ indent: entry.indent, node });
   }
-  return { root };
+  const limited = limitMindTree(root);
+  return limited ? { root: limited } : null;
 }
 
 function formatTick(value: number): string {
@@ -649,6 +680,14 @@ type PlacedMindNode = {
   h: number;
 };
 
+type MindMapLayout = {
+  placed: PlacedMindNode[];
+  width: number;
+  height: number;
+  offsetX: number;
+  offsetY: number;
+};
+
 function isHorizontalDirection(direction: MindDirection): boolean {
   return direction === 'left' || direction === 'right';
 }
@@ -870,7 +909,7 @@ function resolveMindCollisions(placed: PlacedMindNode[]) {
 }
 
 /** Lay the tree out around a centred root and size the canvas symmetrically. */
-function buildMindMapLayout(map: MindMap) {
+function buildMindMapLayout(map: MindMap): MindMapLayout | null {
   // Measure first: pill sizes and the spacing steps both follow the map's own
   // longest labels, so a compact map stays compact and a wordy one breathes.
   const sizes = new Map<MindNode, { lines: string[]; w: number; h: number }>();
@@ -891,16 +930,37 @@ function buildMindMapLayout(map: MindMap) {
   let reachX = 0;
   let reachY = 0;
   for (const entry of placed) {
+    // A non-finite coordinate would produce an invalid SVG viewport and can
+    // crash the native renderer, so reject it before anything is mounted.
+    if (
+      !Number.isFinite(entry.x) ||
+      !Number.isFinite(entry.y) ||
+      !Number.isFinite(entry.w) ||
+      !Number.isFinite(entry.h)
+    ) {
+      return null;
+    }
     reachX = Math.max(reachX, Math.abs(entry.x) + entry.w / 2);
     reachY = Math.max(reachY, Math.abs(entry.y) + entry.h / 2);
   }
 
   const halfWidth = reachX + MIND_PADDING;
   const halfHeight = reachY + MIND_PADDING;
+  const width = halfWidth * 2;
+  const height = halfHeight * 2;
+  if (
+    placed.length === 0 ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width > MIND_MAX_CANVAS ||
+    height > MIND_MAX_CANVAS
+  ) {
+    return null;
+  }
   return {
     placed,
-    width: halfWidth * 2,
-    height: halfHeight * 2,
+    width,
+    height,
     offsetX: halfWidth,
     offsetY: halfHeight,
   };
@@ -953,181 +1013,227 @@ function connectorPath(
  * inheriting their parent's side. Wide maps open centred on the root, and tall
  * maps stay inside a capped frame instead of stretching the reply.
  */
-function MindMapCanvas({ map }: { map: MindMap }) {
+function MindMapCanvas({ layout }: { layout: MindMapLayout }) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const PALETTE = seriesPalette(tc);
   const [viewportWidth, setViewportWidth] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
-  const [scaleLabel, setScaleLabel] = useState(100);
-  const layout = useMemo(() => buildMindMapLayout(map), [map]);
+  // Zoom and pan deliberately use plain React Native views here. Worklet-based
+  // gestures mounted inside a chat message were a crash source on Android.
+  const [scale, setScale] = useState(1);
+  const scrollRef = useRef<ScrollViewInstance>(null);
 
-  const tx = useSharedValue(0);
-  const ty = useSharedValue(0);
-  const sc = useSharedValue(1);
-  const startTx = useSharedValue(0);
-  const startTy = useSharedValue(0);
-  const startSc = useSharedValue(1);
-  const centeredRef = useRef(false);
-
-  const updateLabel = useCallback((s: number) => setScaleLabel(Math.round(s * 100)), []);
+  const scaledWidth = Math.max(1, Math.round(layout.width * scale));
+  const scaledHeight = Math.max(1, Math.round(layout.height * scale));
+  const scaleLabel = Math.round(scale * 100);
 
   useEffect(() => {
-    if (centeredRef.current || viewportWidth <= 0 || viewportHeight <= 0) return;
-    centeredRef.current = true;
-    tx.value = (viewportWidth - layout.width) / 2;
-    ty.value = (viewportHeight - layout.height) / 2;
-  }, [viewportWidth, viewportHeight, layout.width, layout.height, tx, ty]);
+    if (viewportWidth <= 0 || viewportHeight <= 0) return;
+    scrollRef.current?.scrollTo({
+      x: Math.max(0, (scaledWidth - viewportWidth) / 2),
+      y: Math.max(0, (scaledHeight - viewportHeight) / 2),
+      animated: false,
+    });
+  }, [viewportWidth, viewportHeight, scaledWidth, scaledHeight]);
 
-  const clampScale = (s: number) => Math.min(2.5, Math.max(0.5, s));
-
-  const panGesture = useMemo(
-    () =>
-      Gesture.Pan()
-        .onStart(() => {
-          startTx.value = tx.value;
-          startTy.value = ty.value;
-        })
-        .onUpdate((e) => {
-          tx.value = startTx.value + e.translationX;
-          ty.value = startTy.value + e.translationY;
-        }),
-    [tx, ty, startTx, startTy],
+  // Never let zoom push the SVG past the same canvas budget used for layout.
+  const maxScale = Math.min(2, MIND_MAX_CANVAS / Math.max(layout.width, layout.height));
+  const applyScale = useCallback(
+    (next: number) => {
+      haptics.select();
+      setScale(Math.min(maxScale, Math.max(0.5, next)));
+    },
+    [maxScale],
   );
-
-  const pinchGesture = useMemo(
-    () =>
-      Gesture.Pinch()
-        .onStart(() => {
-          startSc.value = sc.value;
-        })
-        .onUpdate((e) => {
-          const next = clampScale(startSc.value * e.scale);
-          sc.value = next;
-          runOnJS(updateLabel)(next);
-        }),
-    [sc, startSc, updateLabel],
-  );
-
-  const composed = useMemo(() => Gesture.Simultaneous(panGesture, pinchGesture), [panGesture, pinchGesture]);
-
-  const canvasStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: tx.value }, { translateY: ty.value }, { scale: sc.value }],
-  }));
-
-  const zoomIn = useCallback(() => {
-    const next = clampScale(sc.value + 0.2);
-    sc.value = withTiming(next);
-    setScaleLabel(Math.round(next * 100));
-  }, [sc]);
-  const zoomOut = useCallback(() => {
-    const next = clampScale(sc.value - 0.2);
-    sc.value = withTiming(next);
-    setScaleLabel(Math.round(next * 100));
-  }, [sc]);
   const zoomReset = useCallback(() => {
-    sc.value = withTiming(1);
-    tx.value = withTiming((viewportWidth - layout.width) / 2);
-    ty.value = withTiming((viewportHeight - layout.height) / 2);
-    setScaleLabel(100);
-  }, [sc, tx, ty, viewportWidth, viewportHeight, layout.width, layout.height]);
+    haptics.select();
+    setScale(1);
+    scrollRef.current?.scrollTo({
+      x: Math.max(0, (layout.width - viewportWidth) / 2),
+      y: Math.max(0, (layout.height - viewportHeight) / 2),
+      animated: false,
+    });
+  }, [layout.height, layout.width, viewportHeight, viewportWidth]);
+  // Screen readers get the same three commands as the visible buttons, with
+  // the current zoom announced as a value rather than buried in the label.
+  const handleAccessibilityAction = useCallback(
+    (event: AccessibilityActionEvent) => {
+      switch (event.nativeEvent.actionName) {
+        case 'zoom-in':
+          applyScale(scale + 0.2);
+          break;
+        case 'zoom-out':
+          applyScale(scale - 0.2);
+          break;
+        case 'reset-zoom':
+          zoomReset();
+          break;
+      }
+    },
+    [applyScale, scale, zoomReset],
+  );
 
   return (
-    <View style={styles.mindFrame}>
+    <View
+      style={styles.mindFrame}
+      accessibilityRole="image"
+      accessibilityLabel="Mind map"
+      accessibilityValue={{
+        min: 50,
+        max: Math.round(maxScale * 100),
+        now: scaleLabel,
+        text: `${scaleLabel}%`,
+      }}
+      accessibilityActions={[
+        { name: 'zoom-in', label: 'Zoom in' },
+        { name: 'zoom-out', label: 'Zoom out' },
+        { name: 'reset-zoom', label: 'Reset zoom' },
+      ]}
+      onAccessibilityAction={handleAccessibilityAction}>
       <View style={styles.zoomRow}>
-        <Pressable onPress={zoomOut} style={styles.zoomBtn} accessibilityRole="button" accessibilityLabel="Zoom out">
+        <Pressable
+          onPress={() => applyScale(scale - 0.2)}
+          style={styles.zoomBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Zoom out"
+          accessibilityHint="Shrink the mind map">
           <Text style={styles.zoomBtnText}>−</Text>
         </Pressable>
-        <Pressable onPress={zoomReset} style={styles.zoomBtn} accessibilityRole="button" accessibilityLabel="Reset zoom">
+        <Pressable
+          onPress={zoomReset}
+          style={styles.zoomBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Reset zoom"
+          accessibilityHint="Return to 100 percent"
+          accessibilityValue={{
+            min: 50,
+            max: Math.round(maxScale * 100),
+            now: scaleLabel,
+            text: `${scaleLabel}%`,
+          }}>
           <Text style={styles.zoomBtnText}>{scaleLabel}%</Text>
         </Pressable>
-        <Pressable onPress={zoomIn} style={styles.zoomBtn} accessibilityRole="button" accessibilityLabel="Zoom in">
+        <Pressable
+          onPress={() => applyScale(scale + 0.2)}
+          style={styles.zoomBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Zoom in"
+          accessibilityHint="Enlarge the mind map">
           <Text style={styles.zoomBtnText}>+</Text>
         </Pressable>
       </View>
-      <View
+      <ScrollView
+        ref={scrollRef}
+        horizontal
+        nestedScrollEnabled
+        showsHorizontalScrollIndicator
+        showsVerticalScrollIndicator
         style={styles.mindCanvas}
+        contentContainerStyle={[
+          styles.mindScrollContent,
+          viewportWidth > 0 && scaledWidth <= viewportWidth && styles.mindScrollContentCenterX,
+          viewportHeight > 0 && scaledHeight <= viewportHeight && styles.mindScrollContentCenterY,
+        ]}
         onLayout={(event) => {
           const { width, height } = event.nativeEvent.layout;
           if (width > 0 && Math.abs(width - viewportWidth) > 1) setViewportWidth(width);
           if (height > 0 && Math.abs(height - viewportHeight) > 1) setViewportHeight(height);
         }}>
-        <GestureDetector gesture={composed}>
-          <Animated.View style={[{ width: layout.width, height: layout.height }, canvasStyle]}>
-            <Svg width={layout.width} height={layout.height} style={styles.svg}>
-              {layout.placed.map((entry, index) => {
-                if (entry.parentIndex === null || !entry.direction) return null;
-                return (
-                  <Path
-                    key={`edge-${index}`}
-                    d={connectorPath(entry, layout.placed, layout.offsetX, layout.offsetY)}
-                    stroke={PALETTE[entry.depth % PALETTE.length]}
-                    strokeWidth={2}
-                    fill="none"
-                    opacity={0.55}
-                  />
-                );
-              })}
+        <View style={{ width: scaledWidth, height: scaledHeight }}>
+          <Svg
+            width={scaledWidth}
+            height={scaledHeight}
+            viewBox={`0 0 ${layout.width} ${layout.height}`}
+            style={styles.svg}>
+            {layout.placed.map((entry, index) => {
+              if (entry.parentIndex === null || !entry.direction) return null;
+              return (
+                <Path
+                  key={`edge-${index}`}
+                  d={connectorPath(entry, layout.placed, layout.offsetX, layout.offsetY)}
+                  stroke={PALETTE[entry.depth % PALETTE.length]}
+                  strokeWidth={2}
+                  fill="none"
+                  opacity={0.55}
+                />
+              );
+            })}
 
-              {layout.placed.map((entry, index) => {
-                const color = PALETTE[entry.depth % PALETTE.length];
-                const cx = entry.x + layout.offsetX;
-                const cy = entry.y + layout.offsetY;
-                const isRoot = entry.depth === 0;
-                const lineHeight = isRoot ? 14 : 13;
-                const baseline = cy + (isRoot ? 4.5 : 4);
-                return (
-                  <G key={`node-${index}`}>
-                    <Rect
-                      x={cx - entry.w / 2}
-                      y={cy - entry.h / 2}
-                      width={entry.w}
-                      height={entry.h}
-                      rx={entry.h / 2}
-                      fill={color}
-                      opacity={isRoot ? 1 : 0.15}
-                      stroke={color}
-                      strokeWidth={isRoot ? 0 : 1.5}
-                    />
-                    {entry.lines.map((line, lineIndex) => (
-                      <SvgText
-                        key={lineIndex}
-                        x={cx}
-                        y={baseline + (lineIndex - (entry.lines.length - 1) / 2) * lineHeight}
-                        fontSize={isRoot ? 12 : 11}
-                        fontFamily={isRoot ? fonts.bodySemiBold : fonts.body}
-                        fill={isRoot ? tc.onAccent : tc.text}
-                        textAnchor="middle">
-                        {line}
-                      </SvgText>
-                    ))}
-                  </G>
-                );
-              })}
-            </Svg>
-          </Animated.View>
-        </GestureDetector>
-      </View>
+            {layout.placed.map((entry, index) => {
+              const color = PALETTE[entry.depth % PALETTE.length];
+              const cx = entry.x + layout.offsetX;
+              const cy = entry.y + layout.offsetY;
+              const isRoot = entry.depth === 0;
+              const lineHeight = isRoot ? 14 : 13;
+              const baseline = cy + (isRoot ? 4.5 : 4);
+              return (
+                <G key={`node-${index}`}>
+                  <Rect
+                    x={cx - entry.w / 2}
+                    y={cy - entry.h / 2}
+                    width={entry.w}
+                    height={entry.h}
+                    rx={entry.h / 2}
+                    fill={color}
+                    opacity={isRoot ? 1 : 0.15}
+                    stroke={color}
+                    strokeWidth={isRoot ? 0 : 1.5}
+                  />
+                  {entry.lines.map((line, lineIndex) => (
+                    <SvgText
+                      key={lineIndex}
+                      x={cx}
+                      y={baseline + (lineIndex - (entry.lines.length - 1) / 2) * lineHeight}
+                      fontSize={isRoot ? 12 : 11}
+                      fontFamily={isRoot ? fonts.bodySemiBold : fonts.body}
+                      fill={isRoot ? tc.onAccent : tc.text}
+                      textAnchor="middle">
+                      {line}
+                    </SvgText>
+                  ))}
+                </G>
+              );
+            })}
+          </Svg>
+        </View>
+      </ScrollView>
     </View>
   );
 }
 
 export function MindMapBlock({ source, fallback }: { source: string; fallback: ReactNode }) {
   const styles = useThemedStyles(stylesFactory);
-  const map = useMemo(() => parseMindMap(source), [source]);
-  if (!map) return <>{fallback}</>;
+  // Parsing and layout both run in useMemo with a try/catch so an unexpected
+  // model payload shows the raw code instead of taking down the chat screen.
+  const map = useMemo(() => {
+    try {
+      return parseMindMap(source);
+    } catch {
+      return null;
+    }
+  }, [source]);
+  const layout = useMemo(() => {
+    if (!map) return null;
+    try {
+      return buildMindMapLayout(map);
+    } catch {
+      return null;
+    }
+  }, [map]);
+  if (!map || !layout) return <>{fallback}</>;
 
   return (
     <View style={styles.root}>
       {map.title ? <Text style={styles.title}>{map.title}</Text> : null}
-      <MindMapCanvas map={map} />
+      <MindMapCanvas layout={layout} />
     </View>
   );
 }
 
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   root: {
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    backgroundColor: c.surface1,
     borderRadius: radius.sm,
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.sm,
@@ -1146,6 +1252,16 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     height: 240,
     overflow: 'hidden',
   },
+  mindScrollContent: {
+    minWidth: '100%',
+    minHeight: '100%',
+  },
+  mindScrollContentCenterX: {
+    alignItems: 'center',
+  },
+  mindScrollContentCenterY: {
+    justifyContent: 'center',
+  },
   zoomRow: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
@@ -1153,11 +1269,11 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     marginBottom: spacing.xs,
   },
   zoomBtn: {
-    minWidth: 36,
-    height: 32,
+    minWidth: control.md,
+    height: control.md,
     paddingHorizontal: spacing.sm,
     borderRadius: radius.pill,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     alignItems: 'center',

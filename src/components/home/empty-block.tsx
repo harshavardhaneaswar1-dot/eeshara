@@ -1,8 +1,8 @@
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { PressableScale } from '@/components/pressable-scale';
-import { control, radius, spacing, type } from '@/constants/tokens';
+import { Button } from '@/components/ui';
+import { radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 type BlockIcon = { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
@@ -16,27 +16,36 @@ type EmptyBlockProps = {
   tone?: 'neutral' | 'danger';
 };
 
+/**
+ * The one empty/error panel: a tinted icon disc, a short title, one sentence
+ * of guidance, and an optional real button. Used by Search, Library, and the
+ * queue, so an empty screen always looks like the same product.
+ */
 export function EmptyBlock({ icon, title, body, actionLabel, onAction, tone }: EmptyBlockProps) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
+  const danger = tone === 'danger';
   return (
-    <View style={[styles.wrap, tone === 'danger' && styles.wrapDanger]}>
-      <View style={styles.icon}>
-        <SymbolView name={icon} size={26} tintColor={tone === 'danger' ? tc.danger : tc.textSecondary} />
+    <View style={[styles.wrap, danger && styles.wrapDanger]}>
+      <View style={[styles.icon, danger && styles.iconDanger]}>
+        <SymbolView
+          name={icon}
+          size={28}
+          tintColor={danger ? tc.danger : tc.accent}
+        />
       </View>
       <Text style={styles.title} accessibilityRole="header">
         {title}
       </Text>
       <Text style={styles.body}>{body}</Text>
-      {actionLabel && onAction && (
-        <PressableScale
+      {actionLabel && onAction ? (
+        <Button
+          label={actionLabel}
           onPress={onAction}
+          variant={danger ? 'danger' : 'primary'}
           style={styles.action}
-          accessibilityRole="button"
-          accessibilityLabel={actionLabel}>
-          <Text style={styles.actionLabel}>{actionLabel}</Text>
-        </PressableScale>
-      )}
+        />
+      ) : null}
     </View>
   );
 }
@@ -47,8 +56,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
     paddingVertical: spacing.xl,
     paddingHorizontal: spacing.lg,
-    borderRadius: radius.md,
-    backgroundColor: c.surface,
+    borderRadius: radius.lg,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -57,37 +66,32 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     backgroundColor: c.dangerSoft,
   },
   icon: {
-    width: 56,
-    height: 56,
+    width: 64,
+    height: 64,
     borderRadius: radius.pill,
-    backgroundColor: c.glass,
+    backgroundColor: c.accentFaint,
     borderWidth: 1,
-    borderColor: c.hairlineSoft,
+    borderColor: c.accentLine,
     alignItems: 'center',
     justifyContent: 'center',
+    marginBottom: spacing.xs,
+  },
+  iconDanger: {
+    backgroundColor: c.dangerSoft,
+    borderColor: c.dangerBorder,
   },
   title: {
-    ...type.heading,
+    ...type.title,
     color: c.text,
     textAlign: 'center',
   },
   body: {
-    ...type.bodySm,
+    ...type.body,
     color: c.textSecondary,
     textAlign: 'center',
-    maxWidth: 300,
+    maxWidth: 320,
   },
   action: {
     marginTop: spacing.sm,
-    height: control.md,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radius.pill,
-    backgroundColor: c.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionLabel: {
-    ...type.button,
-    color: c.accentInk,
   },
 });

@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { memo, useCallback, useMemo, type ReactNode } from 'react';
 import {
   FlatList,
@@ -8,10 +9,9 @@ import {
   View,
   type ListRenderItemInfo,
 } from 'react-native';
-import Animated, { FadeInDown } from 'react-native-reanimated';
+import Animated, { FadeInDown, useReducedMotion } from 'react-native-reanimated';
 
 import { TrackCard, SQUARE_CARD_WIDTH } from '@/components/home/cards';
-import { VinylTrackCard } from '@/components/home/vinyl-card';
 import { ArtistsShelf } from '@/components/home/artists-shelf';
 import { HeroCard } from '@/components/home/hero-card';
 import { EmptyBlock } from '@/components/home/empty-block';
@@ -21,10 +21,11 @@ import { SavedPlaylistsShelf } from '@/components/home/saved-playlists-shelf';
 import { SectionHeader } from '@/components/home/section-header';
 import { ShelfList } from '@/components/home/shelf';
 import { SkeletonShelf } from '@/components/home/skeleton-shelf';
-import { layout, motion, spacing, type } from '@/constants/tokens';
+import { control, layout, motion, radius, spacing, type } from '@/constants/tokens';
 import { getPlaylistTracks } from '@/api/jiosaavn';
 import { getYouTubePlaylist } from '@/api/youtube';
 import type { Track } from '@/api/types';
+import { PressableScale } from '@/components/pressable-scale';
 import { useToast } from '@/components/toast';
 import { useAllTrendingSongs } from '@/hooks/use-all-trending';
 import { useLanguageTrendingSongs } from '@/hooks/use-language-trending';
@@ -42,9 +43,10 @@ import { haptics } from '@/utils/haptics';
 import { openSavedPlaylist } from '@/utils/open-saved-playlist';
 import { dedupeTracks } from '@/utils/track-text';
 
-/** Sections fade up one after another, 60 ms apart — runs once per mount. */
-function sectionEntrance(index: number) {
-  return FadeInDown.duration(motion.entrance).delay(index * motion.stagger);
+/** Sections ease in with a short stagger, once per mount; motion-off skips it. */
+function sectionEntrance(index: number, reduceMotion: boolean) {
+  if (reduceMotion) return undefined;
+  return FadeInDown.duration(motion.base).delay(Math.min(index, 4) * (motion.stagger / 2));
 }
 
 const WIFI_ICON = {
@@ -74,15 +76,13 @@ function ConnectionError({
   title = "Couldn't load trending songs",
   error,
   onRetry,
-  entering,
 }: {
   title?: string;
   error: string | null;
   onRetry: () => void;
-  entering?: ReturnType<typeof sectionEntrance>;
 }) {
   return (
-    <Animated.View entering={entering}>
+    <View>
       <EmptyBlock
         tone="danger"
         icon={WIFI_ICON}
@@ -91,7 +91,7 @@ function ConnectionError({
         actionLabel="Try again"
         onAction={onRetry}
       />
-    </Animated.View>
+    </View>
   );
 }
 
@@ -114,6 +114,7 @@ type HomeTabProps = {
 function HomeTabImpl({ language }: HomeTabProps) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
+  const reduceMotion = useReducedMotion();
   // Home's busiest screen: it renders up to ten shelves. Reading only the action
   // and queue slices keeps the 1 Hz transport tick from re-rendering every card.
   const player = usePlayerActions();
@@ -279,7 +280,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
             keyExtractor={(track) => track.id}
             artworkOf={(track) => track.artwork}
             renderItem={({ item, index }) => (
-              <VinylTrackCard track={item} onPress={() => player.playFromList(topTracks, index)} />
+              <TrackCard track={item} onPress={() => player.playFromList(topTracks, index)} />
             )}
             itemSize={SQUARE_CARD_WIDTH}
           />
@@ -521,8 +522,15 @@ function HomeTabImpl({ language }: HomeTabProps) {
     allTrending.status === 'error' &&
     moods.status === 'error';
 
+  const refreshHome = () => {
+    haptics.light();
+    trending.refresh();
+    allTrending.refresh();
+    moods.refresh();
+  };
+
   const renderSection = ({ item }: ListRenderItemInfo<HomeSection>) => (
-    <Animated.View style={styles.block} entering={sectionEntrance(item.index)}>
+    <Animated.View style={styles.block} entering={sectionEntrance(item.index, reduceMotion)}>
       {item.content}
     </Animated.View>
   );
@@ -544,13 +552,29 @@ function HomeTabImpl({ language }: HomeTabProps) {
       ListHeaderComponent={
         <View style={styles.header}>
           {offline && (
-            <Animated.View style={styles.offline} entering={sectionEntrance(0)}>
-              <Text style={styles.offlineText}>
-                You appear to be offline — showing your saved library below.
-              </Text>
+            <Animated.View
+              style={styles.offline}
+              entering={sectionEntrance(0, reduceMotion)}
+              accessibilityRole="alert">
+              <SymbolView name={WIFI_ICON} size={20} tintColor={tc.danger} />
+              <View style={styles.offlineCopy}>
+                <Text style={styles.offlineTitle}>You&apos;re offline</Text>
+                <Text style={styles.offlineText}>
+                  Showing your saved library. Try again once you&apos;re back online.
+                </Text>
+              </View>
+              <PressableScale
+                onPress={refreshHome}
+                haptic={false}
+                hitSlop={8}
+                style={styles.offlineRetry}
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading songs">
+                <Text style={styles.offlineRetryLabel}>Retry</Text>
+              </PressableScale>
             </Animated.View>
           )}
-          <Animated.View entering={sectionEntrance(0)}>
+          <Animated.View entering={sectionEntrance(0, reduceMotion)}>
             <HeroCard fallbackTracks={heroTracks} />
           </Animated.View>
         </View>
@@ -558,12 +582,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
       refreshControl={
         <RefreshControl
           refreshing={trending.refreshing || allTrending.refreshing || moods.status === 'loading'}
-          onRefresh={() => {
-            haptics.light();
-            trending.refresh();
-            allTrending.refresh();
-            moods.refresh();
-          }}
+          onRefresh={refreshHome}
           tintColor={tc.accent}
           colors={[tc.accent]}
         />
@@ -597,16 +616,41 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     gap: 0,
   },
   offline: {
-    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+    borderRadius: radius.md,
     backgroundColor: c.dangerSoft,
     borderWidth: 1,
     borderColor: c.dangerBorder,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  offlineCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  offlineTitle: {
+    ...type.bodySemiBold,
+    color: c.text,
   },
   offlineText: {
     ...type.bodySm,
+    color: c.textSecondary,
+  },
+  offlineRetry: {
+    minHeight: control.sm,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.pill,
+    backgroundColor: c.surface1,
+    borderWidth: 1,
+    borderColor: c.dangerBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  offlineRetryLabel: {
+    ...type.label,
     color: c.danger,
-    textAlign: 'center',
   },
 });

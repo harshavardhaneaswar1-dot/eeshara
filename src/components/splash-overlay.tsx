@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import * as SplashScreen from 'expo-splash-screen';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Animated, { Easing, Keyframe } from 'react-native-reanimated';
+import Animated, { Easing, Keyframe, useReducedMotion } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { radius } from '@/constants/tokens';
@@ -16,32 +16,21 @@ import { type ThemeColors, useThemedStyles } from '@/theme';
  * a 256px copy of the app icon — rendering the 1024px icon here decoded ~4 MB
  * just to draw a 72px glyph.
  */
-const DURATION = 600;
+const DURATION = 320;
 
 export function AnimatedSplashOverlay() {
   const styles = useThemedStyles(stylesFactory);
+  const reduceMotion = useReducedMotion();
   const [animate, setAnimate] = useState(false);
   const [visible, setVisible] = useState(true);
 
   if (!visible) return null;
 
+  // A quiet cross-fade, not a 56× zoom: launching a music app should not feel
+  // like a trailer. Reduced-motion users skip even this and go straight in.
   const splashKeyframe = new Keyframe({
-    0: {
-      transform: [{ scale: 1 }],
-      opacity: 1,
-    },
-    20: {
-      opacity: 1,
-    },
-    70: {
-      opacity: 0,
-      easing: Easing.elastic(0.7),
-    },
-    100: {
-      opacity: 0,
-      transform: [{ scale: 1 }],
-      easing: Easing.elastic(0.7),
-    },
+    0: { opacity: 1 },
+    100: { opacity: 0, easing: Easing.out(Easing.quad) },
   });
 
   const image = (
@@ -51,7 +40,7 @@ export function AnimatedSplashOverlay() {
     </>
   );
 
-  return animate ? (
+  return animate && !reduceMotion ? (
     <Animated.View
       entering={splashKeyframe.duration(DURATION).withCallback((finished) => {
         'worklet';
@@ -66,7 +55,11 @@ export function AnimatedSplashOverlay() {
     <View
       onLayout={() => {
         SplashScreen.hideAsync().finally(() => {
-          setAnimate(true);
+          if (reduceMotion) {
+            setVisible(false);
+          } else {
+            setAnimate(true);
+          }
         });
       }}
       style={styles.overlay}>

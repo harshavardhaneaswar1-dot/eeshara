@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Children, Fragment, type ReactNode } from 'react';
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
-import { radius, shadow, spacing } from '@/constants/tokens';
+import { radius, shadow, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedStyles } from '@/theme';
 
 type SurfaceProps = {
@@ -12,6 +12,38 @@ type SurfaceProps = {
   style?: StyleProp<ViewStyle>;
 };
 
+type ListGroupProps = {
+  children: ReactNode;
+  /** Optional label above the group. */
+  title?: string;
+  style?: StyleProp<ViewStyle>;
+};
+
+/**
+ * A flat run of related rows. One surface, one set of inset hairlines — no
+ * outlined group wrapped around outlined rows.
+ */
+export function ListGroup({ children, title, style }: ListGroupProps) {
+  const styles = useThemedStyles(stylesFactory);
+  return (
+    <View style={style}>
+      {title ? (
+        <Text style={styles.groupTitle} accessibilityRole="header">
+          {title}
+        </Text>
+      ) : null}
+      <View style={styles.group}>
+        {Children.toArray(children).map((child, index) => (
+          <Fragment key={index}>
+            {index > 0 ? <View style={styles.separator} /> : null}
+            {child}
+          </Fragment>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 /**
  * Card container.
  *
@@ -21,7 +53,7 @@ type SurfaceProps = {
  */
 export function Surface({
   children,
-  elevation = 'outline',
+  elevation = 'flat',
   padded = true,
   style,
 }: SurfaceProps) {
@@ -59,5 +91,20 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   outline: {
     borderWidth: 1,
     borderColor: c.hairlineSoft,
+  },
+  groupTitle: {
+    ...type.sectionTitle,
+    color: c.text,
+    marginBottom: spacing.sm,
+  },
+  group: {
+    backgroundColor: c.surface1,
+    borderRadius: radius.r14,
+    overflow: 'hidden',
+  },
+  separator: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: c.hairline,
+    marginLeft: spacing.lg,
   },
 });

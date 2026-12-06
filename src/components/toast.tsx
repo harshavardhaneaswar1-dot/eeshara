@@ -1,10 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import { SymbolView } from 'expo-symbols';
-import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
+import Animated, { FadeInDown, FadeOutDown, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { fonts, layout, motion, radius, shadow, spacing, type } from '@/constants/tokens';
+import { control, layout, motion, radius, shadow, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 export type ToastTone = 'success' | 'warning' | 'error';
@@ -17,16 +17,27 @@ export type ToastAction = {
 
 export type ToastOptions = {
   tone?: ToastTone;
+  /** Existing callers pass a full action; newer ones use the flat fields. */
   action?: ToastAction;
+  actionLabel?: string;
+  onAction?: () => void;
   /** Override the auto-dismiss delay in ms. */
   duration?: number;
 };
 
+/** Flat first-argument form: `toast({ message, actionLabel, onAction })`. */
+export type ToastPayload = ToastOptions & { message: string };
+
 /**
  * `toast(message)` and `toast(message, 'error')` keep working; pass an options
- * object only when the toast needs an action or a custom dwell.
+ * object only when the toast needs an action or a custom dwell. The payload
+ * form is accepted as well so new call sites can describe one toast in one
+ * object.
  */
-export type ToastFn = (message: string, options?: ToastTone | ToastOptions) => void;
+export type ToastFn = (
+  messageOrPayload: string | ToastPayload,
+  options?: ToastTone | ToastOptions,
+) => void;
 
 type ToastState = {
   message: string;
@@ -62,6 +73,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [current, setCurrent] = useState<ToastState | null>(null);
   const [toastKey, setToastKey] = useState(0);
   const insets = useSafeAreaInsets();
+  const reduceMotion = useReducedMotion();
 
   useEffect(() => {
     if (!current) return;
@@ -69,16 +81,33 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(t);
   }, [current]);
 
-  const show = useCallback((text: string, options: ToastTone | ToastOptions = 'success') => {
-    const resolved: ToastOptions = typeof options === 'string' ? { tone: options } : options;
-    setToastKey((key) => key + 1);
-    setCurrent({
-      message: text,
-      tone: resolved.tone ?? 'success',
-      action: resolved.action,
-      duration: resolved.duration ?? (resolved.action ? TOAST_ACTION_MS : TOAST_MS),
-    });
-  }, []);
+  const show = useCallback<ToastFn>(
+    (
+      messageOrPayload: string | ToastPayload,
+      options: ToastTone | ToastOptions = 'success',
+    ) => {
+      const resolved: ToastPayload =
+        typeof messageOrPayload === 'string'
+          ? {
+              message: messageOrPayload,
+              ...(typeof options === 'string' ? { tone: options } : options),
+            }
+          : messageOrPayload;
+      const action =
+        resolved.action ??
+        (resolved.actionLabel && resolved.onAction
+          ? { label: resolved.actionLabel, onPress: resolved.onAction }
+          : undefined);
+      setToastKey((key) => key + 1);
+      setCurrent({
+        message: resolved.message,
+        tone: resolved.tone ?? 'success',
+        action,
+        duration: resolved.duration ?? (action ? TOAST_ACTION_MS : TOAST_MS),
+      });
+    },
+    [],
+  );
 
   return (
     <ToastContext.Provider value={show}>
@@ -91,8 +120,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           pointerEvents="box-none"
           // Leaves the way it arrived — down toward the content it interrupted —
           // instead of dissolving in place. Exit stays ~20% faster than entry.
-          entering={FadeInDown.duration(motion.entrance)}
-          exiting={FadeOutDown.duration(motion.standard)}
+          entering={reduceMotion ? undefined : FadeInDown.duration(motion.entrance)}
+          exiting={reduceMotion ? undefined : FadeOutDown.duration(motion.standard)}
           style={[
             styles.toast,
             { bottom: insets.bottom + layout.miniPlayer + spacing.sm },
@@ -155,7 +184,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
     borderRadius: radius.pill,
-    backgroundColor: c.glassStrong,
+    backgroundColor: c.surface3,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     ...shadow.bubble,
@@ -166,14 +195,14 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingRight: spacing.sm,
   },
   toastText: {
-    ...type.body,
+    ...type.bodyMedium,
     flexShrink: 1,
-    fontFamily: fonts.bodyMedium,
     color: c.text,
   },
   action: {
+    minHeight: control.touch,
+    justifyContent: 'center',
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
     borderRadius: radius.pill,
     backgroundColor: c.accentFaint,
   },

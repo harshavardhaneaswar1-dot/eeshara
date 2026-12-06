@@ -1,6 +1,6 @@
 # Eeshara
 
-An Expo (SDK 57) music app for Android, iOS, and web. Streams from two catalogues — JioSaavn and YouTube Music — with a combined search, an up-next "radio" queue, favorites, saved playlists, and a sleep timer.
+An Expo (SDK 58) Android-first music and file app. Streams from two catalogues — JioSaavn and YouTube Music — with combined search, an up-next queue, favorites, saved playlists, a sleep timer, document viewing, and an AI assistant.
 
 ## Requirements
 

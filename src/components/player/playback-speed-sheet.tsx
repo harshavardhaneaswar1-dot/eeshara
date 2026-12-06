@@ -1,9 +1,9 @@
-import { StyleSheet, Text, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { AnimatedSheet } from '@/components/animated-sheet';
 import { PressableScale } from '@/components/pressable-scale';
-import { fonts, radius, spacing, type } from '@/constants/tokens';
+import { control, fonts, icon, radius, spacing, type } from '@/constants/tokens';
 import { useThemedColors, useThemedStyles, type ThemeColors } from '@/theme';
 import { haptics } from '@/utils/haptics';
 
@@ -54,11 +54,16 @@ export function PlaybackSpeedSheet({
       <View style={styles.head}>
         <SymbolView
           name={{ ios: 'speedometer', android: 'speed', web: 'speed' }}
-          size={20}
+          size={icon.md}
           tintColor={tc.accent}
         />
         <Text style={styles.title} accessibilityRole="header">
           Playback speed
+        </Text>
+        <Text
+          style={styles.current}
+          accessibilityLabel={`Current speed ${describePlaybackRate(rate)}`}>
+          {formatPlaybackRate(rate)}
         </Text>
       </View>
       <Text style={styles.body}>Applies to the current song and everything after it.</Text>
@@ -79,7 +84,7 @@ export function PlaybackSpeedSheet({
               {active ? (
                 <SymbolView
                   name={{ ios: 'checkmark', android: 'check', web: 'check' }}
-                  size={13}
+                  size={icon.xs}
                   tintColor={tc.accent}
                 />
               ) : null}
@@ -106,6 +111,12 @@ const stylesFactory = (c: ThemeColors) =>
     title: {
       ...type.heading,
       color: c.text,
+      flex: 1,
+    },
+    current: {
+      ...type.bodyMedium,
+      color: c.accent,
+      fontVariant: ['tabular-nums'],
     },
     body: {
       ...type.bodySm,
@@ -118,14 +129,14 @@ const stylesFactory = (c: ThemeColors) =>
     },
     option: {
       flexGrow: 1,
-      minWidth: 76,
-      height: 46,
+      minWidth: 80,
+      height: control.touch,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
       gap: spacing.xs,
       borderRadius: radius.sm,
-      backgroundColor: c.surface,
+      backgroundColor: c.surface1,
       borderWidth: 1,
       borderColor: c.hairlineSoft,
     },

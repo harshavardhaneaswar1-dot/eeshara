@@ -1,31 +1,32 @@
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
+import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  FlatList,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
+    ActivityIndicator,
+    FlatList,
+    StyleSheet,
+    Text,
+    useWindowDimensions,
+    View,
+    type NativeScrollEvent,
+    type NativeSyntheticEvent,
 } from 'react-native';
 import Animated, {
-  Easing,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-  type SharedValue,
+    Easing,
+    useAnimatedStyle,
+    useSharedValue,
+    withTiming,
+    type SharedValue,
 } from 'react-native-reanimated';
 
 import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PressableScale } from '@/components/pressable-scale';
-import { fonts, radius, spacing, type } from '@/constants/tokens';
+import { radius, spacing, type } from '@/constants/tokens';
 import { usePlayerActions, usePlayerTransport, type PlayerPhase } from '@/state/player';
-import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
+import { useThemedColors, useThemedStyles, type ThemeColors } from '@/theme';
 import { haptics } from '@/utils/haptics';
 
 const HERO_HEIGHT = 164;
@@ -55,9 +56,6 @@ export function HeroCard({ fallbackTracks = [] }: HeroCardProps) {
   const picks = useMemo(() => fallbackTracks.slice(0, MAX_PICKS), [fallbackTracks]);
 
   if (track) {
-    // No tap-to-open: the full-screen player is archived for now and comes
-    // back as the card's press action when the page is rebuilt
-    // (archive/player.tsx). Play/pause still drives transport.
     return (
       <LiveHero
         track={track}
@@ -65,6 +63,7 @@ export function HeroCard({ fallbackTracks = [] }: HeroCardProps) {
         phase={phase}
         currentTime={currentTime}
         duration={duration}
+        onOpen={() => router.push('/player')}
         onToggle={() => {
           haptics.medium();
           togglePlay();
@@ -92,6 +91,7 @@ function LiveHero({
   phase,
   currentTime,
   duration,
+  onOpen,
   onToggle,
 }: {
   track: Track;
@@ -99,6 +99,7 @@ function LiveHero({
   phase: PlayerPhase;
   currentTime: number;
   duration: number;
+  onOpen: () => void;
   onToggle: () => void;
 }) {
   const progress = useSharedValue(0);
@@ -116,6 +117,7 @@ function LiveHero({
       live
       playing={playing}
       loading={phase === 'loading'}
+      onPress={onOpen}
       onToggle={onToggle}
       progress={duration > 0 ? progress : undefined}
     />
@@ -133,6 +135,7 @@ function PickCarousel({
   const { width: windowWidth } = useWindowDimensions();
   const [width, setWidth] = useState(0);
   const [index, setIndex] = useState(0);
+  const listRef = useRef<FlatList<Track>>(null);
 
   // Fall back to the screen width until onLayout reports the exact card width.
   const pageWidth = width || Math.max(windowWidth - spacing.lg * 2, 1);
@@ -148,9 +151,17 @@ function PickCarousel({
     haptics.light();
   };
 
+  const goToPick = (next: number) => {
+    if (next === index) return;
+    listRef.current?.scrollToOffset({ offset: pageWidth * next, animated: true });
+    setIndex(next);
+    haptics.light();
+  };
+
   return (
     <View onLayout={(event) => onLayout(event.nativeEvent.layout.width)}>
       <FlatList
+        ref={listRef}
         data={tracks}
         horizontal
         pagingEnabled
@@ -168,13 +179,15 @@ function PickCarousel({
           index: itemIndex,
         })}
         onMomentumScrollEnd={onMomentumEnd}
-        renderItem={({ item }) => (
+        renderItem={({ item, index: itemIndex }) => (
           <View style={{ width: pageWidth }}>
             <HeroCardView
               track={item}
               live={false}
               playing={false}
               loading={false}
+              slideIndex={itemIndex}
+              slideCount={tracks.length}
               onPress={() => onPlay(item)}
               onToggle={() => onPlay(item)}
             />
@@ -183,16 +196,23 @@ function PickCarousel({
       />
 
       {tracks.length > 1 && (
-        <View
-          style={styles.dots}
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants">
-          {tracks.map((track, dotIndex) => (
-            <View
-              key={`${track.source}:${track.id}`}
-              style={[styles.dot, dotIndex === index && styles.dotActive]}
-            />
-          ))}
+        <View style={styles.dots} accessibilityRole="tablist">
+          {tracks.map((track, dotIndex) => {
+            const active = dotIndex === index;
+            return (
+              <PressableScale
+                key={`${track.source}:${track.id}`}
+                onPress={() => goToPick(dotIndex)}
+                hitSlop={spacing.sm}
+                style={styles.dotButton}
+                accessibilityRole="tab"
+                accessibilityLabel={`Today's pick ${dotIndex + 1} of ${tracks.length}`}
+                accessibilityState={{ selected: active }}
+                haptic={false}>
+                <View style={[styles.dot, active && styles.dotActive]} />
+              </PressableScale>
+            );
+          })}
         </View>
       )}
     </View>
@@ -207,6 +227,8 @@ function HeroCardView({
   onPress,
   onToggle,
   progress,
+  slideIndex,
+  slideCount,
 }: {
   track: Track;
   live: boolean;
@@ -215,6 +237,9 @@ function HeroCardView({
   onPress?: () => void;
   onToggle: () => void;
   progress?: SharedValue<number>;
+  /** 0-based position when this card is one page of the picks carousel. */
+  slideIndex?: number;
+  slideCount?: number;
 }) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
@@ -224,19 +249,19 @@ function HeroCardView({
   return (
     <PressableScale
       onPress={onPress}
-      // The full-screen player is archived for now (archive/player.tsx), so
-      // the live hero renders without an open action. `disabled` skips the
-      // whole press affordance instead of a dead tap that only squishes.
       disabled={!onPress}
       style={styles.card}
       accessibilityRole={onPress ? 'button' : undefined}
       accessibilityLabel={
         live
-          ? onPress
-            ? `Open player — ${track.title} by ${track.artist}`
-            : `${track.title} by ${track.artist}`
-          : `Play today's pick — ${track.title} by ${track.artist}`
-      }>
+          ? `Open player — ${track.title} by ${track.artist}`
+          : `Play today's pick${
+              slideIndex !== undefined && slideCount
+                ? ` ${slideIndex + 1} of ${slideCount}`
+                : ''
+            } — ${track.title} by ${track.artist}`
+      }
+      accessibilityHint={onPress ? (live ? 'Opens the full player' : 'Starts playback') : undefined}>
       {artwork ? (
         <Image
           source={{ uri: artwork }}
@@ -277,7 +302,7 @@ function HeroCardView({
         <PressableScale
           onPress={onToggle}
           // The card itself is pressable. Without this the web click bubbles
-          // and the play button also opens the player.
+          // and the play button also opens the queue.
           onPressIn={(event) => event.stopPropagation()}
           haptic={false}
           hitSlop={8}
@@ -285,7 +310,7 @@ function HeroCardView({
           accessibilityRole="button"
           accessibilityLabel={live ? (playing ? 'Pause' : 'Play') : `Play ${track.title}`}>
           {loading ? (
-            <ActivityIndicator size="small" color={tc.accentInk} />
+            <ActivityIndicator size="small" color={tc.onAccent} />
           ) : (
             <SymbolView
               name={
@@ -294,7 +319,7 @@ function HeroCardView({
                   : { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }
               }
               size={22}
-              tintColor={tc.accentInk}
+              tintColor={tc.onAccent}
             />
           )}
         </PressableScale>
@@ -323,7 +348,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     height: HERO_HEIGHT,
     borderRadius: radius.lg,
     overflow: 'hidden',
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface2,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     justifyContent: 'flex-end',
@@ -342,7 +367,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: radius.pill,
-    backgroundColor: c.glassStrong,
+    backgroundColor: c.surface3,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -370,8 +395,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     textShadowRadius: 8,
   },
   artist: {
-    ...type.bodySm,
-    fontFamily: fonts.bodyMedium,
+    ...type.bodyMedium,
     color: c.textSecondary,
     textShadowColor: c.scrim,
     textShadowOffset: { width: 0, height: 1 },
@@ -402,8 +426,13 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    marginTop: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  dotButton: {
+    width: 24,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   dot: {
     width: 6,

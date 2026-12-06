@@ -301,7 +301,7 @@ export function DocxPreview({
 
     return (
       <View style={styles.tableSection}>
-        <ScrollView horizontal showsHorizontalScrollIndicator>
+        <ScrollView horizontal showsHorizontalScrollIndicator nestedScrollEnabled>
           <View style={[styles.table, { width: columns * cellWidth }]}>
             {block.rows.map((row, rowIndex) => {
               const isHeader = block.header && rowIndex === 0;
@@ -477,7 +477,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     borderColor: c.hairlineSoft,
   },
   tableHeaderCell: {
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface2,
   },
   tableCellText: {
     color: c.text,

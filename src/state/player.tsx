@@ -18,6 +18,7 @@ import {
 } from 'react';
 import { AppState } from 'react-native';
 
+import { getJioSaavnSuggestions } from '@/api/jiosaavn';
 import { resolveStreamUrl } from '@/api/stream';
 import type { Track } from '@/api/types';
 import { getYouTubeRelatedForTrack } from '@/api/youtube';
@@ -241,8 +242,9 @@ function mergeRelatedRecommendations(seed: Track, local: Track[], related: Track
  * no network, no shuffle.
  *
  * Deliberately excludes the all-time Top 50: playing one song must not dump
- * the user's entire most-played shelf into the queue. The YouTube related mix
- * supplies the discovery tail instead.
+ * the user's entire most-played shelf into the queue. YouTube seeds swap in
+ * the YouTube related mix; JioSaavn seeds skip this list entirely and use
+ * JioSaavn's own song suggestions for the tail.
  */
 function buildRecommendations(seed: Track, favorites: Track[], history: Track[]): Track[] {
   const seen = new Set<string>([seed.id]);
@@ -365,12 +367,14 @@ export type PlayerSnapshot = {
 type PlayerActions = {
   /** Live snapshot for chat/tools; does not subscribe to transport state. */
   getState: () => PlayerSnapshot;
-  /** Fresh selection: starts the track and builds its queue. Every source
-   *  also loads the related mix unless `seedYouTube` is false. Pass
-   *  `withRecommendations: false` to queue only the tapped track (no local
-   *  recommendations, no related mix) — used by Home manual taps. Pass
-   *  `forceYouTubeRelated: true` to seed the YouTube suggestions even when
-   *  the autoplay preference is off — used when the Assistant starts a song. */
+  /** Fresh selection: starts the track and builds its queue. JioSaavn seeds
+   *  take their tail from JioSaavn's own song suggestions (using the seed's
+   *  id/title/language), not from local history; YouTube seeds keep the
+   *  related mix unless `seedYouTube` is false. Pass
+   *  `withRecommendations: false` to queue only the tapped track (no tail of
+   *  any kind) — used by Home manual taps. Pass `forceYouTubeRelated: true`
+   *  to seed the YouTube suggestions even when the autoplay preference is off
+   *  — used when the Assistant starts a song. */
   playTrack: (
     track: Track,
     opts?: {
@@ -1136,11 +1140,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   // Fresh selection: the order becomes [track, ...recommendations].
   // A lit shuffle shuffles the fresh recs too — the icon promises an order
-  // the list actually plays. Every source starts with local recs immediately,
-  // then swaps in the YouTube related mix when it arrives; JioSaavn rows are
-  // matched to the same YouTube recording first. A late response is ignored
+  // the list actually plays.
+  //
+  // JioSaavn seeds do NOT use local history/favorites: their tail is
+  // JioSaavn's own song suggestions, seeded with the song's id/title and the
+  // language extracted from that song. The queue starts as just the selected
+  // song and the suggestions are appended when they arrive. No fallback — if
+  // the request fails, the song stays alone.
+  //
+  // YouTube seeds keep the old flow: local recs immediately, then the related
+  // mix swaps in when it arrives. A late response of either kind is ignored
   // once the user has edited the queue, skipped, or picked another song.
-  // `seedYouTube: false` opts a caller out of the network mix.
+  // `seedYouTube: false` opts a caller out of the YouTube network mix.
   const playTrack = useCallback(
     (
       next: Track,
@@ -1151,7 +1162,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       },
     ) => {
       const withRecs = opts?.withRecommendations !== false;
-      const base = withRecs ? buildRecommendations(next, favorites, history) : [];
+      // A JioSaavn seed owns the tail; local history is deliberately skipped.
+      const jioSeed = next.source === 'jiosaavn' ? next : null;
+      const base =
+        withRecs && !jioSeed ? buildRecommendations(next, favorites, history) : [];
       const request = ++relatedTokenRef.current;
       queueTouchedRef.current = false;
       unshuffledRef.current = null;
@@ -1162,6 +1176,35 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setUpNext(recs);
       setUpNextIndex(0);
       startTrack(next);
+
+      if (jioSeed) {
+        if (!withRecs) return;
+        getJioSaavnSuggestions(jioSeed, MAX_RECS)
+          .then((suggestions) => {
+            if (request !== relatedTokenRef.current) return;
+            if (queueTouchedRef.current) return;
+            if (trackRef.current?.id !== next.id) return;
+            if (indexRef.current !== 0 || listRef.current[0]?.id !== next.id) return;
+            if (suggestions.length === 0) return;
+
+            const nextRecs =
+              shuffleRef.current && suggestions.length > 1
+                ? shuffleTracks(suggestions)
+                : suggestions;
+            if (shuffleRef.current && suggestions.length > 1) {
+              unshuffledRef.current = suggestions;
+            }
+            listRef.current = [next, ...nextRecs];
+            setOrder([next, ...nextRecs]);
+            setUpNext(nextRecs);
+            setUpNextIndex(0);
+          })
+          .catch(() => {
+            // No fallback by design: JioSaavn suggestions are the tail, so a
+            // failed request leaves the selected song alone in the queue.
+          });
+        return;
+      }
 
       if (!withRecs || opts?.seedYouTube === false) return;
       // The Assistant's plays always fill the queue from YouTube suggestions,

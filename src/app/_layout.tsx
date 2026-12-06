@@ -19,6 +19,7 @@ import {
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useReducedMotion } from 'react-native-reanimated';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { useEffect, useMemo, useState } from 'react';
 import { AppState, LogBox, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -62,7 +63,6 @@ const HIDDEN_BUBBLE_ROUTES = [
   '/setup',
   '/player',
   '/lyrics',
-  '/queue',
   '/file-viewer',
 ] as const;
 
@@ -128,12 +128,26 @@ export default function RootLayout() {
   });
   const hydrated = usePreferencesHydrated();
 
+  // Player state sits ABOVE the theme: auto mode derives the app palette from
+  // the current track's artwork, and a provider nested below the player could
+  // not read it. PlayStats/Favorites stay above Player for the same reason
+  // records and recommendations need them.
   // RootNav is THE child of ThemeProvider: `usePalette` reads context, and a
   // component above its own provider would only ever see the Aurora default.
   return (
-    <ThemeProvider>
-      <RootNav fontsLoaded={fontsLoaded} hydrated={hydrated} />
-    </ThemeProvider>
+    <PlayStatsProvider>
+      <FavoritesProvider>
+        <PlayerProvider>
+          <ThemeProvider>
+            {/* One provider for the whole app: sheets and the chat composer read
+                frame-synced IME height here instead of mounting their own listeners. */}
+            <KeyboardProvider preserveEdgeToEdge>
+              <RootNav fontsLoaded={fontsLoaded} hydrated={hydrated} />
+            </KeyboardProvider>
+          </ThemeProvider>
+        </PlayerProvider>
+      </FavoritesProvider>
+    </PlayStatsProvider>
   );
 }
 
@@ -166,24 +180,19 @@ function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
     [palette],
   );
   // The rest of the app honours the OS reduced-motion setting (sheets, splash,
-  // pressables, skeletons). Route options below resolve every screen through
-  // `motion`, so reduced motion collapses even the modal slide to the plain
-  // cross-fade instead of leaving a stock platform animation active.
+  // pressables, skeletons). Only the modal routes opt into custom motion;
+  // reduced motion collapses their rise to a plain cross-fade.
   const reduceMotion = useReducedMotion();
   const motion = (routeMotion: RouteMotion): RouteMotion =>
     reduceMotion ? 'fade' : routeMotion;
-  // THE page-to-page system: pages never swap or side-push. Every pushed
-  // route arrives as a full card that lifts over the page the user is
-  // already on, while that page stays mounted and painted beneath
-  // (`presentation: 'modal'`) — one sheet laid on another. Its dismissal is
-  // the same motion reversed, so entering and leaving share one gesture.
-  // `+not-found` joins the system with a cross-fade arrival instead of a lift.
-  // Standard push for hierarchy pages (settings, artist, playlist, etc.)
-  // Uses platform default: iOS push, Android fade/slide, web push
+  // Hierarchy pages (settings, artist, playlist, etc.) use the platform's stock
+  // push: a side-push on iOS, the native fade/slide on Android, a push on web.
+  // Back is the platform's own back action -- nothing here overrides it.
   const pushOptions = () => ({} as const);
 
-  // Modal sheet for genuine ephemeral surfaces (player, queue, lyrics, file-viewer)
-  // Rises from bottom with gesture dismissal
+  // Genuine ephemeral surfaces (player, queue, lyrics, file-viewer) rise from
+  // the bottom as modals. Back pops the stack, which dismisses the modal and
+  // reverses the same gesture on Android. Reduced motion becomes a crossfade.
   const sheetOptions = (fadeOnly = false) =>
     ({
       presentation: 'modal',
@@ -205,30 +214,18 @@ function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <NavThemeProvider value={navigationTheme}>
-        {/* One light status bar for the whole app — every route is dark. */}
+        {/* One light status bar for the whole app - every route is dark. */}
         <StatusBar style="light" />
-        {/*
-          PlayStatsProvider and FavoritesProvider sit above PlayerProvider on
-          purpose: the player records each play and ranks recommendations from
-          favorites/top tracks, and a provider nested inside it could not be
-          consumed by it.
-        */}
-        <PlayStatsProvider>
-          <FavoritesProvider>
-          <PlayerProvider>
-            <DownloadsProvider>
-              <SavedPlaylistsProvider>
-                <FileGroupsProvider>
-                <ToastProvider>
+        <DownloadsProvider>
+          <SavedPlaylistsProvider>
+            <FileGroupsProvider>
+              <ToastProvider>
                 <AnimatedSplashOverlay />
                 <IncomingFileHandler />
                 {/*
-                  One authored system for page-to-page motion: **stacked
-                  pages**. Every pushed route arrives as a card that lifts
-                  over the page the user is on — never a platform side-push
-                  that shoves the old page away. The page beneath stays
-                  mounted and painted, so a rise reads as one sheet laid on
-                  another, and its dismissal is that same move reversed.
+                  Two deliberate motions: hierarchy pages use the platform's
+                  own push/back, while the four ephemeral surfaces use a modal
+                  rise that back/gesture dismisses on Android.
                 */}
                 <Stack
                   screenOptions={{
@@ -270,13 +267,10 @@ function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
                     <NowPlayingBubble />
                   </View>
                 )}
-                </ToastProvider>
-                </FileGroupsProvider>
-              </SavedPlaylistsProvider>
-            </DownloadsProvider>
-          </PlayerProvider>
-          </FavoritesProvider>
-        </PlayStatsProvider>
+              </ToastProvider>
+            </FileGroupsProvider>
+          </SavedPlaylistsProvider>
+        </DownloadsProvider>
       </NavThemeProvider>
     </GestureHandlerRootView>
   );

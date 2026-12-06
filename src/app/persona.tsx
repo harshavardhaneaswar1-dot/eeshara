@@ -183,7 +183,7 @@ export default function PersonaScreen() {
                   <SymbolView
                     name={{ ios: 'checkmark', android: 'check', web: 'check' }}
                     size={18}
-                    tintColor={tc.accentInk}
+                    tintColor={tc.onAccent}
                   />
                 }
               />
@@ -235,7 +235,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     gap: spacing.md,
     padding: spacing.lg,
     borderRadius: radius.lg,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -263,7 +263,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   card: {
     borderRadius: radius.lg,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     padding: spacing.lg,
@@ -292,7 +292,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.md2,
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface2,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     color: c.text,

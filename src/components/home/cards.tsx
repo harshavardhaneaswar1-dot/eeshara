@@ -8,7 +8,7 @@ import type { Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PlayingIndicator } from '@/components/playing-indicator';
 import { PressableScale } from '@/components/pressable-scale';
-import { fonts, radius, shadow, spacing, type } from '@/constants/tokens';
+import { radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { thumbArtwork } from '@/utils/thumb-artwork';
 
@@ -18,29 +18,36 @@ type CardProps = {
   onPress: () => void;
 };
 
+/**
+ * One shelf card for songs, albums, and playlists.
+ *
+ * The artwork owns the border and clipping; the caption is a tight two-line
+ * block below it (title, then artist) so every shelf lines up regardless of
+ * title length. The now-playing chip floats in the artwork's top-right corner.
+ */
 function TrackCardImpl({ track, onPress }: { track: Track } & CardProps) {
   const styles = useThemedStyles(stylesFactory);
   return (
-    <View style={styles.square}>
-      <PressableScale
-        onPress={onPress}
-        style={styles.press}
-        accessibilityRole="button"
-        accessibilityLabel={`${track.title} by ${track.artist}`}>
-        <View style={styles.artWrap}>
-          <Art uri={track.artwork} style={styles.squareArt} />
-          <View style={styles.playingBadge} pointerEvents="none">
-            <PlayingIndicator trackId={track.id} size={22} />
-          </View>
+    <PressableScale
+      onPress={onPress}
+      style={styles.card}
+      accessibilityRole="button"
+      accessibilityLabel={`${track.title} by ${track.artist}`}>
+      <View style={styles.artFrame}>
+        <Art uri={track.artwork} style={styles.art} />
+        <View style={styles.playingBadge} pointerEvents="none">
+          <PlayingIndicator trackId={track.id} size={24} />
         </View>
-        <Text numberOfLines={2} style={styles.title}>
+      </View>
+      <View style={styles.textBlock}>
+        <Text numberOfLines={1} style={styles.title}>
           {track.title}
         </Text>
         <Text numberOfLines={1} style={styles.subtitle}>
           {track.artist}
         </Text>
-      </PressableScale>
-    </View>
+      </View>
+    </PressableScale>
   );
 }
 
@@ -57,19 +64,20 @@ export function MediaSquareCard({
   return (
     <PressableScale
       onPress={onPress}
-      style={[styles.square, { width }]}
+      style={[styles.card, { width }]}
       accessibilityRole="button"
       accessibilityLabel={`${item.title}, ${item.subtitle}`}>
-      <Art
-        uri={item.artwork}
-        style={[styles.squareArt, { width, height: width }]}
-      />
-      <Text numberOfLines={2} style={styles.title}>
-        {item.title}
-      </Text>
-      <Text numberOfLines={1} style={styles.subtitle}>
-        {item.subtitle}
-      </Text>
+      <View style={[styles.artFrame, { width, height: width }]}>
+        <Art uri={item.artwork} style={styles.art} />
+      </View>
+      <View style={styles.textBlock}>
+        <Text numberOfLines={1} style={styles.title}>
+          {item.title}
+        </Text>
+        <Text numberOfLines={1} style={styles.subtitle}>
+          {item.subtitle}
+        </Text>
+      </View>
     </PressableScale>
   );
 }
@@ -83,7 +91,7 @@ function Art({ uri, style }: { uri?: string; style: StyleProp<ViewStyle> }) {
       <View style={[style, styles.artFallback]}>
         <SymbolView
           name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
-          size={24}
+          size={26}
           tintColor={tc.textSecondary}
         />
       </View>
@@ -102,43 +110,37 @@ function Art({ uri, style }: { uri?: string; style: StyleProp<ViewStyle> }) {
 }
 
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
-  square: {
+  card: {
     width: SQUARE_CARD_WIDTH,
-    gap: 2,
+    gap: spacing.sm,
   },
-  press: {
-    width: SQUARE_CARD_WIDTH,
-    gap: 2,
-  },
-  squareArt: {
-    width: SQUARE_CARD_WIDTH,
-    height: SQUARE_CARD_WIDTH,
-    borderRadius: radius.lg,
-    backgroundColor: c.surfaceRaised,
+  artFrame: {
+    width: '100%',
+    aspectRatio: 1,
+    borderRadius: radius.md,
+    overflow: 'hidden',
+    backgroundColor: c.surface2,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
-    marginBottom: spacing.sm,
-    ...shadow.bubble,
   },
-  artWrap: {
-    position: 'relative',
+  art: {
+    width: '100%',
+    height: '100%',
   },
-  // Sits inside the artwork's lower-right corner: the wrapper also includes
-  // the art's 8 pt bottom margin, so the offset adds that margin back.
   playingBadge: {
     position: 'absolute',
-    right: 6,
-    bottom: spacing.sm + 6,
+    top: spacing.xs2,
+    right: spacing.xs2,
   },
   artFallback: {
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: c.hairline,
+  },
+  textBlock: {
+    gap: 1,
   },
   title: {
-    ...type.body,
-    fontFamily: fonts.bodyMedium,
+    ...type.bodyMedium,
     color: c.text,
   },
   subtitle: {

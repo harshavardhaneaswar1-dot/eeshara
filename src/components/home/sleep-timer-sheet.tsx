@@ -4,7 +4,7 @@ import { SymbolView } from 'expo-symbols';
 
 import { AnimatedSheet } from '@/components/animated-sheet';
 import { PressableScale } from '@/components/pressable-scale';
-import { fonts, radius, spacing, type } from '@/constants/tokens';
+import { control, radius, spacing, type } from '@/constants/tokens';
 import { useNow } from '@/hooks/use-now';
 import { usePlayerActions, usePlayerPrefs } from '@/state/player';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
@@ -155,17 +155,15 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     borderRadius: radius.sm,
     backgroundColor: c.accentSoft,
     borderWidth: 1,
-    borderColor: c.accent,
+    borderColor: c.accentBorder,
   },
   activeText: {
-    ...type.bodySm,
-    fontFamily: fonts.bodyMedium,
+    ...type.bodyMedium,
     color: c.accent,
     flex: 1,
   },
   link: {
-    ...type.bodySm,
-    fontFamily: fonts.bodySemiBold,
+    ...type.bodySemiBold,
     color: c.accent,
   },
   options: {
@@ -176,11 +174,11 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   option: {
     flexGrow: 1,
     minWidth: 72,
-    height: 44,
+    height: control.touch,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: radius.sm,
-    backgroundColor: c.surface,
+    borderRadius: radius.md2,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
@@ -188,8 +186,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     minWidth: 150,
   },
   optionText: {
-    ...type.body,
-    fontFamily: fonts.bodyMedium,
+    ...type.bodyMedium,
     color: c.text,
   },
   customRow: {
@@ -198,17 +195,17 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   input: {
     flex: 1,
-    height: 46,
-    borderRadius: radius.sm,
+    height: control.touch,
+    borderRadius: radius.md2,
     paddingHorizontal: spacing.md,
-    backgroundColor: c.glass,
+    backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     color: c.text,
     ...type.body,
   },
   setButton: {
-    height: 46,
+    height: control.touch,
     paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
     backgroundColor: c.accent,
@@ -219,8 +216,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     opacity: 0.4,
   },
   setLabel: {
-    ...type.bodySm,
-    fontFamily: fonts.bodySemiBold,
-    color: c.accentInk,
+    ...type.bodySemiBold,
+    color: c.onAccent,
   },
 });

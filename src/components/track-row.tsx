@@ -9,7 +9,8 @@ import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PlayingIndicator } from '@/components/playing-indicator';
 import { PressableScale } from '@/components/pressable-scale';
 import { TrackMenuButton, type MenuOption } from '@/components/track-menu-button';
-import { fonts, radius, spacing, type } from '@/constants/tokens';
+import { radius, spacing, type } from '@/constants/tokens';
+import { usePlayerTrack } from '@/state/player';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
@@ -44,6 +45,8 @@ function TrackRowImpl({
 }: TrackRowProps) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
+  const currentTrack = usePlayerTrack();
+  const isCurrent = currentTrack?.id === track.id;
   const isYoutube = track.source === 'youtube';
   const showMenu = Boolean(
     onPlayNext || onAddToQueue || onAddToPlaylist || onRemoveFromPlaylist || onRemoveDownload,
@@ -112,6 +115,7 @@ function TrackRowImpl({
         onPress={onPress}
         style={styles.row}
         accessibilityRole="button"
+        accessibilityState={{ selected: isCurrent }}
         accessibilityLabel={`${track.title} by ${track.artist}`}>
         <View style={styles.artWrap}>
           {artwork ? (
@@ -137,7 +141,7 @@ function TrackRowImpl({
           </View>
         </View>
         <View style={styles.meta}>
-          <Text numberOfLines={1} style={styles.title}>
+          <Text numberOfLines={1} style={[styles.title, isCurrent && styles.titleCurrent]}>
             {track.title}
           </Text>
           <Text numberOfLines={1} style={styles.artist}>
@@ -195,7 +199,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: radius.sm,
-    backgroundColor: c.surface,
+    backgroundColor: c.surface1,
   },
   artWrap: {
     width: 48,
@@ -218,9 +222,11 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     minWidth: 0,
   },
   title: {
-    ...type.body,
-    fontFamily: fonts.bodySemiBold,
+    ...type.bodySemiBold,
     color: c.text,
+  },
+  titleCurrent: {
+    color: c.accent,
   },
   artist: {
     ...type.bodySm,

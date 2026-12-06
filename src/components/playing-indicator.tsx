@@ -82,7 +82,7 @@ export function PlayingIndicator({ trackId, size = 20 }: PlayingIndicatorProps) 
   );
 }
 
-const BAR_HEIGHT_RATIO = 0.46;
+const BAR_HEIGHT_RATIO = 0.5;
 
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   chip: {
@@ -91,12 +91,14 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     gap: 2,
     paddingBottom: 5,
-    backgroundColor: c.glassStrong,
+    // Solid surface instead of a translucent wash: the chip sits on artwork,
+    // where a glass fill can disappear against bright or busy covers.
+    backgroundColor: c.surface3,
     borderWidth: 1,
-    borderColor: c.hairlineSoft,
+    borderColor: c.accentBorder,
   },
   bar: {
-    width: 2,
-    borderRadius: 1,
+    width: 2.5,
+    borderRadius: 2,
   },
 });

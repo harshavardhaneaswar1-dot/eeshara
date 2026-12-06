@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
-  Keyboard,
   Platform,
   StyleSheet,
   Text,
@@ -11,12 +10,20 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
+import { useKeyboardHandler } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { InlineReplyImages } from '@/components/chat/image-block';
 import { PressableScale } from '@/components/pressable-scale';
-import { fonts, radius, spacing, type } from '@/constants/tokens';
+import { control, radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
+
+const STARTER_PROMPTS = [
+  'Play something chill',
+  'Build me a workout playlist',
+  'What have I been playing lately?',
+] as const;
 
 export type ChatPanelAttachment = {
   uri: string;
@@ -37,8 +44,10 @@ export type ChatPanelMessage = {
 type ChatPanelProps = {
   messages: ChatPanelMessage[];
   onSend: (text: string) => void | Promise<void>;
+  /** Controlled composer text. Callers with voice input or reset flows own it. */
+  draft?: string;
+  onDraftChange?: (text: string) => void;
   loading?: boolean;
-  greeting?: string;
   /** Optional attachment button handler; when omitted, no attach button is shown. */
   onAttach?: () => void;
   /** Voice dictation mic button. */
@@ -60,7 +69,20 @@ function messageKey(message: ChatPanelMessage, index: number) {
   return message.id ?? `${message.role}-${index}-${message.text.slice(0, 24)}`;
 }
 
-function Bubble({
+/**
+ * Keyboard-controller reports the IME inset in screen coordinates. With the
+ * root provider's preserveEdgeToEdge, Android's height already accounts for the
+ * nav bar, so the composer lift is that height directly — adding the safe-area
+ * inset would double-count. On both platforms we restore the safe-area gutter
+ * once the keyboard closes.
+ */
+function keyboardPadding(height: number, isIOS: boolean, bottomInset: number) {
+  'worklet';
+  if (height <= 0) return Math.max(bottomInset, 8);
+  return isIOS ? height : Math.max(height, 8);
+}
+
+function BubbleImpl({
   message,
   isLast,
   canRetryLast,
@@ -159,11 +181,19 @@ function Bubble({
   );
 }
 
+/**
+ * Bubbles carry markdown, charts and images. Memoising them keeps a new message
+ * from re-serialising every visible reply above it — only the previous "last"
+ * bubble changes on append.
+ */
+const Bubble = memo(BubbleImpl);
+
 export function ChatPanel({
   messages,
   onSend,
+  draft: draftProp,
+  onDraftChange,
   loading = false,
-  greeting,
   onAttach,
   onMicPress,
   micActive = false,
@@ -178,69 +208,103 @@ export function ChatPanel({
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const insets = useSafeAreaInsets();
-  const [draft, setDraft] = useState('');
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [internalDraft, setInternalDraft] = useState('');
+  const draft = draftProp ?? internalDraft;
+  const updateDraft = onDraftChange ?? setInternalDraft;
   const listRef = useRef<FlatList<ChatPanelMessage>>(null);
   const atBottomRef = useRef(true);
+  const isIOS = Platform.OS === 'ios';
+  const bottomInset = insets.bottom;
+  const keyboardPad = useSharedValue(Math.max(bottomInset, 8));
+
+  useKeyboardHandler(
+    {
+      onStart: (e) => {
+        'worklet';
+        keyboardPad.value = withTiming(
+          keyboardPadding(e.height, isIOS, bottomInset),
+          { duration: e.duration, easing: Easing.out(Easing.quad) },
+        );
+      },
+      onMove: (e) => {
+        'worklet';
+        keyboardPad.value = keyboardPadding(e.height, isIOS, bottomInset);
+      },
+      onInteractive: (e) => {
+        'worklet';
+        keyboardPad.value = keyboardPadding(e.height, isIOS, bottomInset);
+      },
+      onEnd: (e) => {
+        'worklet';
+        keyboardPad.value = withTiming(
+          keyboardPadding(e.height, isIOS, bottomInset),
+          { duration: e.duration, easing: Easing.out(Easing.quad) },
+        );
+      },
+    },
+    [bottomInset, isIOS, keyboardPad],
+  );
+
+  const composerPadStyle = useAnimatedStyle(() => ({ paddingBottom: keyboardPad.value }));
 
   useEffect(() => {
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const show = Keyboard.addListener(showEvent, (e) => {
-      setKeyboardHeight(e.endCoordinates.height);
-    });
-    const hide = Keyboard.addListener(hideEvent, () => setKeyboardHeight(0));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
-
-  const data = messages.length > 0 ? messages : greeting ? [{ role: 'bot' as const, text: greeting }] : [];
-
-  useEffect(() => {
-    if (atBottomRef.current && data.length > 0) {
+    if (atBottomRef.current && messages.length > 0) {
       requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
     }
-  }, [data.length, loading]);
+  }, [messages.length, loading]);
 
   const handleSend = useCallback(() => {
     const text = draft.trim();
     if (!text || loading || disabled) return;
-    setDraft('');
+    updateDraft('');
     void onSend(text);
-  }, [draft, loading, disabled, onSend]);
+  }, [draft, loading, disabled, onSend, updateDraft]);
+
+  // Keep the callbacks Bubble receives stable. The assistant screen rebuilds
+  // these functions on every streamed token; without refs here, every visible
+  // bubble would re-render even though only the tail changed.
+  const copyRef = useRef(onCopyMessage);
+  const retryRef = useRef(onRetryLast);
+  useEffect(() => {
+    copyRef.current = onCopyMessage;
+    retryRef.current = onRetryLast;
+  }, [onCopyMessage, onRetryLast]);
+  const handleCopyMessage = useCallback((text: string) => {
+    void copyRef.current?.(text);
+  }, []);
+  const handleRetryLast = useCallback(() => {
+    retryRef.current?.();
+  }, []);
 
   const renderItem = useCallback(
     ({ item, index }: ListRenderItemInfo<ChatPanelMessage>) => (
       <Bubble
         message={item}
-        isLast={index === data.length - 1}
+        isLast={index === messages.length - 1}
         canRetryLast={canRetryLast}
-        onCopyMessage={onCopyMessage}
-        onRetryLast={onRetryLast}
+        onCopyMessage={onCopyMessage ? handleCopyMessage : undefined}
+        onRetryLast={onRetryLast ? handleRetryLast : undefined}
         tc={tc}
         styles={styles}
       />
     ),
-    [tc, styles, data.length, canRetryLast, onCopyMessage, onRetryLast],
+    [
+      tc,
+      styles,
+      messages.length,
+      canRetryLast,
+      onCopyMessage,
+      onRetryLast,
+      handleCopyMessage,
+      handleRetryLast,
+    ],
   );
-
-  // Push composer above keyboard. On Android with edge-to-edge the window
-  // sometimes doesn't resize enough, so include keyboard height but subtract
-  // the bottom inset to reduce double-counting when it does resize.
-  const composerBottomPad =
-    keyboardHeight > 0
-      ? Platform.OS === 'ios'
-        ? keyboardHeight
-        : Math.max(keyboardHeight - insets.bottom, 8)
-      : Math.max(insets.bottom, 8);
 
   return (
     <View style={styles.root}>
       <FlatList
         ref={listRef}
-        data={data}
+        data={messages}
         keyExtractor={messageKey}
         renderItem={renderItem}
         style={styles.list}
@@ -254,6 +318,38 @@ export function ChatPanel({
           atBottomRef.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 80;
         }}
         scrollEventThrottle={16}
+        ListEmptyComponent={
+          loading ? undefined : (
+            <View style={styles.emptyWrap}>
+              <View style={styles.emptyDisc}>
+                <SymbolView
+                  name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
+                  size={28}
+                  tintColor={tc.accent}
+                />
+              </View>
+              <Text style={styles.emptyTitle} accessibilityRole="header">
+                What do you want to hear?
+              </Text>
+              <Text style={styles.emptyBody}>
+                Ask for a song, a mood, a playlist, or anything about your library.
+              </Text>
+              <View style={styles.starterRow}>
+                {STARTER_PROMPTS.map((prompt) => (
+                  <PressableScale
+                    key={prompt}
+                    onPress={() => onSend(prompt)}
+                    disabled={disabled}
+                    style={styles.starterChip}
+                    accessibilityRole="button"
+                    accessibilityLabel={prompt}>
+                    <Text style={styles.starterText}>{prompt}</Text>
+                  </PressableScale>
+                ))}
+              </View>
+            </View>
+          )
+        }
         ListFooterComponent={
           loading ? (
             <View style={styles.loadingRow}>
@@ -268,12 +364,13 @@ export function ChatPanel({
 
       {footerTop}
 
-      <View style={[styles.composerWrap, { paddingBottom: composerBottomPad }]}>
+      <Animated.View style={[styles.composerWrap, composerPadStyle]}>
         <View style={styles.composerBox}>
           {onAttach ? (
             <PressableScale
               onPress={onAttach}
               haptic={false}
+              hitSlop={2}
               style={styles.innerBtn}
               accessibilityRole="button"
               accessibilityLabel="Attach file">
@@ -286,21 +383,22 @@ export function ChatPanel({
           ) : null}
           <TextInput
             value={draft}
-            onChangeText={setDraft}
+            onChangeText={updateDraft}
             placeholder={placeholder}
             placeholderTextColor={tc.textSecondary}
             style={styles.input}
             multiline
-            returnKeyType="send"
+            enterKeyHint="enter"
             blurOnSubmit={false}
-            onSubmitEditing={handleSend}
             editable={!disabled}
             accessibilityLabel="Message input"
+            accessibilityHint="Return adds a new line; use Send to send"
           />
           {draft.trim().length > 0 ? (
             <PressableScale
               onPress={handleSend}
               haptic={false}
+              hitSlop={2}
               disabled={loading || disabled}
               style={[styles.sendBtn, (loading || disabled) && styles.sendBtnOff]}
               accessibilityRole="button"
@@ -308,7 +406,7 @@ export function ChatPanel({
               <SymbolView
                 name={{ ios: 'arrow.up', android: 'arrow_upward', web: 'arrow_upward' }}
                 size={18}
-                tintColor={tc.accentInk}
+                tintColor={tc.onAccent}
               />
             </PressableScale>
           ) : (
@@ -317,13 +415,14 @@ export function ChatPanel({
                 <PressableScale
                   onPress={onMicPress}
                   haptic={false}
+                  hitSlop={2}
                   style={[styles.innerBtn, micActive && styles.iconBtnActive]}
                   accessibilityRole="button"
                   accessibilityLabel={micActive ? 'Stop voice input' : 'Start voice input'}>
                   <SymbolView
                     name={{ ios: micActive ? 'stop.fill' : 'mic.fill', android: micActive ? 'stop' : 'mic', web: micActive ? 'stop' : 'mic' }}
                     size={18}
-                    tintColor={micActive ? tc.accentInk : tc.textSecondary}
+                    tintColor={micActive ? tc.onAccent : tc.textSecondary}
                   />
                 </PressableScale>
               ) : null}
@@ -331,6 +430,7 @@ export function ChatPanel({
                 <PressableScale
                   onPress={onLivePress}
                   haptic={false}
+                  hitSlop={2}
                   style={styles.innerBtn}
                   accessibilityRole="button"
                   accessibilityLabel="Open Gemini Live talk">
@@ -344,7 +444,7 @@ export function ChatPanel({
             </>
           )}
         </View>
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -353,7 +453,63 @@ const stylesFactory = (c: ThemeColors) =>
   StyleSheet.create({
     root: { flex: 1 },
     list: { flex: 1 },
-    listContent: { paddingTop: spacing.md, paddingBottom: spacing.sm, gap: spacing.sm },
+    listContent: {
+      flexGrow: 1,
+      paddingTop: spacing.md,
+      paddingBottom: spacing.sm,
+      gap: spacing.sm,
+    },
+    emptyWrap: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.sm,
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.xxl,
+    },
+    emptyDisc: {
+      width: 64,
+      height: 64,
+      borderRadius: radius.pill,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.accentFaint,
+      borderWidth: 1,
+      borderColor: c.accentLine,
+      marginBottom: spacing.xs,
+    },
+    emptyTitle: {
+      ...type.title,
+      color: c.text,
+      textAlign: 'center',
+    },
+    emptyBody: {
+      ...type.bodySm,
+      color: c.textSecondary,
+      textAlign: 'center',
+      maxWidth: 300,
+    },
+    starterRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'center',
+      gap: spacing.sm,
+      marginTop: spacing.sm,
+    },
+    starterChip: {
+      minHeight: control.md,
+      justifyContent: 'center',
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.xs,
+      borderRadius: radius.pill,
+      backgroundColor: c.surface1,
+      borderWidth: 1,
+      borderColor: c.hairlineSoft,
+    },
+    starterText: {
+      ...type.bodySm,
+      color: c.text,
+    },
     msgRow: { paddingHorizontal: spacing.md, flexDirection: 'row', justifyContent: 'flex-start' },
     msgRowUser: { justifyContent: 'flex-end' },
     msgRowBot: { paddingHorizontal: 0 },
@@ -387,7 +543,7 @@ const stylesFactory = (c: ThemeColors) =>
       borderRadius: radius.md,
       borderWidth: 1,
       borderColor: c.hairlineSoft,
-      backgroundColor: c.surfaceRaised,
+      backgroundColor: c.surface2,
     },
     fileChip: {
       flexDirection: 'row',
@@ -396,7 +552,7 @@ const stylesFactory = (c: ThemeColors) =>
       paddingHorizontal: spacing.sm,
       paddingVertical: 6,
       borderRadius: radius.md,
-      backgroundColor: c.glassStrong,
+      backgroundColor: c.surface3,
     },
     fileChipText: { ...type.bodySm, color: c.textSecondary, flex: 1 },
     loadingRow: {
@@ -411,8 +567,10 @@ const stylesFactory = (c: ThemeColors) =>
     loadingText: { ...type.bodySm, color: c.textSecondary, marginLeft: spacing.xs },
     composerWrap: {
       backgroundColor: c.bg,
-      paddingHorizontal: 0,
+      paddingHorizontal: spacing.md,
       paddingTop: spacing.sm,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: c.hairlineSoft,
     },
     composerBox: {
       flexDirection: 'row',
@@ -420,15 +578,15 @@ const stylesFactory = (c: ThemeColors) =>
       gap: spacing.xs,
       paddingHorizontal: spacing.xs,
       paddingVertical: spacing.xs,
-      borderRadius: 24,
-      backgroundColor: c.surface,
+      borderRadius: radius.lg,
+      backgroundColor: c.surface1,
       borderWidth: 1,
       borderColor: c.hairlineSoft,
     },
     innerBtn: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
+      width: 40,
+      height: 40,
+      borderRadius: radius.pill,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -438,18 +596,17 @@ const stylesFactory = (c: ThemeColors) =>
     },
     input: {
       flex: 1,
-      minHeight: 36,
+      minHeight: 40,
       maxHeight: 120,
       paddingHorizontal: spacing.sm,
-      paddingVertical: 8,
+      paddingVertical: spacing.sm,
       color: c.text,
-      fontFamily: fonts.body,
-      fontSize: 16,
+      ...type.bodyLg,
     },
     sendBtn: {
       width: 40,
       height: 40,
-      borderRadius: 20,
+      borderRadius: radius.pill,
       alignItems: 'center',
       justifyContent: 'center',
       backgroundColor: c.accent,

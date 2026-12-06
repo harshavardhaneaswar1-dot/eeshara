@@ -100,13 +100,13 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     width: SQUARE_CARD_WIDTH,
     height: SQUARE_CARD_WIDTH,
     borderRadius: radius.md,
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface2,
     marginBottom: spacing.sm,
   },
   line: {
     height: 10,
     borderRadius: 5,
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface2,
   },
   lineShort: {
     width: '60%',
@@ -121,7 +121,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: radius.sm,
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface2,
   },
   skeletonMeta: {
     flex: 1,
@@ -143,7 +143,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   gridArt: {
     aspectRatio: 1,
     borderRadius: radius.md,
-    backgroundColor: c.surfaceRaised,
+    backgroundColor: c.surface2,
     marginBottom: spacing.sm,
   },
   sweepBand: {
