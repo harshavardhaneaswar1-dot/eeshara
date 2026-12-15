@@ -2,15 +2,14 @@ import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useState } from 'react';
 import {
-    ActivityIndicator,
-    KeyboardAvoidingView,
-    Platform,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
+  ActivityIndicator,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
+import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EmptyBlock } from '@/components/home/empty-block';
@@ -105,10 +104,8 @@ export default function PersonaScreen() {
             />
           </View>
         ) : (
-          <KeyboardAvoidingView
-            style={styles.flex}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-            <ScrollView
+                      <KeyboardStickyView style={styles.flexOffset}>
+              <ScrollView
               contentContainerStyle={[
                 styles.content,
                 { paddingBottom: spacing.xxl + bottomInset },
@@ -197,7 +194,7 @@ export default function PersonaScreen() {
                 }}
               />
             </ScrollView>
-          </KeyboardAvoidingView>
+          </KeyboardStickyView>
         )}
       </SafeAreaView>
     </View>
@@ -214,6 +211,10 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   flex: {
     flex: 1,
+  },
+  flexOffset: {
+    flex: 1,
+    paddingBottom: spacing.md,
   },
   centered: {
     flex: 1,

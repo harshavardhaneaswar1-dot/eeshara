@@ -1,14 +1,13 @@
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EmptyBlock } from '@/components/home/empty-block';
@@ -182,9 +181,7 @@ const styles = useThemedStyles(stylesFactory);
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <ScreenHeader title="Memory" backLabel="Back" />
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardStickyView style={styles.flexOffset}>
         <ScrollView
           contentContainerStyle={[styles.content, { paddingBottom: spacing.xxl + bottomInset }]}
           keyboardShouldPersistTaps="handled"
@@ -348,7 +345,7 @@ const styles = useThemedStyles(stylesFactory);
             );
           })}
         </ScrollView>
-      </KeyboardAvoidingView>
+            </KeyboardStickyView>
     </SafeAreaView>
   );
 }
@@ -377,6 +374,10 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   flex: {
     flex: 1,
+  },
+  flexOffset: {
+    flex: 1,
+    paddingBottom: spacing.md,
   },
   content: {
     paddingHorizontal: spacing.lg,

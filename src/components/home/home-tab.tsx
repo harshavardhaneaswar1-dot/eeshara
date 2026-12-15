@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { memo, useCallback, useMemo, type ReactNode } from 'react';
+import { memo, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import {
   FlatList,
   RefreshControl,
@@ -27,6 +27,7 @@ import { getYouTubePlaylist } from '@/api/youtube';
 import type { Track } from '@/api/types';
 import { PressableScale } from '@/components/pressable-scale';
 import { useToast } from '@/components/toast';
+import { BackToTopButton, useBackToTop } from '@/components/ui';
 import { useAllTrendingSongs } from '@/hooks/use-all-trending';
 import { useLanguageTrendingSongs } from '@/hooks/use-language-trending';
 import type { MoodCard } from '@/hooks/use-mood-playlists';
@@ -115,6 +116,8 @@ function HomeTabImpl({ language }: HomeTabProps) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const reduceMotion = useReducedMotion();
+  const listRef = useRef<FlatList<HomeSection>>(null);
+  const backToTop = useBackToTop();
   // Home's busiest screen: it renders up to ten shelves. Reading only the action
   // and queue slices keeps the 1 Hz transport tick from re-rendering every card.
   const player = usePlayerActions();
@@ -536,9 +539,13 @@ function HomeTabImpl({ language }: HomeTabProps) {
   );
 
   return (
-    <FlatList
-      data={sections}
-      keyExtractor={(item) => item.key}
+    <View style={styles.root}>
+      <FlatList
+        ref={listRef}
+        data={sections}
+        onScroll={backToTop.onScroll}
+        scrollEventThrottle={16}
+        keyExtractor={(item) => item.key}
       renderItem={renderSection}
       style={styles.scroll}
       contentContainerStyle={styles.content}
@@ -587,7 +594,13 @@ function HomeTabImpl({ language }: HomeTabProps) {
           colors={[tc.accent]}
         />
       }
-    />
+      />
+      <BackToTopButton
+        visible={backToTop.visible}
+        onPress={() => listRef.current?.scrollToOffset({ offset: 0, animated: true })}
+        bottom={layout.miniPlayer + spacing.md}
+      />
+    </View>
   );
 }
 
@@ -596,6 +609,9 @@ function HomeTabImpl({ language }: HomeTabProps) {
 export const HomeTab = memo(HomeTabImpl);
 
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
+  root: {
+    flex: 1,
+  },
   scroll: {
     flex: 1,
   },

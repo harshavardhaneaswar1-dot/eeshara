@@ -2,15 +2,8 @@ import { getLocales } from 'expo-localization';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -144,10 +137,7 @@ export default function SetupScreen() {
       <SoftGlow style={styles.glowB} duration={19_000} intensity={0.16} />
 
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-        <KeyboardAvoidingView
-          style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
+        <KeyboardStickyView style={styles.flexOffset}>
           <ScrollView
             contentContainerStyle={[styles.scroll, { paddingBottom: spacing.xxl + bottomInset }]}
             keyboardShouldPersistTaps="handled"
@@ -239,25 +229,30 @@ export default function SetupScreen() {
               </View>
             </Animated.View>
 
-            <Animated.View style={[styles.actions, actionsStyle]}>
-              <Button
-                label={saving ? 'Starting…' : 'Start listening'}
-                size="lg"
-                fullWidth
-                loading={saving}
-                disabled={!canContinue}
-                onPress={onContinue}
-                accessibilityHint="Saves your name, language and region, then opens Home"
-                style={styles.cta}
-              />
-              {saveError ? (
-                <Text style={styles.saveError} accessibilityLiveRegion="polite">
-                  Couldn&apos;t save your profile. Please try again.
-                </Text>
-              ) : null}
-            </Animated.View>
           </ScrollView>
-        </KeyboardAvoidingView>
+
+          {/* Anchored action bar: the primary CTA never scrolls out of reach,
+              so it stays tappable while the language/region grid is browsed.
+              It lives inside KeyboardStickyView so it rises with the keyboard
+              instead of being hidden under it. */}
+          <Animated.View style={[styles.actions, actionsStyle]}>
+            <Button
+              label={saving ? 'Starting…' : 'Start listening'}
+              size="lg"
+              fullWidth
+              loading={saving}
+              disabled={!canContinue}
+              onPress={onContinue}
+              accessibilityHint="Saves your name, language and region, then opens Home"
+              style={styles.cta}
+            />
+            {saveError ? (
+              <Text style={styles.saveError} accessibilityLiveRegion="polite">
+                Couldn&apos;t save your profile. Please try again.
+              </Text>
+            ) : null}
+          </Animated.View>
+      </KeyboardStickyView>
       </SafeAreaView>
     </View>
   );
@@ -290,6 +285,10 @@ const stylesFactory = (c: ThemeColors) =>
   },
   scroll: {
     flexGrow: 1,
+  },
+  flexOffset: {
+    flex: 1,
+    paddingBottom: spacing.md,
   },
   header: {
     flexDirection: 'row',
@@ -327,6 +326,7 @@ const stylesFactory = (c: ThemeColors) =>
     flexGrow: 1,
     paddingHorizontal: spacing.xl,
     marginTop: spacing.xxl,
+    marginBottom: spacing.xl,
   },
   label: {
     ...type.bodySemiBold,
@@ -386,8 +386,11 @@ const stylesFactory = (c: ThemeColors) =>
   actions: {
     alignItems: 'center',
     paddingHorizontal: spacing.xl,
-    paddingTop: spacing.xxl,
+    paddingTop: spacing.md,
     paddingBottom: spacing.lg,
+    backgroundColor: c.bg,
+    borderTopWidth: 1,
+    borderTopColor: c.hairlineSoft,
   },
   cta: {
     maxWidth: 420,

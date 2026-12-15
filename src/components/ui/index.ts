@@ -5,6 +5,7 @@
  * local to this folder.
  */
 export { AppText, type TextTone, type TextVariant } from './text';
+export { BackToTopButton, useBackToTop } from './back-to-top';
 export { Button, type ButtonSize, type ButtonVariant } from './button';
 export { Chip } from './chip';
 export { IconButton } from './icon-button';

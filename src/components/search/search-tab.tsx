@@ -1,5 +1,5 @@
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -21,7 +21,7 @@ import { PressableScale } from '@/components/pressable-scale';
 import { TabScreen } from '@/components/tabs/tab-screen';
 import { TrackRow } from '@/components/track-row';
 import { useToast } from '@/components/toast';
-import { Chip, SearchField } from '@/components/ui';
+import { BackToTopButton, Chip, SearchField, useBackToTop } from '@/components/ui';
 import { control, layout, motion, radius, spacing, type } from '@/constants/tokens';
 import { useTrackSearch, type SearchSource } from '@/hooks/use-track-search';
 import { usePlayerActions } from '@/state/player';
@@ -59,6 +59,8 @@ export function SearchTab() {
   const styles = useThemedStyles(stylesFactory);
   const [pickerTrack, setPickerTrack] = useState<Track | null>(null);
   const [trendingTerms, setTrendingTerms] = useState<string[]>([]);
+  const resultsRef = useRef<FlatList<Track>>(null);
+  const backToTop = useBackToTop();
   const reduceMotion = useReducedMotion();
   const enter = reduceMotion ? undefined : FadeInDown.duration(motion.entrance);
   const enterStaggered = (index: number) =>
@@ -325,7 +327,10 @@ export function SearchTab() {
     return (
       <View style={styles.resultsWrap}>
         <FlatList
+          ref={resultsRef}
           data={search.tracks}
+          onScroll={backToTop.onScroll}
+          scrollEventThrottle={16}
           keyExtractor={(item) => item.id}
           renderItem={({ item }: { item: Track }) => (
             // NOTE: no `entering` animation on these rows — inside a virtualized
@@ -382,6 +387,11 @@ export function SearchTab() {
               </PressableScale>
             ) : undefined
           }
+        />
+        <BackToTopButton
+          visible={backToTop.visible}
+          onPress={() => resultsRef.current?.scrollToOffset({ offset: 0, animated: true })}
+          bottom={layout.miniPlayer + spacing.md}
         />
       </View>
     );
