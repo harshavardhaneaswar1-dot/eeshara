@@ -3,12 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { searchTracksPage } from '@/api/jiosaavn';
 import { fetchSuggestions } from '@/api/suggest';
 import type { Track } from '@/api/types';
-import {
-  getYouTubeStats,
-  searchYouTubePaged,
-  type YouTubeSearchCursor,
-  type YouTubeStats,
-} from '@/api/youtube';
+import { searchYouTubePaged, type YouTubeSearchCursor } from '@/api/youtube';
 import {
   addSearchHistory,
   clearSearchHistory,
@@ -65,8 +60,6 @@ export type SearchOutcome = {
   error: string | null;
   /** Where the next "load more" starts; null for an empty or failed result. */
   page: SearchPageState | null;
-  /** True once load-more extended the list — the stats pass must not re-rank. */
-  appended?: boolean;
 };
 
 /** 1:1 alternation: jio[0], yt[0], jio[1], yt[1]… the exhausted side's tail appends. */
@@ -102,8 +95,8 @@ function enqueueHistoryWrite<T>(write: () => Promise<T>): Promise<T> {
 /**
  * Text/language rules per source: JioSaavn rows are ordered by title match
  * with the preferred language breaking ties (rankJiosaavnRows); YouTube rows
- * keep raw views order here and are re-sorted by likes/views/date later in
- * the background stats pass. Combine ranks only its JioSaavn half.
+ * are ordered by fuzzy title match against the query (rankYouTubeRows).
+ * Combine ranks each half independently and interleaves them.
  *
  * The preference is read from the query itself when it names a language
  * ("kalyani song in hindi" → Hindi); with no language word it is the saved
@@ -145,12 +138,12 @@ export async function runSearch(query: string, source: SearchSource): Promise<Se
   }
 
   if (source === 'youtube') {
-    const { value } = await youtubeFetch;
+    const { value, query: used } = await youtubeFetch;
     return {
       query,
       source,
       error: null,
-      tracks: value.tracks,
+      tracks: rankYouTubeRows(value.tracks, used),
       page: { jiosaavn: null, youtube: { cursor: value.next } },
     };
   }
@@ -187,12 +180,13 @@ export async function runSearch(query: string, source: SearchSource): Promise<Se
   const rankedJiosaavn = jiosaavn
     ? rankJiosaavnRows(jiosaavn.value.tracks, jiosaavn.query, pref)
     : [];
+  const rankedYouTube = youtube ? rankYouTubeRows(youtubeRows, youtube.query) : [];
 
   return {
     query,
     source,
     error: null,
-    tracks: alternate(rankedJiosaavn.slice(0, PAGE_SIZE), youtubeRows),
+    tracks: alternate(rankedJiosaavn.slice(0, PAGE_SIZE), rankedYouTube),
     page: {
       jiosaavn: jiosaavn
         ? {
@@ -270,28 +264,7 @@ async function extendYouTube(
 ): Promise<{ tracks: Track[]; state: YouTubePageState | null }> {
   if (!state?.cursor) return { tracks: [], state };
   const batch = await searchYouTubePaged(query, state.cursor, PAGE_SIZE);
-  return { tracks: batch.tracks, state: { cursor: batch.next } };
-}
-
-/** Only the visible head of the YouTube list gets the per-video stats pass. */
-const YT_STATS_TOP = 15;
-const YT_STATS_BATCH = 8;
-
-/**
- * Likes + publish date need one `player` call per video (the search response
- * carries neither), so the pass is batched and every failure is swallowed —
- * a video without stats simply ranks as statless. Cached 30 min upstream.
- */
-async function fetchStatsMap(videoIds: string[]): Promise<Record<string, YouTubeStats>> {
-  const map: Record<string, YouTubeStats> = {};
-  for (let i = 0; i < videoIds.length; i += YT_STATS_BATCH) {
-    const batch = videoIds.slice(i, i + YT_STATS_BATCH);
-    const results = await Promise.allSettled(batch.map((id) => getYouTubeStats(id)));
-    results.forEach((result, index) => {
-      if (result.status === 'fulfilled') map[batch[index]] = result.value;
-    });
-  }
-  return map;
+  return { tracks: rankYouTubeRows(batch.tracks, query), state: { cursor: batch.next } };
 }
 
 export function useTrackSearch() {
@@ -310,7 +283,6 @@ export function useTrackSearch() {
   const [moreError, setMoreError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const seqRef = useRef(0);
-  const rankedRef = useRef<SearchOutcome | null>(null);
   const loadingMoreRef = useRef(false);
   // Suggestions are tagged with the query that produced them — a chip list
   // fetched for "kes" must never render under "kesh" while the new fetch is
@@ -516,10 +488,7 @@ export function useTrackSearch() {
       const tracks = capped ? merged.slice(0, MAX_RESULTS) : merged;
 
       const page: SearchPageState = { jiosaavn: jiosaavn.state, youtube: youtube.state };
-      const next: SearchOutcome = { ...current, tracks, page, appended: true };
-      // Claim the outcome before React renders it so an in-flight stats pass
-      // started from the initial page can't overwrite the extended list.
-      rankedRef.current = next;
+      const next: SearchOutcome = { ...current, tracks, page };
       setOutcome(next);
       setHasMore(appended.length > 0 && !capped && hasMorePages(page, tracks.length));
     } catch (err) {
@@ -552,41 +521,6 @@ export function useTrackSearch() {
         ? 'error'
         : 'success'
       : 'loading';
-
-  // Background YouTube re-rank: results are already visible in views-order;
-  // once stats land the YT half re-sorts by likes/views/date exactly once per
-  // settled outcome. JioSaavn rows never move — the combined list is rebuilt
-  // by re-interleaving the untouched Jio side with the ranked YT side. Any
-  // failure leaves the views-order list as-is.
-  useEffect(() => {
-    if (!settled || !outcome || outcome.error !== null || outcome.appended) return;
-    if (rankedRef.current === outcome) return;
-    const ytRows = outcome.tracks.filter((t): t is Extract<Track, { source: 'youtube' }> => t.source === 'youtube');
-    if (ytRows.length === 0) {
-      rankedRef.current = outcome;
-      return;
-    }
-    rankedRef.current = outcome;
-    const outcomeAtStart = outcome;
-    let cancelled = false;
-
-    fetchStatsMap(ytRows.slice(0, YT_STATS_TOP).map((row) => row.videoId)).then((statsById) => {
-      if (cancelled || rankedRef.current !== outcomeAtStart) return;
-      const rankedYt = rankYouTubeRows(ytRows, statsById);
-      const unchanged = rankedYt.every((row, i) => row === ytRows[i]);
-      if (unchanged) return;
-      const rest = outcomeAtStart.tracks.filter((row) => row.source !== 'youtube');
-      const tracks =
-        outcomeAtStart.source === 'youtube' ? rankedYt : alternate(rest, rankedYt);
-      const next = { ...outcomeAtStart, tracks };
-      rankedRef.current = next;
-      setOutcome(next);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [settled, outcome]);
 
   // What the last submission produced — JioSaavn rows already ordered by
   // rankJiosaavnRows (derivatives dropped, top artists first, native language
