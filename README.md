@@ -1,6 +1,17 @@
 # Eeshara
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Expo SDK 58](https://img.shields.io/badge/Expo-SDK%2058-000020.svg?logo=expo&logoColor=white)](https://expo.dev)
+[![React Native](https://img.shields.io/badge/React%20Native-0.88-61DAFB.svg?logo=react&logoColor=white)](https://reactnative.dev)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+
 An Expo (SDK 58) Android-first music and file app. Streams from two catalogues — JioSaavn and YouTube Music — with combined search, an up-next queue, favorites, saved playlists, a sleep timer, document viewing, and an AI assistant.
+
+<p align="center">
+  <img src="docs/screenshots/home.png" width="240" alt="Home feed with history, downloads and top songs" />
+  <img src="docs/screenshots/player.png" width="240" alt="Now playing screen with YouTube playback and queue" />
+  <img src="docs/screenshots/charts.png" width="240" alt="Top charts screen" />
+</p>
 
 ## Requirements
 
@@ -74,6 +85,8 @@ Path alias: `@/*` → `./src/*`.
 
 Both are undocumented public endpoints with no authentication and no user accounts. All app data (favorites, history, preferences) is stored on-device in AsyncStorage under `@music/*`.
 
+The app does not host or distribute any media; playback is streamed from those third-party services. This project is for educational and personal use, is not affiliated with JioSaavn or YouTube, and all music, artwork and trademarks belong to their respective owners.
+
 ## Search harnesses
 
 Ranking changes can be evaluated offline with the scripts in `scripts/`:
@@ -84,3 +97,9 @@ npx tsx scripts/search-compare.mts
 ```
 
 `tsx` is not a project dependency — install it first (`npm i -D tsx`) or run through `npx`.
+
+## License
+
+[MIT](LICENSE) © 2026 Harsha Vardhan.
+
+The license covers this project's source code only. It does not grant rights to any music, artwork or other media streamed from third-party services.
