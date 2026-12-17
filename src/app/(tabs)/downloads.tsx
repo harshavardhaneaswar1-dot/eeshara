@@ -376,7 +376,7 @@ export default function DownloadsRoute() {
       case 'android-only':
         return 'Torrent downloads are available on Android.';
       case 'android-version':
-        return 'Torrent downloads need Android 9 or newer.';
+        return 'Torrent downloads need Android 11 or newer.';
       case 'needs-rebuild':
         return 'Torrent downloads need a new app build that includes the downloader module.';
       default:

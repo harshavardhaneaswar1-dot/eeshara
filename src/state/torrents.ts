@@ -64,7 +64,9 @@ export type TorrentSupport = 'ready' | 'needs-rebuild' | 'android-only' | 'andro
 
 export function torrentSupport(): TorrentSupport {
   if (Platform.OS !== 'android') return 'android-only';
-  if (Number(Platform.Version) < 28) return 'android-version';
+  // API 30+ (Android 11) guarantees the public Download folder is reachable
+  // through MediaStore; older versions need the legacy storage path.
+  if (Number(Platform.Version) < 30) return 'android-version';
   if (!nativeModule) return 'needs-rebuild';
   return 'ready';
 }
