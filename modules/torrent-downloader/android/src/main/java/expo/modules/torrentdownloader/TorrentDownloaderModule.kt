@@ -115,9 +115,6 @@ class TorrentDownloaderModule : Module() {
     })
     sm.start()
     try { sm.startDht() } catch (_: Throwable) {}
-    try { sm.startLsd() } catch (_: Throwable) {}
-    try { sm.startUpnp() } catch (_: Throwable) {}
-    try { sm.startNatpmp() } catch (_: Throwable) {}
     session = sm
     ticker = executor.scheduleAtFixedRate({
       try { tick() } catch (_: Throwable) {}
@@ -150,7 +147,23 @@ class TorrentDownloaderModule : Module() {
     exported[id] = ConcurrentHashMap()
 
     try {
-      sm.download(magnet, saveDir)
+      executor.execute {
+        try {
+          val data: ByteArray? = sm.fetchMagnet(magnet, 30)
+          if (data == null) {
+            val t = tasks[id]
+            if (t != null) { t.state = "error"; t.error = "Could not fetch magnet metadata" }
+            emitSnapshot(force = true)
+            return@execute
+          }
+          val ti = TorrentInfo.bdecode(data)
+          sm.download(ti, saveDir)
+        } catch (e: Throwable) {
+          val t = tasks[id]
+          if (t != null) { t.state = "error"; t.error = e.message ?: "Could not start download" }
+          emitSnapshot(force = true)
+        }
+      }
     } catch (e: Throwable) {
       tasks.remove(id)
       throw CodedException("ADD_FAILED", e.message ?: "Could not start download", e)
@@ -208,7 +221,7 @@ class TorrentDownloaderModule : Module() {
   }
 
   private fun bindHandle(handle: TorrentHandle) {
-    val infoHash = try { handle.infoHash().toString() } catch (_: Throwable) { null }
+    val infoHash: String? = try { handle.infoHash().toString() } catch (_: Throwable) { null }
     val name = safeName(handle)
     val match = tasks.values.firstOrNull { t ->
       t.infoHash == infoHash || (t.infoHash == null && (t.name == name || t.state == "metadata"))
@@ -220,13 +233,13 @@ class TorrentDownloaderModule : Module() {
   }
 
   private fun taskFor(handle: TorrentHandle): TaskState? {
-    val hash = try { handle.infoHash().toString() } catch (_: Throwable) { null }
+    val hash: String? = try { handle.infoHash().toString() } catch (_: Throwable) { null }
     return tasks.values.firstOrNull { it.infoHash == hash || it.handle === handle }
   }
 
   private fun safeName(handle: TorrentHandle): String {
     return try {
-      val n = handle.name()
+      val n: String? = handle.name()
       if (n.isNullOrBlank()) "Torrent" else n
     } catch (_: Throwable) {
       "Torrent"
@@ -235,7 +248,7 @@ class TorrentDownloaderModule : Module() {
 
   private fun mapState(handle: TorrentHandle): String {
     return try {
-      if (handle.isPaused) return "paused"
+      if ((handle.status().state().toString().lowercase().contains("paused"))) return "paused"
       val s = handle.status().state().name.lowercase(Locale.US)
       when {
         s.contains("seeding") || s.contains("finished") -> "finished"
@@ -313,7 +326,7 @@ class TorrentDownloaderModule : Module() {
   }
 
   private fun isFileDone(task: TaskState, file: FileState): Boolean {
-    if (task.exportedPath(file.index) != null) return true
+    if (task.fileExports[file.index] != null) return true
     val handle = task.handle ?: return false
     return try {
       val progress = handle.fileProgress()
