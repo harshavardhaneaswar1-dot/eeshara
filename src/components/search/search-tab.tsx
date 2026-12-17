@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -54,7 +55,7 @@ function isOfflineError(message: string | null): boolean {
   );
 }
 
-export function SearchTab() {
+export function SearchTab({ pushed = false }: { pushed?: boolean } = {}) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const [pickerTrack, setPickerTrack] = useState<Track | null>(null);
@@ -406,15 +407,36 @@ export function SearchTab() {
     visibleSuggestions.length === 0 &&
     !linkState;
 
+  const handleBack = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/home');
+  }, []);
+
   return (
     <>
       <TabScreen
+        showMiniPlayer={!pushed}
         header={
           <Animated.View style={styles.headerBlock} entering={enter}>
             <View style={styles.titleRow}>
-              <Text style={styles.title} accessibilityRole="header">
-                Search
-              </Text>
+              <View style={styles.titleLead}>
+                {pushed ? (
+                  <PressableScale
+                    onPress={handleBack}
+                    style={styles.backButton}
+                    accessibilityRole="button"
+                    accessibilityLabel="Back">
+                    <SymbolView
+                      name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
+                      size={20}
+                      tintColor={tc.text}
+                    />
+                  </PressableScale>
+                ) : null}
+                <Text style={styles.title} accessibilityRole="header">
+                  Search
+                </Text>
+              </View>
               <Text style={styles.titleCaption}>Songs, artists, albums</Text>
             </View>
             <SearchField
@@ -547,6 +569,22 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     alignItems: 'flex-end',
     justifyContent: 'space-between',
     gap: spacing.md,
+  },
+  titleLead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    minWidth: 0,
+  },
+  backButton: {
+    width: control.md,
+    height: control.md,
+    borderRadius: radius.pill,
+    backgroundColor: c.surface1,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   title: {
     ...type.display,

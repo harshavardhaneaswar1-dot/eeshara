@@ -1,0 +1,847 @@
+import * as Clipboard from 'expo-clipboard';
+import { SymbolView } from 'expo-symbols';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+
+import { EmptyBlock } from '@/components/home/empty-block';
+import { PressableScale } from '@/components/pressable-scale';
+import { TabScreen } from '@/components/tabs/tab-screen';
+import { control, layout, radius, spacing, type } from '@/constants/tokens';
+import { useThemedColors, useThemedStyles, type ThemeColors } from '@/theme';
+import {
+  formatBytes,
+  formatSpeed,
+  getTorrentFiles,
+  isMagnetLink,
+  isTorrentReady,
+  listTorrents,
+  pauseTorrent,
+  removeTorrent,
+  resumeTorrent,
+  setTorrentFilePriorities,
+  startMagnet,
+  subscribeTorrentUpdates,
+  torrentCategory,
+  torrentSupport,
+  type TorrentFile,
+  type TorrentTask,
+} from '@/state/torrents';
+import { router } from 'expo-router';
+
+function statusLabel(task: TorrentTask): string {
+  switch (task.state) {
+    case 'metadata':
+      return 'Fetching metadata…';
+    case 'checking':
+      return 'Checking files…';
+    case 'paused':
+      return 'Paused';
+    case 'finished':
+      return 'Completed';
+    case 'error':
+      return task.error || 'Error';
+    case 'downloading':
+    default:
+      return task.hasMetadata ? 'Downloading' : 'Starting…';
+  }
+}
+
+function statusColor(task: TorrentTask, c: ThemeColors): string {
+  switch (task.state) {
+    case 'finished':
+      return c.success;
+    case 'error':
+      return c.danger;
+    case 'paused':
+      return c.textSecondary;
+    case 'metadata':
+    case 'checking':
+      return c.amber;
+    default:
+      return c.accent;
+  }
+}
+
+function openExportedFile(file: TorrentFile) {
+  if (!file.exportedPath) return;
+  const mime = guessMime(file.name);
+  router.push({
+    pathname: '/file-viewer',
+    params: {
+      uri: file.exportedPath,
+      name: file.name,
+      mimeType: mime,
+      size: String(file.size),
+      modifiedAt: String(Date.now()),
+    },
+  });
+}
+
+function guessMime(name: string): string {
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  const map: Record<string, string> = {
+    mp4: 'video/mp4', mkv: 'video/x-matroska', webm: 'video/webm', mov: 'video/quicktime', avi: 'video/x-msvideo', m4v: 'video/mp4',
+    mp3: 'audio/mpeg', m4a: 'audio/mp4', flac: 'audio/flac', wav: 'audio/wav', ogg: 'audio/ogg', aac: 'audio/aac', opus: 'audio/ogg',
+    pdf: 'application/pdf', txt: 'text/plain', json: 'application/json', csv: 'text/csv',
+    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+    zip: 'application/zip', '7z': 'application/x-7z-compressed', rar: 'application/vnd.rar',
+    apk: 'application/vnd.android.package-archive',
+    doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  };
+  return map[ext] ?? 'application/octet-stream';
+}
+
+export default function DownloadsRoute() {
+  const c = useThemedColors();
+  const styles = useThemedStyles(stylesFactory);
+  const support = torrentSupport();
+  const [magnet, setMagnet] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [tasks, setTasks] = useState<TorrentTask[]>([]);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [fileDraft, setFileDraft] = useState<Record<number, boolean>>({});
+  const [loadingFiles, setLoadingFiles] = useState(false);
+
+  useEffect(() => {
+    setFileDraft({});
+  }, [selectedTaskId]);
+
+  const refresh = useCallback(async () => {
+    if (!isTorrentReady()) return;
+    const list = await listTorrents();
+    setTasks(list);
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    const sub = subscribeTorrentUpdates((next) => setTasks(next));
+    return () => {
+      sub?.remove();
+    };
+  }, [refresh]);
+
+  const selectedTask = useMemo(
+    () => tasks.find((t) => t.id === selectedTaskId) ?? null,
+    [tasks, selectedTaskId],
+  );
+
+  useEffect(() => {
+    if (!selectedTask || !selectedTask.hasMetadata) return;
+    setFileDraft((prev) => {
+      const next = { ...prev };
+      for (const f of selectedTask.files) {
+        if (next[f.index] === undefined) next[f.index] = f.selected;
+      }
+      return next;
+    });
+  }, [selectedTask]);
+
+  const loadFiles = useCallback(async (taskId: string) => {
+    setLoadingFiles(true);
+    try {
+      const files = await getTorrentFiles(taskId);
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, files, hasMetadata: files.length > 0, filesCount: files.length } : t)));
+      const draft: Record<number, boolean> = {};
+      for (const f of files) draft[f.index] = f.selected;
+      setFileDraft(draft);
+    } finally {
+      setLoadingFiles(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (selectedTaskId && selectedTask?.hasMetadata && selectedTask.files.length === 0) {
+      void loadFiles(selectedTaskId);
+    }
+  }, [selectedTaskId, selectedTask?.hasMetadata, selectedTask?.files.length, loadFiles]);
+
+  const onPaste = useCallback(async () => {
+    const text = (await Clipboard.getStringAsync()).trim();
+    if (!text) return;
+    setMagnet(text);
+  }, []);
+
+  const onAdd = useCallback(async () => {
+    const value = magnet.trim();
+    if (!value) return;
+    if (!isMagnetLink(value)) {
+      Alert.alert('Invalid link', 'Paste a magnet link that starts with magnet:?xt=urn:btih:');
+      return;
+    }
+    setBusy(true);
+    try {
+      const task = await startMagnet(value);
+      setMagnet('');
+      setSelectedTaskId(task.id);
+      setFileDraft({});
+      await refresh();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Could not start download.';
+      Alert.alert('Could not add download', msg);
+    } finally {
+      setBusy(false);
+    }
+  }, [magnet, refresh]);
+
+  const onTogglePause = useCallback(async (task: TorrentTask) => {
+    try {
+      if (task.state === 'paused') await resumeTorrent(task.id);
+      else await pauseTorrent(task.id);
+      await refresh();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Action failed.';
+      Alert.alert('Download', msg);
+    }
+  }, [refresh]);
+
+  const onRemove = useCallback((task: TorrentTask) => {
+    Alert.alert('Remove download', `Remove "${task.name}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await removeTorrent(task.id, false);
+            if (selectedTaskId === task.id) setSelectedTaskId(null);
+            await refresh();
+          } catch {}
+        },
+      },
+      {
+        text: 'Remove + delete files',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await removeTorrent(task.id, true);
+            if (selectedTaskId === task.id) setSelectedTaskId(null);
+            await refresh();
+          } catch {}
+        },
+      },
+    ]);
+  }, [refresh, selectedTaskId]);
+
+  const onApplySelection = useCallback(async () => {
+    if (!selectedTask) return;
+    const indexes = Object.entries(fileDraft)
+      .filter(([, on]) => on)
+      .map(([k]) => Number(k));
+    if (indexes.length === 0) {
+      Alert.alert('No files selected', 'Select at least one file to download.');
+      return;
+    }
+    try {
+      await setTorrentFilePriorities(selectedTask.id, indexes);
+      if (selectedTask.state === 'paused') await resumeTorrent(selectedTask.id);
+      await refresh();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Could not update file selection.';
+      Alert.alert('Download', msg);
+    }
+  }, [fileDraft, refresh, selectedTask]);
+
+  const toggleFile = useCallback((index: number) => {
+    setFileDraft((prev) => ({ ...prev, [index]: !prev[index] }));
+  }, []);
+
+  const selectAllFiles = useCallback((value: boolean) => {
+    if (!selectedTask) return;
+    const next: Record<number, boolean> = {};
+    for (const f of selectedTask.files) next[f.index] = value;
+    setFileDraft(next);
+  }, [selectedTask]);
+
+  const selectedSize = useMemo(() => {
+    if (!selectedTask) return 0;
+    return selectedTask.files.reduce((sum, f) => sum + (fileDraft[f.index] ? f.size : 0), 0);
+  }, [fileDraft, selectedTask]);
+
+  const activeCount = tasks.filter((t) => t.state === 'downloading' || t.state === 'metadata' || t.state === 'checking').length;
+
+  const renderTask = ({ item }: { item: TorrentTask }) => {
+    const pct = Math.round(Math.max(0, Math.min(1, item.progress)) * 100);
+    const done = item.state === 'finished';
+    const errored = item.state === 'error';
+    const paused = item.state === 'paused';
+    const showBar = !done && !errored;
+    return (
+      <PressableScale
+        onPress={() => {
+          setSelectedTaskId(item.id);
+          if (item.hasMetadata) void loadFiles(item.id);
+        }}
+        style={[styles.taskCard, selectedTaskId === item.id && styles.taskCardSelected]}
+        accessibilityRole="button"
+        accessibilityLabel={`Download ${item.name}`}>
+        <View style={styles.taskTop}>
+          <View style={styles.taskTitleWrap}>
+            <Text style={styles.taskName} numberOfLines={1}>{item.name || 'Torrent'}</Text>
+            <Text style={[styles.taskStatus, { color: statusColor(item, c) }]} numberOfLines={1}>
+              {statusLabel(item)}{!done && !errored && item.hasMetadata ? ` · ${pct}%` : ''}
+            </Text>
+          </View>
+          <View style={styles.taskActions}>
+            {!done && !errored ? (
+              <PressableScale
+                onPress={() => void onTogglePause(item)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={paused ? 'Resume download' : 'Pause download'}
+                style={styles.iconAction}>
+                <SymbolView
+                  name={{ ios: paused ? 'play.fill' : 'pause.fill', android: paused ? 'play_arrow' : 'pause', web: paused ? 'play_arrow' : 'pause' }}
+                  size={18}
+                  tintColor={c.text}
+                />
+              </PressableScale>
+            ) : null}
+            <PressableScale
+              onPress={() => onRemove(item)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Remove download"
+              style={styles.iconAction}>
+              <SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }} size={18} tintColor={c.textSecondary} />
+            </PressableScale>
+          </View>
+        </View>
+
+        {showBar ? (
+          <View style={styles.progressTrack}>
+            <View style={[styles.progressFill, { width: `${pct}%`, backgroundColor: statusColor(item, c) }]} />
+          </View>
+        ) : null}
+
+        <View style={styles.metaRow}>
+          <Text style={styles.metaText}>
+            {item.totalWanted > 0 ? `${formatBytes(item.totalDone)} / ${formatBytes(item.totalWanted)}` : formatBytes(item.totalDone)}
+          </Text>
+          {item.state === 'downloading' ? (
+            <Text style={styles.metaText}>{formatSpeed(item.downloadRate)} · {item.peers} peers</Text>
+          ) : item.hasMetadata ? (
+            <Text style={styles.metaText}>{item.filesCount} files</Text>
+          ) : null}
+        </View>
+
+        {done && item.files.some((f) => f.exportedPath) ? (
+          <View style={styles.doneFiles}>
+            {item.files.filter((f) => f.exportedPath).slice(0, 3).map((f) => (
+              <PressableScale
+                key={`${item.id}-${f.index}`}
+                onPress={() => openExportedFile(f)}
+                style={styles.openFilePill}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${f.name}`}>
+                <SymbolView
+                  name={{ ios: 'doc.fill', android: 'description', web: 'description' }}
+                  size={13}
+                  tintColor={c.accent}
+                />
+                <Text style={styles.openFileText} numberOfLines={1}>{f.name}</Text>
+              </PressableScale>
+            ))}
+            {item.files.filter((f) => f.exportedPath).length > 3 ? (
+              <Text style={styles.metaText}>+{item.files.filter((f) => f.exportedPath).length - 3} more</Text>
+            ) : null}
+          </View>
+        ) : null}
+      </PressableScale>
+    );
+  };
+
+  const supportMessage = useMemo(() => {
+    switch (support) {
+      case 'android-only':
+        return 'Torrent downloads are available on Android.';
+      case 'android-version':
+        return 'Torrent downloads need Android 9 or newer.';
+      case 'needs-rebuild':
+        return 'Torrent downloads need a new app build that includes the downloader module.';
+      default:
+        return null;
+    }
+  }, [support]);
+
+  return (
+    <TabScreen
+      contentStyle={styles.screenContent}
+      header={
+        <View style={styles.headerWrap}>
+          <Text style={styles.title} accessibilityRole="header">Downloads</Text>
+          <Text style={styles.subtitle}>Torrents save to Download/eeshara</Text>
+        </View>
+      }>
+      <View style={styles.split}>
+        <View style={styles.topPane}>
+          <View style={styles.inputCard}>
+            <Text style={styles.sectionLabel}>Magnet link</Text>
+            <TextInput
+              value={magnet}
+              onChangeText={setMagnet}
+              placeholder="magnet:?xt=urn:btih:..."
+              placeholderTextColor={c.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={styles.input}
+              selectionColor={c.accent}
+              multiline
+            />
+            <View style={styles.inputActions}>
+              <PressableScale
+                onPress={() => void onPaste()}
+                style={styles.secondaryBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Paste magnet link">
+                <SymbolView name={{ ios: 'doc.on.clipboard', android: 'content_paste', web: 'content_paste' }} size={16} tintColor={c.text} />
+                <Text style={styles.secondaryBtnText}>Paste</Text>
+              </PressableScale>
+              <PressableScale
+                onPress={() => void onAdd()}
+                disabled={busy || !isTorrentReady()}
+                style={[styles.primaryBtn, (busy || !isTorrentReady()) && styles.btnDisabled]}
+                accessibilityRole="button"
+                accessibilityLabel="Add magnet link">
+                {busy ? <ActivityIndicator size="small" color={c.bg} /> : (
+                  <SymbolView name={{ ios: 'arrow.down.circle.fill', android: 'download', web: 'download' }} size={16} tintColor={c.bg} />
+                )}
+                <Text style={styles.primaryBtnText}>{busy ? 'Adding…' : 'Add'}</Text>
+              </PressableScale>
+            </View>
+            <Text style={styles.saveHint}>
+              Files go to <Text style={styles.saveHintStrong}>Download/eeshara/videos</Text>, <Text style={styles.saveHintStrong}>songs</Text>, or <Text style={styles.saveHintStrong}>files</Text> automatically.
+            </Text>
+            {supportMessage ? <Text style={styles.supportText}>{supportMessage}</Text> : null}
+          </View>
+
+          <View style={styles.configCard}>
+            <View style={styles.configHeader}>
+              <Text style={styles.sectionLabel}>File selection</Text>
+              {selectedTask?.hasMetadata ? (
+                <View style={styles.configHeaderActions}>
+                  <PressableScale onPress={() => selectAllFiles(true)} accessibilityRole="button" accessibilityLabel="Select all files">
+                    <Text style={styles.linkText}>All</Text>
+                  </PressableScale>
+                  <PressableScale onPress={() => selectAllFiles(false)} accessibilityRole="button" accessibilityLabel="Select no files">
+                    <Text style={styles.linkText}>None</Text>
+                  </PressableScale>
+                </View>
+              ) : null}
+            </View>
+
+            {!selectedTask ? (
+              <Text style={styles.mutedBody}>Add a magnet link, or tap a download below to select its files.</Text>
+            ) : !selectedTask.hasMetadata ? (
+              <View style={styles.metaLoading}>
+                <ActivityIndicator size="small" color={c.accent} />
+                <Text style={styles.mutedBody}>Fetching metadata from peers…</Text>
+              </View>
+            ) : (
+              <>
+                <Text style={styles.configName} numberOfLines={2}>{selectedTask.name}</Text>
+                <ScrollView style={styles.fileList} contentContainerStyle={styles.fileListContent} showsVerticalScrollIndicator={false}>
+                  {selectedTask.files.length === 0 && loadingFiles ? (
+                    <ActivityIndicator size="small" color={c.accent} />
+                  ) : selectedTask.files.map((file) => {
+                    const on = !!fileDraft[file.index];
+                    const cat = torrentCategory(file.name);
+                    return (
+                      <PressableScale
+                        key={`${selectedTask.id}-${file.index}`}
+                        onPress={() => toggleFile(file.index)}
+                        style={styles.fileRow}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: on }}
+                        accessibilityLabel={`${file.name}, ${formatBytes(file.size)}`}>
+                        <View style={[styles.checkbox, on && styles.checkboxOn]}>
+                          {on ? <SymbolView name={{ ios: 'checkmark', android: 'check', web: 'check' }} size={12} tintColor={c.bg} /> : null}
+                        </View>
+                        <View style={styles.fileTextWrap}>
+                          <Text style={[styles.fileName, !on && styles.fileNameOff]} numberOfLines={1}>{file.name}</Text>
+                          <Text style={styles.fileMeta}>{formatBytes(file.size)} · {cat}</Text>
+                        </View>
+                        {file.done || file.exportedPath ? (
+                          <Text style={styles.fileDone}>Done</Text>
+                        ) : null}
+                      </PressableScale>
+                    );
+                  })}
+                </ScrollView>
+                <View style={styles.configFooter}>
+                  <Text style={styles.metaText}>Selected: {formatBytes(selectedSize)}</Text>
+                  <PressableScale
+                    onPress={() => void onApplySelection()}
+                    style={styles.applyBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel="Apply file selection">
+                    <Text style={styles.applyBtnText}>Apply selection</Text>
+                  </PressableScale>
+                </View>
+              </>
+            )}
+          </View>
+        </View>
+
+        <View style={styles.bottomPane}>
+          <View style={styles.listHeader}>
+            <Text style={styles.sectionLabel}>All downloads</Text>
+            <Text style={styles.countText}>{tasks.length}{activeCount > 0 ? ` · ${activeCount} active` : ''}</Text>
+          </View>
+          <FlatList
+            data={tasks}
+            keyExtractor={(item) => item.id}
+            renderItem={renderTask}
+            style={styles.list}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+            ListEmptyComponent={
+              <View style={styles.emptyWrap}>
+                <EmptyBlock
+                  icon={{ ios: 'arrow.down.circle', android: 'download', web: 'download' }}
+                  title="No downloads yet"
+                  message="Paste a magnet link above. Only download content you have the right to access."
+                />
+              </View>
+            }
+          />
+        </View>
+      </View>
+    </TabScreen>
+  );
+}
+
+const stylesFactory = (c: ThemeColors) => StyleSheet.create({
+  screenContent: {
+    paddingHorizontal: 0,
+  },
+  headerWrap: {
+    gap: 2,
+  },
+  title: {
+    ...type.display,
+    color: c.text,
+  },
+  subtitle: {
+    ...type.bodySm,
+    color: c.textSecondary,
+  },
+  split: {
+    flex: 1,
+    gap: 0,
+  },
+  topPane: {
+    flex: 1,
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.sm,
+    gap: spacing.sm,
+    minHeight: 0,
+  },
+  bottomPane: {
+    flex: 1,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xs,
+    borderTopWidth: 1,
+    borderTopColor: c.hairlineSoft,
+    minHeight: 0,
+  },
+  inputCard: {
+    backgroundColor: c.surface1,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+    borderRadius: radius.xl,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  sectionLabel: {
+    ...type.label,
+    color: c.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+  },
+  input: {
+    minHeight: 56,
+    maxHeight: 84,
+    borderRadius: radius.lg,
+    backgroundColor: c.surface2,
+    borderWidth: 1,
+    borderColor: c.hairline,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    color: c.text,
+    ...type.body,
+  },
+  inputActions: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    alignItems: 'center',
+  },
+  secondaryBtn: {
+    minHeight: control.md,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: c.surface2,
+    borderWidth: 1,
+    borderColor: c.hairline,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  secondaryBtnText: {
+    ...type.label,
+    color: c.text,
+  },
+  primaryBtn: {
+    minHeight: control.md,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.pill,
+    backgroundColor: c.accent,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    marginLeft: 'auto',
+  },
+  primaryBtnText: {
+    ...type.label,
+    color: c.bg,
+  },
+  btnDisabled: {
+    opacity: 0.5,
+  },
+  saveHint: {
+    ...type.caption,
+    color: c.textMuted,
+  },
+  saveHintStrong: {
+    color: c.textSecondary,
+  },
+  supportText: {
+    ...type.bodySm,
+    color: c.amber,
+  },
+  configCard: {
+    flex: 1,
+    minHeight: 0,
+    backgroundColor: c.surface1,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+    borderRadius: radius.xl,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  configHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  configHeaderActions: {
+    flexDirection: 'row',
+    gap: spacing.md,
+  },
+  linkText: {
+    ...type.label,
+    color: c.accent,
+  },
+  configName: {
+    ...type.bodyMedium,
+    color: c.text,
+  },
+  mutedBody: {
+    ...type.bodySm,
+    color: c.textSecondary,
+  },
+  metaLoading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.sm,
+  },
+  fileList: {
+    flex: 1,
+    minHeight: 0,
+  },
+  fileListContent: {
+    gap: spacing.xs,
+    paddingVertical: 2,
+  },
+  fileRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: 6,
+  },
+  checkbox: {
+    width: 20,
+    height: 20,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: c.textMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'transparent',
+  },
+  checkboxOn: {
+    backgroundColor: c.accent,
+    borderColor: c.accent,
+  },
+  fileTextWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  fileName: {
+    ...type.bodySm,
+    color: c.text,
+  },
+  fileNameOff: {
+    color: c.textMuted,
+  },
+  fileMeta: {
+    ...type.caption,
+    color: c.textSecondary,
+    marginTop: 1,
+  },
+  fileDone: {
+    ...type.caption,
+    color: c.success,
+  },
+  configFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    paddingTop: spacing.xs,
+    borderTopWidth: 1,
+    borderTopColor: c.hairlineSoft,
+  },
+  metaText: {
+    ...type.caption,
+    color: c.textSecondary,
+  },
+  applyBtn: {
+    minHeight: 36,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: c.accentSoft,
+    borderWidth: 1,
+    borderColor: c.accentLine,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  applyBtnText: {
+    ...type.label,
+    color: c.accent,
+  },
+  listHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  countText: {
+    ...type.caption,
+    color: c.textSecondary,
+  },
+  list: {
+    flex: 1,
+    minHeight: 0,
+  },
+  listContent: {
+    gap: spacing.sm,
+    paddingBottom: layout.miniPlayer + spacing.xl,
+  },
+  taskCard: {
+    backgroundColor: c.surface1,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  taskCardSelected: {
+    borderColor: c.accentLine,
+    backgroundColor: c.surface2,
+  },
+  taskTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+  },
+  taskTitleWrap: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  taskName: {
+    ...type.bodyMedium,
+    color: c.text,
+  },
+  taskStatus: {
+    ...type.caption,
+    color: c.textSecondary,
+  },
+  taskActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  iconAction: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: c.surface2,
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: radius.pill,
+    backgroundColor: c.progressTrack,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: radius.pill,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  doneFiles: {
+    gap: 6,
+    paddingTop: 2,
+  },
+  openFilePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 6,
+    paddingHorizontal: spacing.sm,
+    backgroundColor: c.accentFaint,
+    borderRadius: radius.md,
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+  },
+  openFileText: {
+    ...type.caption,
+    color: c.accent,
+    flexShrink: 1,
+  },
+  emptyWrap: {
+    paddingVertical: spacing.lg,
+  },
+});

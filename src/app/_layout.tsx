@@ -57,7 +57,7 @@ LogBox.ignoreLogs(['VirtualizedLists should never be nested inside plain ScrollV
 // anchored above the native tab bar. The player and its sheet routes don't
 // want it at all. Explicit lists so new pushed routes get the dock by
 // default.
-const TAB_ROUTES = ['/home', '/search', '/library', '/files', '/assistant'] as const;
+const TAB_ROUTES = ['/home', '/downloads', '/library', '/files', '/assistant'] as const;
 const HIDDEN_BUBBLE_ROUTES = [
   '/',
   '/setup',
@@ -242,13 +242,13 @@ function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
                   <Stack.Screen name="lyrics" options={sheetOptions()} />
                   <Stack.Screen name="file-viewer" options={sheetOptions()} />
                   {/* Pushes: hierarchy pages with platform back navigation */}
+                  <Stack.Screen name="search" options={pushOptions()} />
                   <Stack.Screen name="settings" options={pushOptions()} />
                   <Stack.Screen name="appearance" options={pushOptions()} />
                   <Stack.Screen name="stats" options={pushOptions()} />
                   <Stack.Screen name="artist" options={pushOptions()} />
                   <Stack.Screen name="playlist" options={pushOptions()} />
                   <Stack.Screen name="charts" options={pushOptions()} />
-                  <Stack.Screen name="connections" options={pushOptions()} />
                   <Stack.Screen name="api-keys" options={pushOptions()} />
                   <Stack.Screen name="persona" options={pushOptions()} />
                   <Stack.Screen name="memory" options={pushOptions()} />
