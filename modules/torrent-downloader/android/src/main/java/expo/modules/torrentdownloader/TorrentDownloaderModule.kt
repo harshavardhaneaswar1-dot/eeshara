@@ -22,8 +22,10 @@ import java.util.concurrent.TimeUnit
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.Priority
 import org.libtorrent4j.SessionManager
+import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
+import org.libtorrent4j.swig.torrent_flags_t
 import org.libtorrent4j.alerts.AddTorrentAlert
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
@@ -38,7 +40,6 @@ class TorrentDownloaderModule : Module() {
   private var session: SessionManager? = null
   private var ticker: ScheduledFuture<*>? = null
   private val tasks = ConcurrentHashMap<String, TaskState>()
-  private val exported = ConcurrentHashMap<String, MutableMap<Int, String>>()
   @Volatile private var lastSnapshot: String = ""
 
   override fun definition() = ModuleDefinition {
@@ -142,34 +143,30 @@ class TorrentDownloaderModule : Module() {
       savePath = saveDir.absolutePath,
       addedAt = System.currentTimeMillis(),
       state = "metadata",
+      infoHash = parseInfoHash(magnet),
     )
     tasks[id] = task
-    exported[id] = ConcurrentHashMap()
 
     try {
-      executor.execute {
-        try {
-          val data: ByteArray? = sm.fetchMagnet(magnet, 30)
-          if (data == null) {
-            val t = tasks[id]
-            if (t != null) { t.state = "error"; t.error = "Could not fetch magnet metadata" }
-            emitSnapshot(force = true)
-            return@execute
-          }
-          val ti = TorrentInfo.bdecode(data)
-          sm.download(ti, saveDir)
-        } catch (e: Throwable) {
-          val t = tasks[id]
-          if (t != null) { t.state = "error"; t.error = e.message ?: "Could not start download" }
-          emitSnapshot(force = true)
-        }
-      }
+      // Adds the magnet directly; metadata arrives asynchronously via
+      // METADATA_RECEIVED and the UI picks files with setFilePriorities.
+      sm.download(magnet, saveDir, torrent_flags_t())
     } catch (e: Throwable) {
       tasks.remove(id)
       throw CodedException("ADD_FAILED", e.message ?: "Could not start download", e)
     }
     emitSnapshot(force = true)
     return task.toMap()
+  }
+
+  private fun parseInfoHash(magnet: String): String? {
+    return try {
+      val m = Regex("[?&]xt=urn:btih:([a-zA-Z0-9]+)").find(magnet) ?: return null
+      val raw = m.groupValues[1]
+      if (raw.length == 40) raw.lowercase(Locale.US) else null
+    } catch (_: Throwable) {
+      null
+    }
   }
 
   private fun handleAlert(alert: Alert<*>) {
@@ -184,7 +181,7 @@ class TorrentDownloaderModule : Module() {
         bindHandle(a.handle())
         val task = taskFor(a.handle()) ?: return
         task.name = safeName(a.handle())
-        task.state = if (a.handle().isPaused) "paused" else "downloading"
+        task.state = mapState(a.handle())
         updateFiles(task, a.handle())
         emitSnapshot(force = true)
       }
@@ -213,7 +210,7 @@ class TorrentDownloaderModule : Module() {
         val a = alert as TorrentErrorAlert
         val task = taskFor(a.handle()) ?: return
         task.state = "error"
-        task.error = a.error().message() ?: "Download error"
+        task.error = a.error().getMessage() ?: "Download error"
         emitSnapshot(force = true)
       }
       else -> {}
@@ -221,25 +218,27 @@ class TorrentDownloaderModule : Module() {
   }
 
   private fun bindHandle(handle: TorrentHandle) {
-    val infoHash: String? = try { handle.infoHash().toString() } catch (_: Throwable) { null }
+    val infoHash: String? = try { handle.infoHash().toString().lowercase(Locale.US) } catch (_: Throwable) { null }
     val name = safeName(handle)
     val match = tasks.values.firstOrNull { t ->
-      t.infoHash == infoHash || (t.infoHash == null && (t.name == name || t.state == "metadata"))
+      t.handle === handle ||
+        (infoHash != null && t.infoHash == infoHash) ||
+        (infoHash == null && t.infoHash == null && t.state == "metadata")
     } ?: return
     match.handle = handle
-    match.infoHash = infoHash
-    match.name = name
+    if (infoHash != null) match.infoHash = infoHash
+    if (match.name == "Fetching metadata…" || match.name.isBlank()) match.name = name
     if (handle.torrentFile() != null) updateFiles(match, handle)
   }
 
   private fun taskFor(handle: TorrentHandle): TaskState? {
-    val hash: String? = try { handle.infoHash().toString() } catch (_: Throwable) { null }
-    return tasks.values.firstOrNull { it.infoHash == hash || it.handle === handle }
+    val hash: String? = try { handle.infoHash().toString().lowercase(Locale.US) } catch (_: Throwable) { null }
+    return tasks.values.firstOrNull { it.handle === handle || (hash != null && it.infoHash == hash) }
   }
 
   private fun safeName(handle: TorrentHandle): String {
     return try {
-      val n: String? = handle.name()
+      val n: String? = handle.getName()
       if (n.isNullOrBlank()) "Torrent" else n
     } catch (_: Throwable) {
       "Torrent"
@@ -248,8 +247,10 @@ class TorrentDownloaderModule : Module() {
 
   private fun mapState(handle: TorrentHandle): String {
     return try {
-      if ((handle.status().state().toString().lowercase().contains("paused"))) return "paused"
-      val s = handle.status().state().name.lowercase(Locale.US)
+      val status = handle.status()
+      val paused = status.flags().and_(TorrentFlags.PAUSED).non_zero()
+      if (paused) return "paused"
+      val s = status.state().name.lowercase(Locale.US)
       when {
         s.contains("seeding") || s.contains("finished") -> "finished"
         s.contains("metadata") -> "metadata"
@@ -363,11 +364,10 @@ class TorrentDownloaderModule : Module() {
     val handle = task.handle
     try {
       val sm = session
-      if (sm != null && handle != null && handle.isValid) {
+      if (sm != null && handle != null && handle.isValid()) {
         sm.remove(handle)
       }
     } catch (_: Throwable) {}
-    exported.remove(id)
     if (deleteFiles) {
       try { File(task.savePath).deleteRecursively() } catch (_: Throwable) {}
       // delete exported public files
