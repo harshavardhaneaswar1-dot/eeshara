@@ -2,7 +2,8 @@
   "name": "music",
   "main": "expo-router/entry",
   "version": "1.0.0",
-  "description": "Eeshara — an Expo (SDK 58) Android-first music and file app with combined JioSaavn + YouTube Music search.",
+  "private": true,
+  "description": "Eeshara — an educational AI-assisted (\"vibe coding\") interview showcase: an Expo (SDK 58) Android-first music and file app with combined JioSaavn + YouTube Music search.",
   "author": "Harsha Vardhan",
   "license": "MIT",
   "repository": {

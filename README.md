@@ -1,5 +1,7 @@
 # Eeshara
 
+> **Interview showcase — AI-assisted ("vibe") coding.** Eeshara is a personal study project built end-to-end with AI pair-programming to demonstrate product thinking, app architecture and shipping. It is not affiliated with JioSaavn, YouTube or Google, does not host or distribute any media, and is not intended for production or commercial use. See [DISCLAIMER.md](DISCLAIMER.md).
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Expo SDK 58](https://img.shields.io/badge/Expo-SDK%2058-000020.svg?logo=expo&logoColor=white)](https://expo.dev)
 [![React Native](https://img.shields.io/badge/React%20Native-0.88-61DAFB.svg?logo=react&logoColor=white)](https://reactnative.dev)
@@ -12,6 +14,22 @@ An Expo (SDK 58) Android-first music and file app. Streams from two catalogues �
   <img src="docs/screenshots/player.png" width="240" alt="Now playing screen with YouTube playback and queue" />
   <img src="docs/screenshots/charts.png" width="240" alt="Top charts screen" />
 </p>
+
+## About this project
+
+This repository is an interview showcase for AI-assisted development. The goal
+was to see how far one developer working with an AI coding agent could take a
+real app: a dual-catalogue music player with native Android modules, a document
+viewer, an AI assistant, OTA updates and CI.
+
+Every change was reviewed, typechecked (`npx tsc --noEmit`), linted
+(`npx expo lint`) and exercised on a physical Android device. The app ships
+JavaScript updates through EAS Update to installed builds, and the release APK
+is built in GitHub Actions.
+
+It is intentionally **not** production software: the catalogue endpoints are
+unofficial, there are no accounts or backend, and the code is shared for
+learning and review.
 
 ## Requirements
 
@@ -26,6 +44,14 @@ npx expo start
 ```
 
 Then press `a` for Android, `i` for iOS, or `w` for web. A development build (`npx expo run:android|ios`) is required for anything beyond Expo Go.
+
+## Environment
+
+Copy `.env.example` to `.env` for local overrides (`.env` is gitignored):
+
+| Variable | Default | Used by |
+| --- | --- | --- |
+| `EXPO_PUBLIC_WEB_PROXY` | `http://localhost:8083` | Web only — base URL of the local proxy (`npm run proxy`) |
 
 ## Scripts
 
@@ -85,7 +111,7 @@ Path alias: `@/*` → `./src/*`.
 
 Both are undocumented public endpoints with no authentication and no user accounts. All app data (favorites, history, preferences) is stored on-device in AsyncStorage under `@music/*`.
 
-The app does not host or distribute any media; playback is streamed from those third-party services. This project is for educational and personal use, is not affiliated with JioSaavn or YouTube, and all music, artwork and trademarks belong to their respective owners.
+The app does not host or distribute any media; playback is streamed from those third-party services. This is a personal educational study project, is not affiliated with JioSaavn or YouTube, and all music, artwork and trademarks belong to their respective owners. See [DISCLAIMER.md](DISCLAIMER.md) for the full notice.
 
 ## Search harnesses
 
@@ -102,4 +128,4 @@ npx tsx scripts/search-compare.mts
 
 [MIT](LICENSE) © 2026 Harsha Vardhan.
 
-The license covers this project's source code only. It does not grant rights to any music, artwork or other media streamed from third-party services.
+The license covers this project's source code only. It does not grant rights to any music, artwork or other media streamed from third-party services. See [DISCLAIMER.md](DISCLAIMER.md) for the educational-use notice.

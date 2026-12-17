@@ -7,6 +7,8 @@ import { IS_WEB, pageProxyUrl, youtubeProxyUrl } from './web-proxy';
 // `gl` follows the region picked during setup; `hl` deliberately stays 'en'
 // because rowType() matches the English Song/Video type tags InnerTube
 // localizes with hl — changing it would silently break result parsing.
+// Public InnerTube web-client key (used by YouTube Music's own web app), not
+// a personal credential or secret.
 const SEARCH_KEY = 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8';
 const SEARCH_API = 'https://music.youtube.com/youtubei/v1/search';
 const SUGGEST_API = 'https://music.youtube.com/youtubei/v1/music/get_search_suggestions';

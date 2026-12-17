@@ -72,6 +72,9 @@ node_modules/*/android/build/
 .shots/
 skills-lock.json
 
+# Local scratch notes kept on-device only, never committed
+/ui problems.txt
+
 # Scratch backups of files kept locally, never part of the app
 /archive/
 
