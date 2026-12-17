@@ -71,13 +71,19 @@ function statusColor(task: TorrentTask, c: ThemeColors): string {
   }
 }
 
+function toLocalFileUri(path: string): string {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return path;
+  const normalized = path.replace(/\\/g, '/');
+  return `file://${normalized.startsWith('/') ? '' : '/'}${normalized}`;
+}
+
 function openExportedFile(file: TorrentFile) {
   if (!file.exportedPath) return;
   const mime = guessMime(file.name);
   router.push({
     pathname: '/file-viewer',
     params: {
-      uri: file.exportedPath,
+      uri: toLocalFileUri(file.exportedPath),
       name: file.name,
       mimeType: mime,
       size: String(file.size),
@@ -111,11 +117,11 @@ export default function DownloadsRoute() {
   const [tasks, setTasks] = useState<TorrentTask[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [fileDraft, setFileDraft] = useState<Record<number, boolean>>({});
-  const [loadingFiles, setLoadingFiles] = useState(false);
 
-  useEffect(() => {
+  const selectTask = useCallback((taskId: string | null) => {
+    setSelectedTaskId(taskId);
     setFileDraft({});
-  }, [selectedTaskId]);
+  }, []);
 
   const refresh = useCallback(async () => {
     if (!isTorrentReady()) return;
@@ -124,47 +130,55 @@ export default function DownloadsRoute() {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    if (!isTorrentReady()) return;
+    let cancelled = false;
+    listTorrents()
+      .then((list) => {
+        if (!cancelled) setTasks(list);
+      })
+      .catch(() => {});
     const sub = subscribeTorrentUpdates((next) => setTasks(next));
     return () => {
+      cancelled = true;
       sub?.remove();
     };
-  }, [refresh]);
+  }, []);
 
   const selectedTask = useMemo(
     () => tasks.find((t) => t.id === selectedTaskId) ?? null,
     [tasks, selectedTaskId],
   );
 
-  useEffect(() => {
-    if (!selectedTask || !selectedTask.hasMetadata) return;
-    setFileDraft((prev) => {
-      const next = { ...prev };
-      for (const f of selectedTask.files) {
-        if (next[f.index] === undefined) next[f.index] = f.selected;
-      }
-      return next;
-    });
-  }, [selectedTask]);
-
-  const loadFiles = useCallback(async (taskId: string) => {
-    setLoadingFiles(true);
-    try {
-      const files = await getTorrentFiles(taskId);
-      setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, files, hasMetadata: files.length > 0, filesCount: files.length } : t)));
-      const draft: Record<number, boolean> = {};
-      for (const f of files) draft[f.index] = f.selected;
-      setFileDraft(draft);
-    } finally {
-      setLoadingFiles(false);
+  const effectiveDraft = useMemo(() => {
+    const next: Record<number, boolean> = {};
+    if (selectedTask) {
+      for (const f of selectedTask.files) next[f.index] = fileDraft[f.index] ?? f.selected;
     }
-  }, []);
+    return next;
+  }, [fileDraft, selectedTask]);
+
+  const selectedHasMetadata = selectedTask?.hasMetadata ?? false;
+  const selectedFilesCount = selectedTask?.files.length ?? 0;
+  const loadingFiles = selectedHasMetadata && selectedFilesCount === 0;
 
   useEffect(() => {
-    if (selectedTaskId && selectedTask?.hasMetadata && selectedTask.files.length === 0) {
-      void loadFiles(selectedTaskId);
-    }
-  }, [selectedTaskId, selectedTask?.hasMetadata, selectedTask?.files.length, loadFiles]);
+    if (!selectedTaskId || !selectedHasMetadata || selectedFilesCount > 0) return;
+    let cancelled = false;
+    const taskId = selectedTaskId;
+    getTorrentFiles(taskId)
+      .then((files) => {
+        if (cancelled) return;
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === taskId ? { ...t, files, hasMetadata: files.length > 0, filesCount: files.length } : t,
+          ),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedTaskId, selectedHasMetadata, selectedFilesCount]);
 
   const onPaste = useCallback(async () => {
     const text = (await Clipboard.getStringAsync()).trim();
@@ -183,8 +197,7 @@ export default function DownloadsRoute() {
     try {
       const task = await startMagnet(value);
       setMagnet('');
-      setSelectedTaskId(task.id);
-      setFileDraft({});
+      selectTask(task.id);
       await refresh();
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Could not start download.';
@@ -192,7 +205,7 @@ export default function DownloadsRoute() {
     } finally {
       setBusy(false);
     }
-  }, [magnet, refresh]);
+  }, [magnet, refresh, selectTask]);
 
   const onTogglePause = useCallback(async (task: TorrentTask) => {
     try {
@@ -214,7 +227,7 @@ export default function DownloadsRoute() {
         onPress: async () => {
           try {
             await removeTorrent(task.id, false);
-            if (selectedTaskId === task.id) setSelectedTaskId(null);
+            if (selectedTaskId === task.id) selectTask(null);
             await refresh();
           } catch {}
         },
@@ -225,17 +238,17 @@ export default function DownloadsRoute() {
         onPress: async () => {
           try {
             await removeTorrent(task.id, true);
-            if (selectedTaskId === task.id) setSelectedTaskId(null);
+            if (selectedTaskId === task.id) selectTask(null);
             await refresh();
           } catch {}
         },
       },
     ]);
-  }, [refresh, selectedTaskId]);
+  }, [refresh, selectTask, selectedTaskId]);
 
   const onApplySelection = useCallback(async () => {
     if (!selectedTask) return;
-    const indexes = Object.entries(fileDraft)
+    const indexes = Object.entries(effectiveDraft)
       .filter(([, on]) => on)
       .map(([k]) => Number(k));
     if (indexes.length === 0) {
@@ -250,11 +263,11 @@ export default function DownloadsRoute() {
       const msg = e instanceof Error ? e.message : 'Could not update file selection.';
       Alert.alert('Download', msg);
     }
-  }, [fileDraft, refresh, selectedTask]);
+  }, [effectiveDraft, refresh, selectedTask]);
 
   const toggleFile = useCallback((index: number) => {
-    setFileDraft((prev) => ({ ...prev, [index]: !prev[index] }));
-  }, []);
+    setFileDraft((prev) => ({ ...prev, [index]: !effectiveDraft[index] }));
+  }, [effectiveDraft]);
 
   const selectAllFiles = useCallback((value: boolean) => {
     if (!selectedTask) return;
@@ -265,8 +278,8 @@ export default function DownloadsRoute() {
 
   const selectedSize = useMemo(() => {
     if (!selectedTask) return 0;
-    return selectedTask.files.reduce((sum, f) => sum + (fileDraft[f.index] ? f.size : 0), 0);
-  }, [fileDraft, selectedTask]);
+    return selectedTask.files.reduce((sum, f) => sum + (effectiveDraft[f.index] ? f.size : 0), 0);
+  }, [effectiveDraft, selectedTask]);
 
   const activeCount = tasks.filter((t) => t.state === 'downloading' || t.state === 'metadata' || t.state === 'checking').length;
 
@@ -278,10 +291,7 @@ export default function DownloadsRoute() {
     const showBar = !done && !errored;
     return (
       <PressableScale
-        onPress={() => {
-          setSelectedTaskId(item.id);
-          if (item.hasMetadata) void loadFiles(item.id);
-        }}
+        onPress={() => selectTask(item.id)}
         style={[styles.taskCard, selectedTaskId === item.id && styles.taskCardSelected]}
         accessibilityRole="button"
         accessibilityLabel={`Download ${item.name}`}>
@@ -454,7 +464,7 @@ export default function DownloadsRoute() {
                   {selectedTask.files.length === 0 && loadingFiles ? (
                     <ActivityIndicator size="small" color={c.accent} />
                   ) : selectedTask.files.map((file) => {
-                    const on = !!fileDraft[file.index];
+                    const on = !!effectiveDraft[file.index];
                     const cat = torrentCategory(file.name);
                     return (
                       <PressableScale

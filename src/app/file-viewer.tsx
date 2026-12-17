@@ -1,12 +1,16 @@
 import { Image } from 'expo-image';
+import * as IntentLauncher from 'expo-intent-launcher';
 import * as Linking from 'expo-linking';
 import { Stack, useLocalSearchParams } from 'expo-router';
+import * as Sharing from 'expo-sharing';
 import { SymbolView } from 'expo-symbols';
 import { File as FSFile } from 'expo-file-system';
 import mammoth from 'mammoth';
 import Papa from 'papaparse';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
+  Alert,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -55,6 +59,20 @@ function isDocxLike(name: string): boolean {
 
 function isPdfLike(name: string, mimeType: string): boolean {
   return extOf(name) === 'pdf' || mimeType.includes('pdf') || fileKind(name, mimeType) === 'pdf';
+}
+
+function mimeTypeForName(name: string): string {
+  const map: Record<string, string> = {
+    mp4: 'video/mp4', m4v: 'video/mp4', mkv: 'video/x-matroska', webm: 'video/webm', mov: 'video/quicktime',
+    avi: 'video/x-msvideo', flv: 'video/x-flv', ts: 'video/mp2t', '3gp': 'video/3gpp', wmv: 'video/x-ms-wmv',
+    mp3: 'audio/mpeg', m4a: 'audio/mp4', flac: 'audio/flac', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg',
+    aac: 'audio/aac', opus: 'audio/ogg', wma: 'audio/x-ms-wma', aiff: 'audio/aiff',
+    pdf: 'application/pdf', txt: 'text/plain', json: 'application/json', csv: 'text/csv',
+    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+    zip: 'application/zip', '7z': 'application/x-7z-compressed', rar: 'application/vnd.rar',
+    apk: 'application/vnd.android.package-archive',
+  };
+  return map[extOf(name)] ?? '';
 }
 
 function findMatches(text: string, query: string): SearchMatch[] {
@@ -131,6 +149,7 @@ export default function FileViewerScreen() {
   const uri = getParam(params.uri);
   const name = getParam(params.name) || 'File';
   const mimeType = getParam(params.mimeType);
+  const mimeHint = mimeType || mimeTypeForName(name);
 
   const kind = useMemo(() => fileKind(name, mimeType), [name, mimeType]);
   const textLike = useMemo(() => isTextLike(name, mimeType), [name, mimeType]);
@@ -201,7 +220,31 @@ export default function FileViewerScreen() {
     return parseCsv(text, name);
   }, [csvLike, text, name]);
 
-  const openExternal = async () => { if (uri) try { await Linking.openURL(uri); } catch {} };
+  const openExternal = async () => {
+    if (!uri) return;
+    try {
+      if (Platform.OS === 'android' && uri.startsWith('content://')) {
+        // MediaStore URIs need an explicit grant so the receiving app can read them.
+        await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+          data: uri,
+          type: mimeHint || '*/*',
+          flags: 1,
+        });
+        return;
+      }
+      if (Platform.OS === 'android' && uri.startsWith('file://')) {
+        // file:// URIs can't leave the app through Linking on Android 7+; share
+        // through expo-sharing's FileProvider so media players can open them.
+        if (await Sharing.isAvailableAsync()) {
+          await Sharing.shareAsync(uri, { mimeType: mimeHint || undefined, dialogTitle: name });
+          return;
+        }
+      }
+      await Linking.openURL(uri);
+    } catch {
+      Alert.alert('Could not open file', 'No app on this device can open this file.');
+    }
+  };
 
   const showSearch = !!searchText && (textLike || csvLike || xlsxLike || docxLike);
 
@@ -301,8 +344,14 @@ export default function FileViewerScreen() {
       ) : (
         <View style={styles.center}>
           <SymbolView name={{ ios: 'doc', android: 'description', web: 'description' }} size={28} tintColor={tc.textSecondary} />
-          <Text style={styles.fallbackTitle}>Viewer not available yet</Text>
-          <Text style={styles.fallbackBody}>This format is not in the current custom viewer set. PPTX and other formats can be opened externally.</Text>
+          <Text style={styles.fallbackTitle}>
+            {kind === 'audio' || kind === 'video' ? 'No in-app player for this format' : 'Viewer not available yet'}
+          </Text>
+          <Text style={styles.fallbackBody}>
+            {kind === 'audio' || kind === 'video'
+              ? 'Open this file in another app on your device to play it.'
+              : 'This format is not in the current custom viewer set. PPTX and other formats can be opened externally.'}
+          </Text>
           <Button label="Open externally" onPress={() => void openExternal()} style={styles.button} />
         </View>
       )}
