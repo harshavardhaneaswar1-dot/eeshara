@@ -391,7 +391,7 @@ export default function DownloadsRoute() {
               value={magnet}
               onChangeText={setMagnet}
               placeholder="magnet:?xt=urn:btih:..."
-              placeholderTextColor={c.textMuted}
+              placeholderTextColor={c.textSecondary}
               autoCapitalize="none"
               autoCorrect={false}
               style={styles.input}
@@ -510,7 +510,7 @@ export default function DownloadsRoute() {
                 <EmptyBlock
                   icon={{ ios: 'arrow.down.circle', android: 'download', web: 'download' }}
                   title="No downloads yet"
-                  message="Paste a magnet link above. Only download content you have the right to access."
+                  body="Paste a magnet link above. Only download content you have the right to access."
                 />
               </View>
             }
@@ -621,7 +621,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   saveHint: {
     ...type.caption,
-    color: c.textMuted,
+    color: c.textSecondary,
   },
   saveHintStrong: {
     color: c.textSecondary,
@@ -687,7 +687,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     height: 20,
     borderRadius: 6,
     borderWidth: 1.5,
-    borderColor: c.textMuted,
+    borderColor: c.textSecondary,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'transparent',
@@ -705,7 +705,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     color: c.text,
   },
   fileNameOff: {
-    color: c.textMuted,
+    color: c.textSecondary,
   },
   fileMeta: {
     ...type.caption,
@@ -808,7 +808,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   progressTrack: {
     height: 6,
     borderRadius: radius.pill,
-    backgroundColor: c.progressTrack,
+    backgroundColor: c.glassWeak,
     overflow: 'hidden',
   },
   progressFill: {
