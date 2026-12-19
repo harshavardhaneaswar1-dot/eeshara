@@ -73,12 +73,12 @@ export function MoodPlaylists({ cards, onPressMood }: MoodPlaylistsProps) {
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   card: {
     width: CARD_WIDTH,
-    gap: 2,
+    gap: spacing.xs,
   },
   art: {
     width: CARD_WIDTH,
     height: CARD_ART_HEIGHT,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     backgroundColor: c.surface2,
     marginBottom: spacing.sm,
   },
