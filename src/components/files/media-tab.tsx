@@ -74,7 +74,7 @@ export function MediaTab({
   const [error, setError] = useState<string | null>(null);
 
   const isImages = category === 'images';
-  const mediaType = isImages ? MediaLibrary.MediaType.photo : MediaLibrary.MediaType.video;
+  const mediaType = isImages ? MediaLibrary.MediaType.PHOTO : MediaLibrary.MediaType.VIDEO;
   const granularPermission = isImages ? 'photo' : 'video';
   const title = isImages ? 'Images' : 'Videos';
 
@@ -95,7 +95,6 @@ export function MediaTab({
       const result = await MediaLibrary.getAssetsAsync({
         mediaType,
         first: 500,
-        sortBy: [[MediaLibrary.SortBy.creationTime, sort === 'oldest']],
       });
       const next: MediaItem[] = result.assets.map((asset) => ({
         assetId: asset.id,
@@ -111,6 +110,10 @@ export function MediaTab({
       }));
       if (sort === 'az' || sort === 'za') {
         next.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) * (sort === 'az' ? 1 : -1));
+      } else if (sort === 'oldest') {
+        next.sort((a, b) => a.modifiedAt - b.modifiedAt);
+      } else {
+        next.sort((a, b) => b.modifiedAt - a.modifiedAt);
       }
       setItems(next);
     } catch (cause) {
