@@ -118,7 +118,12 @@ class TorrentDownloaderModule : Module() {
     }
     session = sm
     ticker = executor.scheduleAtFixedRate({
-      try { tick() } catch (_: Throwable) {}
+      try {
+        tick()
+      } catch (error: Throwable) {
+        recordDiagnostic("ticker.failure", "${error.javaClass.simpleName}: ${error.message}")
+        Log.e("EesharaTorrent", "Torrent monitor tick failed", error)
+      }
     }, 1, 1, TimeUnit.SECONDS)
   }
 
