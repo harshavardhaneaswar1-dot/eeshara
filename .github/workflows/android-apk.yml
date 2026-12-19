@@ -91,7 +91,7 @@ jobs:
       # Android project so the app matches torrent-downloader's API 28 floor.
       - name: Enforce Android minimum SDK
         run: |
-          printf '\\n' >> android/gradle.properties
+          printf '\n' >> android/gradle.properties
           echo "android.minSdkVersion=28" >> android/gradle.properties
           grep -n "android.minSdkVersion" android/gradle.properties
 
