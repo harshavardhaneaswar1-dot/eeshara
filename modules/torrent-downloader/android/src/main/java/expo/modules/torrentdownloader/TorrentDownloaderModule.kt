@@ -45,8 +45,8 @@ class TorrentDownloaderModule : Module() {
       startMagnet(magnet)
     }
 
-    AsyncFunction("publishAudioFile") { sourcePath: String, displayName: String ->
-      fileStorage.publishAudioFile(File(android.net.Uri.parse(sourcePath).path ?: sourcePath), displayName)
+    AsyncFunction("publishMediaFile") { sourcePath: String, displayName: String ->
+      fileStorage.publishMediaFile(File(android.net.Uri.parse(sourcePath).path ?: sourcePath), displayName)
     }
 
     AsyncFunction("list") {
