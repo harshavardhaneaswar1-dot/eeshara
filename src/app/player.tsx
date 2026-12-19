@@ -8,7 +8,7 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router, useIsFocused } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -245,7 +245,8 @@ export default function PlayerScreen() {
   // YouTube likes·views chip) is replaced by the lyrics panel. Queue mode is
   // the same slot swap with the play order instead. They are mutually
   // exclusive; the transport and every other part of the page stay put.
-  const [lyricsOpen, setLyricsOpen] = useState(false);
+  const routeParams = useLocalSearchParams<{ showLyrics?: string }>();
+  const [lyricsOpen, setLyricsOpen] = useState(routeParams.showLyrics === '1');
   const [queueOpen, setQueueOpen] = useState(false);
   // Queue scroll priority: the list gets downward drags first. Only when the
   // queue is already at the top do we let a continued downward drag dismiss the
