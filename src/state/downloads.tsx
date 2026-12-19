@@ -21,6 +21,7 @@ import {
   type DownloadEntry,
 } from '@/state/download-index';
 import { registerReset } from '@/state/reset';
+import { recordError } from '@/state/diagnostics';
 
 export type DownloadStatus = 'none' | 'downloading' | 'done' | 'error';
 
@@ -268,11 +269,12 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         entriesRef.current = next;
         setEntries(next);
         return true;
-      } catch {
+      } catch (error) {
         if (controller.signal.aborted) {
           deleteFileForTrack(id);
           return false;
         }
+        void recordError('Music download', error, 'error', 'download');
         deleteFileForTrack(id);
         setErrorIds((prev) => ({ ...prev, [id]: true }));
         return false;
