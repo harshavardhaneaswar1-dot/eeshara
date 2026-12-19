@@ -816,11 +816,11 @@ const stylesFactory = (c: ThemeColors) =>
     minWidth: '46%',
     minHeight: control.md,
     justifyContent: 'center',
-    borderRadius: radius.sm,
+    borderRadius: radius.md2,
     backgroundColor: c.glass,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
-    paddingVertical: spacing.sm,
+    paddingVertical: spacing.md,
     paddingHorizontal: spacing.md,
   },
   languageCardActive: {
