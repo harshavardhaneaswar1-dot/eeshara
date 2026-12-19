@@ -1,4 +1,4 @@
-import * as MediaLibrary from 'expo-media-library';
+import * as MediaLibrary from 'expo-media-library/legacy';
 import { Image } from 'expo-image';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -79,6 +79,7 @@ export function MediaTab({
   const title = isImages ? 'Images' : 'Videos';
 
   const load = useCallback(async (requestPermission = false) => {
+    setLoading(true);
     try {
       setError(null);
       if (requestPermission) setRefreshing(true);
@@ -125,7 +126,6 @@ export function MediaTab({
   }, [category, granularPermission, isImages, mediaType, sort, title]);
 
   useEffect(() => {
-    setLoading(true);
     void load(false);
   }, [load]);
 
