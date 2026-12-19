@@ -37,7 +37,9 @@ import {
   type TorrentTask,
 } from '@/state/torrents';
 import { router } from 'expo-router';
-import { recordDiagnostic } from '@/state/diagnostics';
+import { recordDiagnostic, recordError } from '@/state/diagnostics';
+import { useDownloads } from '@/state/downloads';
+import type { Track } from '@/api/types';
 
 function statusLabel(task: TorrentTask): string {
   switch (task.state) {
@@ -79,6 +81,24 @@ function toLocalFileUri(path: string): string {
   return `file://${normalized.startsWith('/') ? '' : '/'}${normalized}`;
 }
 
+function isAudioTorrentFile(name: string): boolean {
+  return /\\.(mp3|m4a|flac|wav|ogg|aac|opus|wma|aiff)$/i.test(name);
+}
+
+function makeTorrentTrack(task: TorrentTask, file: TorrentFile): Track {
+  const id = `torrent-${task.id}-${file.index}`;
+  return {
+    id,
+    title: file.name.replace(/\\.[^.]+$/, '') || file.name,
+    artist: 'Torrent download',
+    album: task.name,
+    artwork: '',
+    duration: 0,
+    source: 'youtube',
+    videoId: `local-${id}`,
+  };
+}
+
 function openExportedFile(file: TorrentFile) {
   if (!file.exportedPath) return;
   const mime = guessMime(file.name);
@@ -114,6 +134,7 @@ export default function DownloadsRoute() {
   const c = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const support = torrentSupport();
+  const { addLocalDownload, toggleDownload } = useDownloads();
   const [magnet, setMagnet] = useState('');
   const [busy, setBusy] = useState(false);
   const [tasks, setTasks] = useState<TorrentTask[]>([]);
@@ -141,7 +162,7 @@ export default function DownloadsRoute() {
       .catch(() => {});
     const sub = subscribeTorrentUpdates((next) => setTasks(next));
     consumeLastTorrentDiagnostic()
-      .then((diagnostic) => {
+      .then(async (diagnostic) => {
         if (diagnostic) {
           await recordDiagnostic({
             level: 'warning',
@@ -151,12 +172,22 @@ export default function DownloadsRoute() {
           });
         }
       })
-      .catch(() => {});
+      .catch((error) => { void recordError('Torrent diagnostics checkpoint', error, 'warning', 'torrent'); });
     return () => {
       cancelled = true;
       sub?.remove();
     };
   }, []);
+
+  // Completed audio files stay private and become ordinary offline tracks in Library → Downloads.
+  useEffect(() => {
+    for (const task of tasks) {
+      for (const file of task.files) {
+        if (!file.exportedPath || !isAudioTorrentFile(file.name)) continue;
+        addLocalDownload(makeTorrentTrack(task, file), toLocalFileUri(file.exportedPath), file.size);
+      }
+    }
+  }, [tasks, addLocalDownload]);
 
   const selectedTask = useMemo(
     () => tasks.find((t) => t.id === selectedTaskId) ?? null,
@@ -214,6 +245,7 @@ export default function DownloadsRoute() {
       selectTask(task.id);
       await refresh();
     } catch (e) {
+      void recordError('Torrent add magnet', e, 'error', 'torrent');
       const msg = e instanceof Error ? e.message : 'Could not start download.';
       Alert.alert('Could not add download', msg);
     } finally {
@@ -227,6 +259,7 @@ export default function DownloadsRoute() {
       else await pauseTorrent(task.id);
       await refresh();
     } catch (e) {
+      void recordError('Torrent pause or resume', e, 'error', 'torrent');
       const msg = e instanceof Error ? e.message : 'Action failed.';
       Alert.alert('Download', msg);
     }
@@ -243,7 +276,9 @@ export default function DownloadsRoute() {
             await removeTorrent(task.id, false);
             if (selectedTaskId === task.id) selectTask(null);
             await refresh();
-          } catch {}
+          } catch (error) {
+            void recordError('Torrent remove', error, 'error', 'torrent');
+          }
         },
       },
       {
@@ -252,9 +287,14 @@ export default function DownloadsRoute() {
         onPress: async () => {
           try {
             await removeTorrent(task.id, true);
+            for (const file of task.files) {
+              if (file.exportedPath && isAudioTorrentFile(file.name)) toggleDownload(makeTorrentTrack(task, file));
+            }
             if (selectedTaskId === task.id) selectTask(null);
             await refresh();
-          } catch {}
+          } catch (error) {
+            void recordError('Torrent remove and delete', error, 'error', 'torrent');
+          }
         },
       },
     ]);
@@ -274,6 +314,7 @@ export default function DownloadsRoute() {
       if (selectedTask.state === 'paused') await resumeTorrent(selectedTask.id);
       await refresh();
     } catch (e) {
+      void recordError('Torrent file selection', e, 'error', 'torrent');
       const msg = e instanceof Error ? e.message : 'Could not update file selection.';
       Alert.alert('Download', msg);
     }
@@ -480,7 +521,7 @@ export default function DownloadsRoute() {
               </PressableScale>
             </View>
             <Text style={styles.saveHint}>
-              Files go to Download/eeshara/<Text style={styles.saveHintStrong}>videos</Text>, <Text style={styles.saveHintStrong}>songs</Text>, <Text style={styles.saveHintStrong}>images</Text>, or <Text style={styles.saveHintStrong}>files</Text> automatically.
+              Completed files stay inside Eeshara's private storage. Audio is added to Library → Downloads automatically.<Text style={styles.saveHintStrong}>videos</Text>, <Text style={styles.saveHintStrong}>songs</Text>, <Text style={styles.saveHintStrong}>images</Text>, or <Text style={styles.saveHintStrong}>files</Text> automatically.
             </Text>
             {supportMessage ? <Text style={styles.supportText}>{supportMessage}</Text> : null}
           </View>
