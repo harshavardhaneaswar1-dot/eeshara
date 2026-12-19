@@ -212,10 +212,10 @@ export default function DiagnosticsScreen() {
         <View style={[styles.limitNote, { borderColor: tc.hairline }]}>
           <Text style={[styles.noteTitle, { color: tc.text }]}>What the nurse can currently see</Text>
           <Text style={[styles.body, { color: tc.textSecondary }]}>
-            Uncaught JavaScript errors, React screen-render errors and saved torrent diagnostic checkpoints. Other modules need explicit error reporting to appear here.
+            Uncaught JavaScript errors, React screen-render errors, console warnings/errors, failed network requests, JioSaavn and YouTube API failures, audio playback failures, music download failures and saved torrent diagnostic checkpoints.
           </Text>
           <Text style={[styles.body, { color: tc.textSecondary }]}>
-            Android may keep some hard native crash dumps outside the app. Eeshara cannot read every system-level crash automatically.
+            More module-specific checks (such as storage, permissions, file handling and individual screen operations) can be added as they are instrumented. Android may keep hard native crash dumps outside the app, so those cannot all be read automatically.
           </Text>
         </View>
       </ScrollView>
