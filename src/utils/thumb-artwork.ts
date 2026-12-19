@@ -17,7 +17,6 @@ const YOUTUBE_HOSTS = /googleusercontent\.com|ytimg\.com/;
  * marker sits at the end of the URL, so nothing here is anchored to `$`.
  */
 const CROP_SIZE = /w(\d+)-h(\d+)/;
-const SIZE_PARAM = /=s\d+/;
 const FILENAME_SIZE = /(^|[^0-9])\d{2,4}x\d{2,4}/;
 
 function resize(url: string, size: string): string {
