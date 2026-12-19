@@ -1,6 +1,10 @@
 package expo.modules.torrentdownloader
 
+import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -8,10 +12,7 @@ import org.libtorrent4j.Priority
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
 
-/**
- * Keeps torrent staging data and completed exports in Eeshara's private app
- * storage. Nothing is written to the public Downloads directory or MediaStore.
- */
+/** Keeps torrent staging data private and publishes completed audio to shared Music storage. */
 internal class TorrentFileStorage(private val contextProvider: () -> Context) {
   private val context: Context get() = contextProvider()
 
@@ -29,6 +30,42 @@ internal class TorrentFileStorage(private val contextProvider: () -> Context) {
       throw IllegalStateException("Could not create private torrent download folder")
     }
     return dir
+  }
+
+  /**
+   * Publish a completed audio file through MediaStore. Android indexes it as
+   * music, so VLC and other players can discover it without storage permissions.
+   */
+  fun publishAudioFile(source: File, displayName: String): String {
+    if (!source.isFile || source.length() <= 0L) {
+      throw IllegalArgumentException("Completed audio file is missing or empty")
+    }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      throw IllegalStateException("Shared audio publishing requires Android 10 or newer")
+    }
+    val cleanName = displayName.substringAfterLast('/').substringAfterLast('\\\\')
+      .replace(Regex("[\\\\\\\\/:*?\\"<>|]"), "_")
+      .ifBlank { "Eeshara download.m4a" }
+    val resolver = context.contentResolver
+    val values = ContentValues().apply {
+      put(MediaStore.Audio.Media.DISPLAY_NAME, cleanName)
+      put(MediaStore.Audio.Media.MIME_TYPE, TorrentFilePolicy.mimeForName(cleanName))
+      put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/Eeshara")
+      put(MediaStore.Audio.Media.IS_PENDING, 1)
+    }
+    val uri: Uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+      ?: throw IllegalStateException("Could not create shared music entry")
+    try {
+      resolver.openOutputStream(uri, "w")?.use { output ->
+        FileInputStream(source).use { input -> input.copyTo(output) }
+      } ?: throw IllegalStateException("Could not open shared music output")
+      val ready = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
+      resolver.update(uri, ready, null, null)
+      return uri.toString()
+    } catch (error: Throwable) {
+      try { resolver.delete(uri, null, null) } catch (_: Throwable) {}
+      throw error
+    }
   }
 
   fun deleteExportedPath(path: String) {
