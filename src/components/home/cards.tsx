@@ -117,7 +117,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   artFrame: {
     width: '100%',
     aspectRatio: 1,
-    borderRadius: radius.lg,
+    borderRadius: radius.xl,
     overflow: 'hidden',
     backgroundColor: c.surface2,
     borderWidth: 1,
