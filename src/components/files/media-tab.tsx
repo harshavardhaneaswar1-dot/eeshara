@@ -126,7 +126,10 @@ export function MediaTab({
   }, [category, granularPermission, isImages, mediaType, sort, title]);
 
   useEffect(() => {
-    void load(false);
+    const frame = requestAnimationFrame(() => {
+      void load(false);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [load]);
 
   useEffect(() => {
