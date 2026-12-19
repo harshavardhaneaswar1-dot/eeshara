@@ -74,7 +74,7 @@ const SETTINGS_SECTIONS = [
   { title: 'Appearance', keywords: 'accent colour color theme palette' },
   { title: 'Playback', keywords: 'sleep timer stats autoplay audio quality data saver' },
   { title: 'Assistant', keywords: 'ai providers keys persona' },
-  { title: 'Data', keywords: 'history recent memory share storage cache reset' },
+  { title: 'Data', keywords: 'history recent memory share storage cache reset diagnostics errors crash logs' },
   { title: 'About', keywords: 'version updates terms jiosaavn youtube' },
 ] as const;
 
@@ -671,6 +671,11 @@ export default function SettingsScreen() {
             }}
           />
           <StorageSettingsRow onPress={() => router.push('/cache')} />
+          <SettingsRow
+            label="Diagnostics & error history"
+            icon={{ ios: 'waveform.path.ecg', android: 'monitor_heart', web: 'monitor_heart' }}
+            onPress={() => router.push('/diagnostics')}
+          />
           <SettingsRow
             label="Reset app"
             icon={{ ios: 'trash', android: 'delete', web: 'delete' }}
