@@ -104,11 +104,18 @@ class TorrentDownloaderModule : Module() {
     sm.addListener(object : AlertListener {
       override fun types(): IntArray? = null
       override fun alert(alert: Alert<*>) {
-        try { handleAlert(alert) } catch (_: Throwable) {}
+        try {
+          handleAlert(alert)
+        } catch (error: Throwable) {
+          recordDiagnostic("alert.failure", "type=${alert.type()}; ${error.javaClass.simpleName}: ${error.message}")
+          Log.e("EesharaTorrent", "Torrent alert handler failed", error)
+        }
       }
     })
     sm.start()
-    try { sm.startDht() } catch (_: Throwable) {}
+    try { sm.startDht() } catch (error: Throwable) {
+      recordDiagnostic("session.dht.failure", "${error.javaClass.simpleName}: ${error.message}")
+    }
     session = sm
     ticker = executor.scheduleAtFixedRate({
       try { tick() } catch (_: Throwable) {}
@@ -311,7 +318,10 @@ class TorrentDownloaderModule : Module() {
           changed = true
         }
         if (state == "downloading" || state == "finished") fileStorage.exportAll(task, handle)
-      } catch (_: Throwable) {}
+      } catch (error: Throwable) {
+        recordDiagnostic("tick.failure", "task=${task.id}; ${error.javaClass.simpleName}: ${error.message}")
+        Log.e("EesharaTorrent", "Torrent status update failed for ${task.id}", error)
+      }
     }
     if (changed) emitSnapshot()
   }
@@ -396,10 +406,12 @@ class TorrentDownloaderModule : Module() {
       if (sm != null && handle != null && handle.isValid()) {
         sm.remove(handle)
       }
-    } catch (_: Throwable) {}
+    } catch (error: Throwable) {
+      recordDiagnostic("remove.native.failure", "task=${id}; ${error.javaClass.simpleName}: ${error.message}")
+    }
     if (deleteFiles) {
       try { File(task.savePath).deleteRecursively() } catch (_: Throwable) {}
-      // delete exported public files
+      // delete completed files from Eeshara's private download folders
       for (f in task.files) {
         val p = task.fileExports[f.index] ?: continue
         fileStorage.deleteExportedPath(p)
@@ -420,7 +432,9 @@ class TorrentDownloaderModule : Module() {
       task.totalWanted = status.totalWanted()
       task.state = mapState(handle)
       task.name = safeName(handle)
-    } catch (_: Throwable) {}
+    } catch (error: Throwable) {
+      recordDiagnostic("task.update.failure", "task=${id}; ${error.javaClass.simpleName}: ${error.message}")
+    }
   }
 
   private fun emitSnapshot(force: Boolean = false) {
