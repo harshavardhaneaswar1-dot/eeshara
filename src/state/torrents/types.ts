@@ -40,6 +40,7 @@ export type TorrentUpdateEvent = { tasks?: TorrentTask[] };
 
 export type NativeTorrentDownloaderModule = {
   startMagnet(magnet: string): Promise<TorrentTask>;
+  publishMediaFile(sourceUri: string, displayName: string): Promise<string>;
   publishAudioFile(sourceUri: string, displayName: string): Promise<string>;
   list(): Promise<TorrentTask[]>;
   pause(id: string): Promise<boolean>;
