@@ -262,7 +262,7 @@ function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
   // Back is the platform's own back action -- nothing here overrides it.
   const pushOptions = () => ({} as const);
 
-  // Genuine ephemeral surfaces (player, queue, lyrics, file-viewer) rise from
+  // Genuine ephemeral surfaces (player, lyrics, file-viewer) rise from
   // the bottom as modals. Back pops the stack, which dismisses the modal and
   // reverses the same gesture on Android. Reduced motion becomes a crossfade.
   const sheetOptions = (fadeOnly = false) =>
@@ -310,7 +310,6 @@ function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
                   <Stack.Screen name="setup" options={{ animation: 'none' }} />
                   {/* Sheets: ephemeral surfaces with gesture dismissal */}
                   <Stack.Screen name="player" options={sheetOptions()} />
-                  <Stack.Screen name="queue" options={sheetOptions()} />
                   <Stack.Screen name="lyrics" options={sheetOptions()} />
                   <Stack.Screen name="file-viewer" options={sheetOptions()} />
                   {/* Pushes: hierarchy pages with platform back navigation */}

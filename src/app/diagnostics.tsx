@@ -108,11 +108,15 @@ export default function DiagnosticsScreen() {
         <View style={styles.metrics}>
           <View style={[styles.metric, { backgroundColor: tc.surface1, borderColor: tc.hairline }]}>
             <Text style={[styles.metricValue, { color: tc.text }]}>{entries.length}</Text>
-            <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Total events</Text>
+            <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>All events</Text>
           </View>
           <View style={[styles.metric, { backgroundColor: tc.surface1, borderColor: tc.hairline }]}>
             <Text style={[styles.metricValue, { color: tc.danger }]}>{counts.crash}</Text>
             <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Crashes</Text>
+          </View>
+          <View style={[styles.metric, { backgroundColor: tc.surface1, borderColor: tc.hairline }]}>
+            <Text style={[styles.metricValue, { color: tc.accent }]}>{counts.error}</Text>
+            <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Errors</Text>
           </View>
           <View style={[styles.metric, { backgroundColor: tc.surface1, borderColor: tc.hairline }]}>
             <Text style={[styles.metricValue, { color: tc.warning }]}>{counts.warning}</Text>
@@ -177,7 +181,7 @@ export default function DiagnosticsScreen() {
         ) : visibleEntries.map((entry) => {
           const expanded = expandedId === entry.id;
           return (
-            <View key={entry.id} style={[styles.event, { backgroundColor: tc.surface1, borderColor: tc.hairline }]}>
+            <View key={entry.id} style={[styles.event, { backgroundColor: tc.surface1, borderColor: tc.hairline, borderLeftColor: levelColor(entry.level) }]}>
               <PressableScale
                 onPress={() => setExpandedId(expanded ? null : entry.id)}
                 style={styles.eventPress}
@@ -233,8 +237,8 @@ export default function DiagnosticsScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
-  hero: { padding: spacing.lg, borderRadius: radius.lg, borderWidth: 1, gap: spacing.md },
+  content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.lg },
+  hero: { padding: spacing.lg, borderRadius: radius.xl, borderWidth: 1, gap: spacing.md },
   heroTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   pulse: { width: 48, height: 48, borderRadius: radius.md, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   pulseText: { fontSize: 24, fontWeight: '700' },
@@ -245,10 +249,10 @@ const styles = StyleSheet.create({
   statusDot: { width: 8, height: 8, borderRadius: radius.pill },
   statusText: { ...type.bodySemiBold, flex: 1 },
   statusMeta: { ...type.caption, fontVariant: ['tabular-nums'] },
-  metrics: { flexDirection: 'row', gap: spacing.sm },
-  metric: { flex: 1, minWidth: 0, padding: spacing.md, borderRadius: radius.lg, borderWidth: 1, gap: spacing.xs },
+  metrics: { flexDirection: 'row', gap: spacing.xs },
+  metric: { flex: 1, minWidth: 0, paddingVertical: spacing.md, paddingHorizontal: spacing.xs, borderRadius: radius.lg, borderWidth: 1, alignItems: 'center', gap: spacing.xs },
   metricValue: { ...type.title, fontVariant: ['tabular-nums'] },
-  metricLabel: { ...type.caption },
+  metricLabel: { ...type.caption, textAlign: 'center' },
   actions: { flexDirection: 'row', gap: spacing.sm },
   primaryAction: { minHeight: control.md, flex: 1.4, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.md },
   primaryActionText: { ...type.button },
@@ -262,8 +266,8 @@ const styles = StyleSheet.create({
   filterText: { ...type.caption },
   empty: { padding: spacing.lg, borderRadius: radius.lg, borderWidth: 1, gap: spacing.xs },
   emptyTitle: { ...type.bodySemiBold },
-  event: { borderRadius: radius.lg, borderWidth: 1, overflow: 'hidden' },
-  eventPress: { padding: spacing.md, gap: spacing.sm },
+  event: { borderRadius: radius.xl, borderWidth: 1, borderLeftWidth: 3, overflow: 'hidden' },
+  eventPress: { padding: spacing.lg, gap: spacing.md },
   eventTop: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   eventCopy: { flex: 1, gap: spacing.xs },
   source: { ...type.bodySemiBold },
@@ -278,6 +282,6 @@ const styles = StyleSheet.create({
   detailLabel: { ...type.caption, letterSpacing: 0.5 },
   detailValue: { ...type.bodySm },
   stack: { ...type.caption, fontFamily: 'monospace', lineHeight: 17 },
-  limitNote: { borderWidth: 1, borderRadius: radius.lg, padding: spacing.md, gap: spacing.sm, marginTop: spacing.xs },
+  limitNote: { borderWidth: 1, borderRadius: radius.xl, padding: spacing.lg, gap: spacing.sm, marginTop: spacing.xs },
   noteTitle: { ...type.bodySemiBold },
 });
