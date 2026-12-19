@@ -45,6 +45,10 @@ class TorrentDownloaderModule : Module() {
       startMagnet(magnet)
     }
 
+    AsyncFunction("publishAudioFile") { sourcePath: String, displayName: String ->
+      fileStorage.publishAudioFile(File(sourcePath), displayName)
+    }
+
     AsyncFunction("list") {
       ensureSession()
       tasks.values.map { it.toMap() }.sortedByDescending { (it["addedAt"] as? Number)?.toLong() ?: 0L }
