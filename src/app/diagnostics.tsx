@@ -74,7 +74,7 @@ export default function DiagnosticsScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: tc.bg }]} edges={['top', 'bottom']}>
       <ScreenHeader title="Eeshara Nurse" subtitle="App health & incident centre" />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={[styles.hero, { backgroundColor: tc.surface, borderColor: tc.hairline }]}>
+        <View style={[styles.hero, { backgroundColor: tc.surface1, borderColor: tc.hairline }]}>
           <View style={styles.heroTop}>
             <View style={[styles.pulse, { backgroundColor: tc.accentSoft, borderColor: tc.accentBorder }]}>
               <Text style={[styles.pulseText, { color: tc.accent }]}>✚</Text>
@@ -98,15 +98,15 @@ export default function DiagnosticsScreen() {
         </View>
 
         <View style={styles.metrics}>
-          <View style={[styles.metric, { backgroundColor: tc.surface, borderColor: tc.hairline }]}>
+          <View style={[styles.metric, { backgroundColor: tc.surface1, borderColor: tc.hairline }]}>
             <Text style={[styles.metricValue, { color: tc.text }]}>{entries.length}</Text>
             <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Total events</Text>
           </View>
-          <View style={[styles.metric, { backgroundColor: tc.surface, borderColor: tc.hairline }]}>
+          <View style={[styles.metric, { backgroundColor: tc.surface1, borderColor: tc.hairline }]}>
             <Text style={[styles.metricValue, { color: tc.danger }]}>{counts.crash}</Text>
             <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Crashes</Text>
           </View>
-          <View style={[styles.metric, { backgroundColor: tc.surface, borderColor: tc.hairline }]}>
+          <View style={[styles.metric, { backgroundColor: tc.surface1, borderColor: tc.hairline }]}>
             <Text style={[styles.metricValue, { color: tc.warning }]}>{counts.warning}</Text>
             <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Warnings</Text>
           </View>
@@ -156,7 +156,7 @@ export default function DiagnosticsScreen() {
         </View>
 
         {visibleEntries.length === 0 ? (
-          <View style={[styles.empty, { backgroundColor: tc.surface, borderColor: tc.hairline }]}>
+          <View style={[styles.empty, { backgroundColor: tc.surface1, borderColor: tc.hairline }]}>
             <Text style={[styles.emptyTitle, { color: tc.text }]}>
               {loading ? 'Loading records…' : entries.length ? 'No events in this filter' : 'The record book is empty'}
             </Text>
@@ -169,7 +169,7 @@ export default function DiagnosticsScreen() {
         ) : visibleEntries.map((entry) => {
           const expanded = expandedId === entry.id;
           return (
-            <View key={entry.id} style={[styles.event, { backgroundColor: tc.surface, borderColor: tc.hairline }]}>
+            <View key={entry.id} style={[styles.event, { backgroundColor: tc.surface1, borderColor: tc.hairline }]}>
               <PressableScale
                 onPress={() => setExpandedId(expanded ? null : entry.id)}
                 style={styles.eventPress}
