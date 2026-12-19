@@ -10,11 +10,11 @@ export type {
 export { isTorrentReady, torrentSupport } from './native';
 export { formatBytes, formatSpeed, isMagnetLink, torrentCategory } from './formatters';
 
-/** Copy an app-private audio file into Android's shared Music/Eeshara collection. */
-export async function publishDownloadedAudio(sourceUri: string, displayName: string): Promise<string | null> {
+/** Copy a completed media file into Android's shared media collections. */
+export async function publishDownloadedMedia(sourceUri: string, displayName: string): Promise<string | null> {
   const native = getNativeTorrentModule();
   if (!native) return null;
-  return native.publishAudioFile(sourceUri, displayName);
+  return native.publishMediaFile(sourceUri, displayName);
 }
 
 export async function startMagnet(magnet: string): Promise<TorrentTask> {
