@@ -49,7 +49,6 @@ internal class TorrentFileStorage(private val contextProvider: () -> Context) {
       .replace(":", "_")
       .replace("*", "_")
       .replace("?", "_")
-      .replace("\\"", "_")
       .replace("<", "_")
       .replace(">", "_")
       .replace("|", "_")
