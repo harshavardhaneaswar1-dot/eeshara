@@ -166,7 +166,8 @@ export default function DownloadsRoute() {
         if (cancelled) return;
         storedFileIdsRef.current = new Set([...storedFileIdsRef.current, ...files.map((file) => file.id)]);
         setStoredFiles((previous) => {
-          const merged = new Map(files.map((file) => [file.id, file]));
+          const merged = new Map<string, StoredTorrentFile>();
+          for (const file of files) merged.set(file.id, file);
           for (const file of previous) merged.set(file.id, file);
           return [...merged.values()].sort((a, b) => b.downloadedAt - a.downloadedAt);
         });
@@ -351,7 +352,7 @@ export default function DownloadsRoute() {
         },
       },
     ]);
-  }, [refresh, selectTask, selectedTaskId]);
+  }, [refresh, selectTask, selectedTaskId, toggleDownload]);
 
   const onApplySelection = useCallback(async () => {
     if (!selectedTask) return;
