@@ -19,9 +19,9 @@ type DiagnosticInput = Omit<DiagnosticEntry, 'id' | 'timestamp'>;
 
 function redact(value: string): string {
   return value
-    .replace(/(api[_-]?key|access[_-]?token|refresh[_-]?token|authorization)(\\s*[:=]\\s*)[^\\s,;]+/gi, '$1$2[REDACTED]')
-    .replace(/Bearer\\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
-    .replace(/https?:\\/\\/([^\\s?]+)\\?[^\\s]*/gi, 'https://$1?[QUERY_REDACTED]')
+    .replace(/(api[_-]?key|access[_-]?token|refresh[_-]?token|authorization)(\s*[:=]\s*)[^\s,;]+/gi, '$1$2[REDACTED]')
+    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/https?:\/\/([^\s?]+)\?[^\s]*/gi, 'https://$1?[QUERY_REDACTED]')
     .slice(0, 12000);
 }
 
