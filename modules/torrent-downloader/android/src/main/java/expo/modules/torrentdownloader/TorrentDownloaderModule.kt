@@ -46,7 +46,7 @@ class TorrentDownloaderModule : Module() {
     }
 
     AsyncFunction("publishAudioFile") { sourcePath: String, displayName: String ->
-      fileStorage.publishAudioFile(File(sourcePath), displayName)
+      fileStorage.publishAudioFile(File(android.net.Uri.parse(sourcePath).path ?: sourcePath), displayName)
     }
 
     AsyncFunction("list") {
