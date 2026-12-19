@@ -171,7 +171,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   content: {
     paddingHorizontal: spacing.xl,
-    paddingTop: spacing.md,
+    paddingTop: spacing.lg,
     paddingBottom: spacing.xxl,
   },
   sectionLabel: {
@@ -183,7 +183,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: spacing.sm,
+    gap: spacing.md,
   },
   search: {
     marginBottom: spacing.sm,
