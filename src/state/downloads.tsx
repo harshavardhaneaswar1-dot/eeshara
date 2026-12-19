@@ -128,7 +128,8 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
           setLoaded(true);
         }
       })
-      .catch(() => {
+      .catch((error) => {
+        void recordError('Download index hydration', error, 'warning', 'storage');
         if (!cancelled) setLoaded(true);
       });
     return () => {
@@ -139,8 +140,8 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   // Persist after hydration so the initial load never clobbers stored data.
   useEffect(() => {
     if (!loaded) return;
-    AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(entries)).catch(() => {
-      // downloads persistence is best-effort
+    AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(entries)).catch((error) => {
+      void recordError('Download index persistence', error, 'warning', 'storage');
     });
   }, [entries, loaded]);
 
