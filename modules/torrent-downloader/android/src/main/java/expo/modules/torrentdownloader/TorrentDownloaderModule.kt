@@ -1,18 +1,10 @@
 package expo.modules.torrentdownloader
 
-import android.content.ContentValues
 import android.content.Context
-import android.media.MediaScannerConnection
-import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -24,7 +16,6 @@ import org.libtorrent4j.Priority
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
-import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.swig.torrent_flags_t
 import org.libtorrent4j.alerts.AddTorrentAlert
 import org.libtorrent4j.alerts.Alert
@@ -92,10 +83,6 @@ class TorrentDownloaderModule : Module() {
   private fun context(): Context {
     return appContext.reactContext ?: throw CodedException("NO_CONTEXT", "Android context unavailable", null)
   }
-
-
-
-
 
   @Synchronized
   private fun ensureSession() {
@@ -283,8 +270,6 @@ class TorrentDownloaderModule : Module() {
     if (changed) emitSnapshot()
   }
 
-
-
   private fun getFiles(id: String): List<Map<String, Any?>> {
     val task = tasks[id] ?: return emptyList()
     val handle = task.handle
@@ -297,8 +282,6 @@ class TorrentDownloaderModule : Module() {
     }
     return task.files.map { it.toMap(task.fileExports[it.index], fileStorage.isFileDone(task, it)) }
   }
-
-
 
   private fun setFilePriorities(id: String, selectedIndexes: List<Int>) {
     val task = tasks[id] ?: throw CodedException("NOT_FOUND", "Download not found", null)
@@ -341,26 +324,6 @@ class TorrentDownloaderModule : Module() {
     }
     emitSnapshot(force = true)
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   private fun updateTask(id: String) {
     val task = tasks[id] ?: return
