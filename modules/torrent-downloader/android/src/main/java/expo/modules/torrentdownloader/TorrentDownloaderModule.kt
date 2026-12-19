@@ -418,7 +418,7 @@ class TorrentDownloaderModule : Module() {
     } catch (_: Throwable) { false }
     if (!done) return
 
-    val category = categoryFor(fileState.name)
+    val category = TorrentFilePolicy.categoryFor(fileState.name)
     val displayName = fileState.name.ifBlank { "download-$index" }
 
     val exportedPath = if (hasAllFilesAccess()) {
@@ -484,7 +484,7 @@ class TorrentDownloaderModule : Module() {
       return exportToPublicFolder(source, displayName, category)
     }
     return try {
-      val mime = mimeForName(displayName)
+      val mime = TorrentFilePolicy.mimeForName(displayName)
       val values = ContentValues().apply {
         put(MediaStore.Downloads.DISPLAY_NAME, displayName)
         put(MediaStore.Downloads.MIME_TYPE, mime)
@@ -532,37 +532,6 @@ class TorrentDownloaderModule : Module() {
       if (path.startsWith("content://")) return
       MediaScannerConnection.scanFile(context(), arrayOf(path), null, null)
     } catch (_: Throwable) {}
-  }
-
-  private fun categoryFor(name: String): String {
-    val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
-    return when (ext) {
-      "mp4", "mkv", "avi", "mov", "webm", "m4v", "flv", "ts", "3gp", "wmv" -> "videos"
-      "mp3", "m4a", "flac", "wav", "ogg", "aac", "opus", "wma", "aiff" -> "songs"
-      else -> "files"
-    }
-  }
-
-  private fun mimeForName(name: String): String {
-    val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
-    return when (ext) {
-      "mp4", "m4v" -> "video/mp4"
-      "mkv" -> "video/x-matroska"
-      "webm" -> "video/webm"
-      "mov" -> "video/quicktime"
-      "avi" -> "video/x-msvideo"
-      "mp3" -> "audio/mpeg"
-      "m4a", "aac" -> "audio/mp4"
-      "flac" -> "audio/flac"
-      "wav" -> "audio/wav"
-      "ogg", "opus" -> "audio/ogg"
-      "pdf" -> "application/pdf"
-      "zip" -> "application/zip"
-      "txt" -> "text/plain"
-      "jpg", "jpeg" -> "image/jpeg"
-      "png" -> "image/png"
-      else -> "application/octet-stream"
-    }
   }
 
   private fun updateTask(id: String) {
