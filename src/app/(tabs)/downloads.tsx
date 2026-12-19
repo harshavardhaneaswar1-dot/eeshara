@@ -18,6 +18,7 @@ import { TabScreen } from '@/components/tabs/tab-screen';
 import { control, layout, radius, spacing, type } from '@/constants/tokens';
 import { useThemedColors, useThemedStyles, type ThemeColors } from '@/theme';
 import {
+  consumeLastTorrentDiagnostic,
   formatBytes,
   formatSpeed,
   getTorrentFiles,
@@ -138,6 +139,16 @@ export default function DownloadsRoute() {
       })
       .catch(() => {});
     const sub = subscribeTorrentUpdates((next) => setTasks(next));
+    consumeLastTorrentDiagnostic()
+      .then((diagnostic) => {
+        if (diagnostic) {
+          Alert.alert(
+            'Torrent diagnostic checkpoint',
+            `Last saved operation: ${diagnostic}\n\nIf Eeshara closed during a torrent action, share this message.`,
+          );
+        }
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
       sub?.remove();
@@ -466,7 +477,7 @@ export default function DownloadsRoute() {
               </PressableScale>
             </View>
             <Text style={styles.saveHint}>
-              Files go to <Text style={styles.saveHintStrong}>Download/eeshara/videos</Text>, <Text style={styles.saveHintStrong}>songs</Text>, or <Text style={styles.saveHintStrong}>files</Text> automatically.
+              Files go to Download/eeshara/<Text style={styles.saveHintStrong}>videos</Text>, <Text style={styles.saveHintStrong}>songs</Text>, <Text style={styles.saveHintStrong}>images</Text>, or <Text style={styles.saveHintStrong}>files</Text> automatically.
             </Text>
             {supportMessage ? <Text style={styles.supportText}>{supportMessage}</Text> : null}
           </View>
