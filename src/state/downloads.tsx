@@ -396,6 +396,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   const addLocalDownload = useCallback((track: Track, localUri: string, size: number | null = null) => {
     const existing = entriesRef.current.find((entry) => entry.track.id === track.id);
     if (existing) {
+      if (existing.localUri === localUri && existing.size === size) return;
       const updated = { ...existing, track, localUri, size };
       const next = [updated, ...entriesRef.current.filter((entry) => entry.track.id !== track.id)];
       entriesRef.current = next;
