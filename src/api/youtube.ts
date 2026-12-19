@@ -1,4 +1,5 @@
 import { getCountry } from '@/state/preferences';
+import { recordError } from '@/state/diagnostics';
 import { foldText, titleScore } from '@/utils/title-match';
 
 import type { Track, YoutubeTrack } from './types';
@@ -123,10 +124,11 @@ async function postJson(
       throw new Error('YouTube returned an unexpected response.');
     }
   } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
-      throw new Error('YouTube took too long to respond.');
-    }
-    throw error;
+    const reported = error instanceof Error && error.name === 'AbortError'
+      ? new Error('YouTube took too long to respond.')
+      : error;
+    void recordError('YouTube API', reported, 'error', 'api');
+    throw reported;
   } finally {
     clearTimeout(timer);
   }
