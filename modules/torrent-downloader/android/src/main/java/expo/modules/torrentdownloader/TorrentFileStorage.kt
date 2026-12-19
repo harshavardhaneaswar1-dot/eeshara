@@ -16,7 +16,7 @@ internal class TorrentFileStorage(private val contextProvider: () -> Context) {
   private val context: Context get() = contextProvider()
 
   fun stagingRoot(): File {
-    val dir = File(context.filesDir, "torrents")
+    val dir = File(File(File(context.filesDir, "downloads"), "torrents"), ".staging")
     if (!dir.exists() && !dir.mkdirs()) {
       throw IllegalStateException("Could not create private torrent storage")
     }
