@@ -2229,7 +2229,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.md,
+    gap: spacing.lg,
+    paddingBottom: spacing.xs,
   },
   headerLeft: {
     flexDirection: 'row',
@@ -2245,7 +2246,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     borderRadius: radius.pill,
   },
   title: {
-    ...type.display,
+    ...type.screenTitle,
     color: c.text,
   },
   chatWrap: {
