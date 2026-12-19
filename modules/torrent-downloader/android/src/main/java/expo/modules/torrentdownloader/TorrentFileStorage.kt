@@ -33,15 +33,15 @@ internal class TorrentFileStorage(private val contextProvider: () -> Context) {
   }
 
   /**
-   * Publish a completed audio file through MediaStore. Android indexes it as
-   * music, so VLC and other players can discover it without storage permissions.
+   * Publish a completed media file through Android MediaStore. Audio, video and
+   * images are indexed by their standard collections; other files go to Downloads.
    */
-  fun publishAudioFile(source: File, displayName: String): String {
+  fun publishMediaFile(source: File, displayName: String): String {
     if (!source.isFile || source.length() <= 0L) {
-      throw IllegalArgumentException("Completed audio file is missing or empty")
+      throw IllegalArgumentException("Completed media file is missing or empty")
     }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-      throw IllegalStateException("Shared audio publishing requires Android 10 or newer")
+      throw IllegalStateException("Shared media publishing requires Android 10 or newer")
     }
     val cleanName = displayName.substringAfterLast('/').substringAfterLast('\\')
       .replace("/", "_")
@@ -49,25 +49,32 @@ internal class TorrentFileStorage(private val contextProvider: () -> Context) {
       .replace(":", "_")
       .replace("*", "_")
       .replace("?", "_")
-      .replace("\"", "_")
+      .replace("\\"", "_")
       .replace("<", "_")
       .replace(">", "_")
       .replace("|", "_")
-      .ifBlank { "Eeshara download.m4a" }
+      .ifBlank { "Eeshara download" }
+    val mime = TorrentFilePolicy.mimeForName(cleanName)
+    val (collection, folder) = when {
+      mime.startsWith("audio/") -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "Music/Eeshara"
+      mime.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Movies/Eeshara"
+      mime.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Pictures/Eeshara"
+      else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI to "Download/Eeshara"
+    }
     val resolver = context.contentResolver
     val values = ContentValues().apply {
-      put(MediaStore.Audio.Media.DISPLAY_NAME, cleanName)
-      put(MediaStore.Audio.Media.MIME_TYPE, TorrentFilePolicy.mimeForName(cleanName))
-      put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/Eeshara")
-      put(MediaStore.Audio.Media.IS_PENDING, 1)
+      put(MediaStore.MediaColumns.DISPLAY_NAME, cleanName)
+      put(MediaStore.MediaColumns.MIME_TYPE, mime)
+      put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+      put(MediaStore.MediaColumns.IS_PENDING, 1)
     }
-    val uri: Uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
-      ?: throw IllegalStateException("Could not create shared music entry")
+    val uri: Uri = resolver.insert(collection, values)
+      ?: throw IllegalStateException("Could not create shared media entry")
     try {
       resolver.openOutputStream(uri, "w")?.use { output ->
         FileInputStream(source).use { input -> input.copyTo(output) }
-      } ?: throw IllegalStateException("Could not open shared music output")
-      val ready = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
+      } ?: throw IllegalStateException("Could not open shared media output")
+      val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
       resolver.update(uri, ready, null, null)
       return uri.toString()
     } catch (error: Throwable) {
@@ -114,7 +121,7 @@ internal class TorrentFileStorage(private val contextProvider: () -> Context) {
       val category = TorrentFilePolicy.categoryFor(fileState.name)
       val target = uniqueFile(privateDownloadRoot(category), fileState.name.ifBlank { "download-$index" })
       if (source.canonicalFile != target.canonicalFile) copyFile(source, target)
-      if (category == "songs") publishAudioFile(target, fileState.name)
+      if (category != "files") publishMediaFile(target, fileState.name)
       task.fileExports[index] = target.absolutePath
     } catch (error: Throwable) {
       throw IllegalStateException("Could not save completed torrent file inside Eeshara: ${error.message}", error)
