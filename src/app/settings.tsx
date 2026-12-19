@@ -672,7 +672,7 @@ export default function SettingsScreen() {
           />
           <StorageSettingsRow onPress={() => router.push('/cache')} />
           <SettingsRow
-            label="Diagnostics & error history"
+            label="Eeshara Nurse"
             icon={{ ios: 'waveform.path.ecg', android: 'monitor_heart', web: 'monitor_heart' }}
             onPress={() => router.push('/diagnostics')}
           />
