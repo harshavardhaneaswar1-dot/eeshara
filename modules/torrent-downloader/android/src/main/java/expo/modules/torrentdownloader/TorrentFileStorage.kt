@@ -94,12 +94,19 @@ internal class TorrentFileStorage(private val contextProvider: () -> Context) {
     return try {
       val ti = handle.torrentFile() ?: return null
       val rel = ti.files().filePath(fileState.index)
-      val base = File(task.savePath)
-      val candidate = File(base, rel)
-      if (candidate.exists()) return candidate
-      // sometimes libtorrent uses the torrent name as root
-      val alt = File(base, fileState.name)
-      if (alt.exists()) return alt
+      val base = File(task.savePath).canonicalFile
+      val rootPrefix = base.path.trimEnd(File.separatorChar) + File.separator
+      fun containedFile(relativePath: String): File? {
+        if (relativePath.isBlank()) return null
+        val resolved = File(base, relativePath).canonicalFile
+        // Torrent metadata is untrusted: reject absolute paths, traversal, and
+        // symlinks that resolve outside the task's private staging directory.
+        if (!resolved.path.startsWith(rootPrefix)) return null
+        return resolved.takeIf { it.isFile }
+      }
+      containedFile(rel)?.let { return it }
+      // Some libtorrent layouts include the torrent name as a root directory.
+      containedFile(fileState.name)?.let { return it }
       null
     } catch (_: Throwable) {
       null
