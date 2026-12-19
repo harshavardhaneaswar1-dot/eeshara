@@ -51,7 +51,7 @@ jobs:
       - name: Verify expo-audio patch is applied
         run: npx patch-package
       - name: Generate Expo env types
-        run: printf '/// <reference types="expo/types" />\\n' > expo-env.d.ts
+        run: printf '/// <reference types="expo/types" />\n' > expo-env.d.ts
       - name: Typecheck
         run: npx tsc --noEmit
       - name: Generate native Android project
@@ -61,7 +61,7 @@ jobs:
         run: npx expo prebuild --platform android --no-install --clean
       - name: Enforce Android minimum SDK
         run: |
-          printf '\\n' >> android/gradle.properties
+          printf '\n' >> android/gradle.properties
           echo "android.minSdkVersion=28" >> android/gradle.properties
           grep -n "android.minSdkVersion" android/gradle.properties
       - name: Set up Java
@@ -99,9 +99,9 @@ jobs:
             KEY_PASS="$CI_PASSWORD"
           else
             echo "No secret keystore and no cache hit - generating a fresh CI key."
-            keytool -genkeypair -v -storetype PKCS12 -keystore "$KEYSTORE_PATH" \\
-              -alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \\
-              -storepass "$CI_PASSWORD" -keypass "$CI_PASSWORD" \\
+            keytool -genkeypair -v -storetype PKCS12 -keystore "$KEYSTORE_PATH" \
+              -alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$CI_PASSWORD" -keypass "$CI_PASSWORD" \
               -dname "CN=Eeshara CI, OU=Mobile, O=Eeshara, L=Chennai, S=TN, C=IN"
             STORE_PASS="$CI_PASSWORD"
             KEY_ALIAS_NAME="$ALIAS"
@@ -115,7 +115,7 @@ jobs:
             echo "::error::keystore does not open with the configured store password"
             exit 1
           }
-          printf '\\n' >> android/gradle.properties
+          printf '\n' >> android/gradle.properties
           {
             echo "EESHARA_UPLOAD_STORE_FILE=upload-keystore.jks"
             echo "EESHARA_UPLOAD_KEY_ALIAS=$KEY_ALIAS_NAME"
@@ -126,7 +126,7 @@ jobs:
           const fs = require('fs');
           const p = 'android/app/build.gradle';
           let g = fs.readFileSync(p, 'utf8');
-          const ANCHOR = '    signingConfigs {\\n';
+          const ANCHOR = '    signingConfigs {\n';
           if (!g.includes(ANCHOR)) {
             console.error('FAIL: signingConfigs block not found in ' + p);
             process.exit(1);
@@ -141,7 +141,7 @@ jobs:
             "            keyPassword findProperty('EESHARA_UPLOAD_KEY_PASSWORD') ?: 'android'",
             '        }',
             '',
-          ].join('\\n');
+          ].join('\n');
           g = g.replace(ANCHOR, ANCHOR + UPLOAD);
           const REL = '            signingConfig signingConfigs.debug';
           const idx = g.lastIndexOf(REL);
@@ -156,7 +156,7 @@ jobs:
           node /tmp/inject-signing.js
       - name: Configure Gradle for a 2-core runner
         run: |
-          printf '\\n' >> android/gradle.properties
+          printf '\n' >> android/gradle.properties
           {
             echo "org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
             echo "org.gradle.daemon=false"
@@ -166,7 +166,7 @@ jobs:
           } >> android/gradle.properties
       - name: Disable release lint
         run: |
-          printf '\\n' >> android/gradle.properties
+          printf '\n' >> android/gradle.properties
           echo "android.lint.checkReleaseBuilds=false" >> android/gradle.properties
           echo "android.lint.abortOnError=false" >> android/gradle.properties
       - name: Restrict ABIs to arm64-v8a
