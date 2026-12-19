@@ -148,7 +148,32 @@ class TorrentDownloaderModule : Module() {
     return try {
       val m = Regex("(?:^|[?&])xt=urn:btih:([a-fA-F0-9]{40}|[A-Z2-7]{32})(?:&|$)").find(magnet) ?: return null
       val raw = m.groupValues[1]
-      if (raw.length == 40) raw.lowercase(Locale.US) else raw.uppercase(Locale.US)
+      if (raw.length == 40) return raw.lowercase(Locale.US)
+      val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+      val bytes = ByteArray(20)
+      var buffer = 0
+      var bits = 0
+      var output = 0
+      for (character in raw.uppercase(Locale.US)) {
+        val value = alphabet.indexOf(character)
+        if (value < 0) return null
+        buffer = (buffer shl 5) or value
+        bits += 5
+        if (bits >= 8) {
+          bits -= 8
+          if (output >= bytes.size) return null
+          bytes[output++] = ((buffer shr bits) and 0xff).toByte()
+        }
+      }
+      if (output != 20) return null
+      val hex = "0123456789abcdef"
+      return buildString(40) {
+        for (byte in bytes) {
+          val value = byte.toInt() and 0xff
+          append(hex[value ushr 4])
+          append(hex[value and 0x0f])
+        }
+      }
     } catch (_: Throwable) {
       null
     }
