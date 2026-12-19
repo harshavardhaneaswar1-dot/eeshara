@@ -575,7 +575,7 @@ export default function DownloadsRoute() {
               </PressableScale>
             </View>
             <Text style={styles.saveHint}>
-              Completed files stay inside Eeshara's private storage. Audio is added to Library → Downloads automatically.
+              Completed files stay inside Eeshara&apos;s private storage. Audio is added to Library → Downloads automatically.
             </Text>
             {supportMessage ? <Text style={styles.supportText}>{supportMessage}</Text> : null}
           </View>
