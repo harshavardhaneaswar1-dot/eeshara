@@ -221,7 +221,7 @@ class TorrentDownloaderModule : Module() {
     match.handle = handle
     if (infoHash != null) match.infoHash = infoHash
     if (match.name == "Fetching metadata…" || match.name.isBlank()) match.name = name
-    if (handle.torrentFile() != null) updateFiles(match, handle)
+    if (handle.torrentFile() != null) fileStorage.updateFiles(match, handle)
   }
 
   private fun taskFor(handle: TorrentHandle): TaskState? {
@@ -277,7 +277,7 @@ class TorrentDownloaderModule : Module() {
           task.totalWanted = status.totalWanted()
           changed = true
         }
-        if (state == "downloading" || state == "finished") fileStorage.fileStorage.exportAll(task, handle)
+        if (state == "downloading" || state == "finished") fileStorage.exportAll(task, handle)
       } catch (_: Throwable) {}
     }
     if (changed) emitSnapshot()
@@ -295,7 +295,7 @@ class TorrentDownloaderModule : Module() {
         try { f.selected = handle.filePriority(f.index) != Priority.IGNORE } catch (_: Throwable) {}
       }
     }
-    return task.files.map { it.toMap(task.fileExports[it.index], isFileDone(task, it)) }
+    return task.files.map { it.toMap(task.fileExports[it.index], fileStorage.isFileDone(task, it)) }
   }
 
 
