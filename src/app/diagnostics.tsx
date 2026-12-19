@@ -26,7 +26,15 @@ export default function DiagnosticsScreen() {
     }
   }, []);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    let cancelled = false;
+    void getDiagnostics().then((records) => {
+      if (!cancelled) setEntries(records);
+    }).finally(() => {
+      if (!cancelled) setLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   const counts = useMemo(() => ({
     crash: entries.filter((entry) => entry.level === 'crash').length,
@@ -80,7 +88,7 @@ export default function DiagnosticsScreen() {
               <Text style={[styles.pulseText, { color: tc.accent }]}>✚</Text>
             </View>
             <View style={styles.heroCopy}>
-              <Text style={[styles.heroTitle, { color: tc.text }]}>Your app's nurse</Text>
+              <Text style={[styles.heroTitle, { color: tc.text }]}>Your app&apos;s nurse</Text>
               <Text style={[styles.body, { color: tc.textSecondary }]}>
                 A local record of problems Eeshara has detected. Open an incident to inspect its details.
               </Text>
