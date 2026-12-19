@@ -175,7 +175,7 @@ class TorrentDownloaderModule : Module() {
         val task = taskFor(a.handle()) ?: return
         task.name = safeName(a.handle())
         task.state = mapState(a.handle())
-        updateFiles(task, a.handle())
+        fileStorage.updateFiles(task, a.handle())
         emitSnapshot(force = true)
       }
       AlertType.STATE_CHANGED -> {
@@ -193,7 +193,7 @@ class TorrentDownloaderModule : Module() {
       AlertType.TORRENT_FINISHED -> {
         val a = alert as TorrentFinishedAlert
         val task = taskFor(a.handle()) ?: return
-        exportAll(task, a.handle())
+        fileStorage.exportAll(task, a.handle())
         task.state = "finished"
         task.progress = 1.0
         updateTask(task.id)
@@ -277,39 +277,18 @@ class TorrentDownloaderModule : Module() {
           task.totalWanted = status.totalWanted()
           changed = true
         }
-        if (state == "downloading" || state == "finished") fileStorage.exportAll(task, handle)
+        if (state == "downloading" || state == "finished") fileStorage.fileStorage.exportAll(task, handle)
       } catch (_: Throwable) {}
     }
     if (changed) emitSnapshot()
   }
 
-  private fun updateFiles(task: TaskState, handle: TorrentHandle) {
-    try {
-      val ti: TorrentInfo = handle.torrentFile() ?: return
-      val count = ti.numFiles()
-      val files = ArrayList<FileState>(count)
-      for (i in 0 until count) {
-        val path = ti.files().filePath(i)
-        val name = path.substringAfterLast('/').substringAfterLast('\\')
-        val size = ti.files().fileSize(i)
-        val selected = try {
-          val p = handle.filePriority(i)
-          p != Priority.IGNORE
-        } catch (_: Throwable) { true }
-        files.add(FileState(index = i, name = name, path = path, size = size, selected = selected))
-      }
-      task.files = files
-      task.name = safeName(handle)
-      task.totalWanted = try { handle.status().totalWanted() } catch (_: Throwable) { files.sumOf { it.size } }
-    } catch (_: Throwable) {
-      // metadata not ready yet
-    }
-  }
+
 
   private fun getFiles(id: String): List<Map<String, Any?>> {
     val task = tasks[id] ?: return emptyList()
     val handle = task.handle
-    if (handle != null && task.files.isEmpty()) updateFiles(task, handle)
+    if (handle != null && task.files.isEmpty()) fileStorage.updateFiles(task, handle)
     if (handle != null) {
       // refresh selection state
       for (f in task.files) {
@@ -319,16 +298,7 @@ class TorrentDownloaderModule : Module() {
     return task.files.map { it.toMap(task.fileExports[it.index], isFileDone(task, it)) }
   }
 
-  private fun isFileDone(task: TaskState, file: FileState): Boolean {
-    if (task.fileExports[file.index] != null) return true
-    val handle = task.handle ?: return false
-    return try {
-      val progress = handle.fileProgress()
-      if (file.index < progress.size) progress[file.index] >= file.size else false
-    } catch (_: Throwable) {
-      false
-    }
-  }
+
 
   private fun setFilePriorities(id: String, selectedIndexes: List<Int>) {
     val task = tasks[id] ?: throw CodedException("NOT_FOUND", "Download not found", null)
