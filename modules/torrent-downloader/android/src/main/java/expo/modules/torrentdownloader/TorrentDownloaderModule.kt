@@ -191,8 +191,11 @@ class TorrentDownloaderModule : Module() {
         bindHandle(a.handle())
         val task = taskFor(a.handle()) ?: return
         task.name = safeName(a.handle())
-        task.state = mapState(a.handle())
         fileStorage.updateFiles(task, a.handle())
+        // Hold the torrent after metadata arrives so the user can choose files
+        // before data transfer begins. Applying the selection resumes it.
+        try { a.handle().pause() } catch (_: Throwable) {}
+        task.state = "paused"
         emitSnapshot(force = true)
       }
       AlertType.STATE_CHANGED -> {
