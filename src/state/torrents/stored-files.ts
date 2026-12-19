@@ -1,0 +1,61 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { File } from 'expo-file-system';
+
+const STORAGE_KEY = '@eeshara/torrent-stored-files-v1';
+const MAX_STORED_FILES = 300;
+
+export type StoredTorrentFile = {
+  id: string;
+  taskId: string;
+  name: string;
+  uri: string;
+  size: number;
+  category: string;
+  downloadedAt: number;
+};
+
+function isStoredTorrentFile(value: unknown): value is StoredTorrentFile {
+  if (!value || typeof value !== 'object') return false;
+  const file = value as Record<string, unknown>;
+  return (
+    typeof file.id === 'string' &&
+    typeof file.taskId === 'string' &&
+    typeof file.name === 'string' &&
+    typeof file.uri === 'string' &&
+    typeof file.size === 'number' &&
+    typeof file.category === 'string' &&
+    typeof file.downloadedAt === 'number'
+  );
+}
+
+export async function getStoredTorrentFiles(): Promise<StoredTorrentFile[]> {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const entries = parsed.filter(isStoredTorrentFile);
+    const existing = entries.filter((entry) => {
+      try { return new File(entry.uri).exists; } catch { return false; }
+    });
+    if (existing.length !== entries.length) {
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(existing));
+    }
+    return existing.sort((a, b) => b.downloadedAt - a.downloadedAt);
+  } catch {
+    return [];
+  }
+}
+
+export async function saveStoredTorrentFile(file: StoredTorrentFile): Promise<void> {
+  const current = await getStoredTorrentFiles();
+  const existing = current.find((entry) => entry.id === file.id);
+  if (existing && existing.uri === file.uri && existing.size === file.size) return;
+  const next = [file, ...current.filter((entry) => entry.id !== file.id)].slice(0, MAX_STORED_FILES);
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+}
+
+export async function removeStoredTorrentFile(id: string): Promise<void> {
+  const current = await getStoredTorrentFiles();
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(current.filter((entry) => entry.id !== id)));
+}
