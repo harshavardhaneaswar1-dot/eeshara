@@ -657,7 +657,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     marginHorizontal: spacing.md,
     marginTop: spacing.sm,
     padding: spacing.md,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
@@ -689,7 +689,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    padding: spacing.sm,
+    padding: spacing.md,
     marginHorizontal: spacing.md,
     borderRadius: radius.md,
     backgroundColor: c.surface1,
@@ -724,7 +724,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     color: c.textSecondary,
   },
   separator: {
-    height: spacing.sm,
+    height: spacing.md,
   },
   filterEmpty: {
     paddingVertical: spacing.xl,
