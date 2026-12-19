@@ -129,12 +129,7 @@ export default function RootLayout() {
       try {
         const response = await originalFetch(input, init);
         if (!response.ok) {
-          void recordError(
-            'Network request',
-            new Error(`${method} request returned HTTP ${response.status}`),
-            'error',
-            'network',
-          ).then(() => import('@/state/diagnostics')).then(({ recordDiagnostic }) =>
+          void import('@/state/diagnostics').then(({ recordDiagnostic }) =>
             recordDiagnostic({
               level: 'error',
               source: 'Network request',
