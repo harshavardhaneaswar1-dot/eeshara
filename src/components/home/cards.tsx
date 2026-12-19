@@ -12,7 +12,7 @@ import { radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { thumbArtwork } from '@/utils/thumb-artwork';
 
-export const SQUARE_CARD_WIDTH = 132;
+export const SQUARE_CARD_WIDTH = 140;
 
 type CardProps = {
   onPress: () => void;
@@ -112,12 +112,12 @@ function Art({ uri, style }: { uri?: string; style: StyleProp<ViewStyle> }) {
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   card: {
     width: SQUARE_CARD_WIDTH,
-    gap: spacing.sm,
+    gap: spacing.md,
   },
   artFrame: {
     width: '100%',
     aspectRatio: 1,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     overflow: 'hidden',
     backgroundColor: c.surface2,
     borderWidth: 1,
