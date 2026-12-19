@@ -43,7 +43,8 @@
             "DEFAULT"
           ]
         }
-      ]
+      ],
+      "minSdkVersion": 28
     },
     "web": {
       "output": "static",
