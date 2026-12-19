@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File } from 'expo-file-system';
 
-const STORAGE_KEY = '@eeshara/torrent-stored-files-v1';
+const STORAGE_KEY = '@music/torrent-stored-files-v1';
 const MAX_STORED_FILES = 300;
 let writeQueue: Promise<void> = Promise.resolve();
 
