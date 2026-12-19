@@ -357,24 +357,24 @@ class TorrentDownloaderModule : Module() {
     val selected = selectedIndexes.toSet()
     val invalid = selected.filter { it < 0 || it >= count }
     if (invalid.isNotEmpty()) {
-      throw CodedException("INVALID_FILE_INDEX", "Selected file index is outside the torrent metadata range: \${invalid.joinToString()}", null)
+      throw CodedException("INVALID_FILE_INDEX", "Selected file index is outside the torrent metadata range: ${invalid.joinToString()}", null)
     }
     if (selected.isEmpty()) {
       throw CodedException("NO_FILES_SELECTED", "Select at least one file to download.", null)
     }
 
-    recordDiagnostic("priority.begin", "\${id}; files=\${count}; selected=\${selected.size}")
-    Log.i("EesharaTorrent", "priority begin: task=\${id} files=\${count} selected=\${selected.size}")
+    recordDiagnostic("priority.begin", "${id}; files=${count}; selected=${selected.size}")
+    Log.i("EesharaTorrent", "priority begin: task=${id} files=${count} selected=${selected.size}")
     for (i in 0 until count) {
       try {
         handle.filePriority(i, if (selected.contains(i)) Priority.DEFAULT else Priority.IGNORE)
       } catch (e: Throwable) {
-        recordDiagnostic("priority.failed", "\${id}; index=\${i}; \${e.javaClass.simpleName}: \${e.message}")
-        Log.e("EesharaTorrent", "filePriority failed at index=\${i} task=\${id}", e)
-        throw CodedException("PRIORITY_FAILED", "Could not apply file priority at index \${i}: \${e.message ?: e.javaClass.simpleName}", e)
+        recordDiagnostic("priority.failed", "${id}; index=${i}; ${e.javaClass.simpleName}: ${e.message}\n${e.stackTraceToString().take(8000)}")
+        Log.e("EesharaTorrent", "filePriority failed at index=${i} task=${id}", e)
+        throw CodedException("PRIORITY_FAILED", "Could not apply file priority at index ${i}: ${e.message ?: e.javaClass.simpleName}", e)
       }
     }
-    recordDiagnostic("priority.complete", "\${id}; files=\${count}")
+    recordDiagnostic("priority.complete", "${id}; files=${count}")
     for (f in task.files) f.selected = selected.contains(f.index)
     updateTask(id)
     emitSnapshot(force = true)

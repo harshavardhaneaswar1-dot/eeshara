@@ -47,6 +47,19 @@ export default function DiagnosticsScreen() {
     [entries, filter],
   );
 
+  // Keep every occurrence in storage, but group identical incidents in the
+  // timeline so repeated startup warnings do not overwhelm the screen.
+  const visibleGroups = useMemo(() => {
+    const grouped = new Map<string, DiagnosticEntry[]>();
+    for (const entry of visibleEntries) {
+      const key = [entry.source, entry.category || 'general', entry.message].join('::');
+      const items = grouped.get(key) ?? [];
+      items.push(entry);
+      grouped.set(key, items);
+    }
+    return Array.from(grouped, ([key, items]) => ({ key, items, latest: items[0] }));
+  }, [visibleEntries]);
+
   const exportReport = async () => {
     const report = {
       app: 'Eeshara',
@@ -167,7 +180,7 @@ export default function DiagnosticsScreen() {
           ))}
         </View>
 
-        {visibleEntries.length === 0 ? (
+        {visibleGroups.length === 0 ? (
           <View style={[styles.empty, { backgroundColor: tc.surface1, borderColor: tc.hairline }]}>
             <Text style={[styles.emptyTitle, { color: tc.text }]}>
               {loading ? 'Loading records…' : entries.length ? 'No events in this filter' : 'The record book is empty'}
@@ -178,12 +191,13 @@ export default function DiagnosticsScreen() {
                 : 'When an instrumented error or crash is detected, its record will appear here.'}
             </Text>
           </View>
-        ) : visibleEntries.map((entry) => {
-          const expanded = expandedId === entry.id;
+        ) : visibleGroups.map((group) => {
+          const entry = group.latest;
+          const expanded = expandedId === group.key;
           return (
-            <View key={entry.id} style={[styles.event, { backgroundColor: tc.surface1, borderColor: tc.hairline, borderLeftColor: levelColor(entry.level) }]}>
+            <View key={group.key} style={[styles.event, { backgroundColor: tc.surface1, borderColor: tc.hairline, borderLeftColor: levelColor(entry.level) }]}>
               <PressableScale
-                onPress={() => setExpandedId(expanded ? null : entry.id)}
+                onPress={() => setExpandedId(expanded ? null : group.key)}
                 style={styles.eventPress}
                 accessibilityRole="button"
                 accessibilityState={{ expanded }}>
@@ -198,7 +212,7 @@ export default function DiagnosticsScreen() {
                   </View>
                 </View>
                 <View style={styles.eventBottom}>
-                  <Text style={[styles.date, { color: tc.textSecondary }]}>{new Date(entry.timestamp).toLocaleString()}</Text>
+                  <Text style={[styles.date, { color: tc.textSecondary }]}>{new Date(entry.timestamp).toLocaleString()}{group.items.length > 1 ? ` · ${group.items.length} occurrences` : ''}</Text>
                   <Text style={[styles.expandText, { color: tc.accent }]}>{expanded ? 'Hide details' : 'View details'}</Text>
                 </View>
               </PressableScale>
@@ -214,7 +228,12 @@ export default function DiagnosticsScreen() {
                     <Text style={[styles.detailLabel, { color: tc.textSecondary }]}>STACK TRACE</Text>
                     <Text selectable style={[styles.stack, { color: tc.textSecondary }]}>{entry.stack}</Text>
                   </> : null}
-                  <Text selectable style={[styles.detailLabel, { color: tc.textSecondary }]}>EVENT ID · {entry.id}</Text>
+                  <Text style={[styles.detailLabel, { color: tc.textSecondary }]}>OCCURRENCES · {group.items.length}</Text>
+                  {group.items.map((item) => (
+                    <Text key={item.id} selectable style={[styles.detailValue, { color: tc.textSecondary }]}>
+                      {new Date(item.timestamp).toLocaleString()} · {item.id}
+                    </Text>
+                  ))}
                 </View>
               ) : null}
             </View>
