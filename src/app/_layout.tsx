@@ -88,19 +88,81 @@ function usePreferencesHydrated(): boolean {
 }
 
 export default function RootLayout() {
-  // Persist uncaught JavaScript errors before the default handler runs.
+  // Central Nurse instrumentation: uncaught JS errors, console warnings/errors and failed network requests.
   useEffect(() => {
     type GlobalHandler = (error: Error, isFatal?: boolean) => void;
     type ErrorUtilsLike = { getGlobalHandler?: () => GlobalHandler; setGlobalHandler?: (handler: GlobalHandler) => void };
     const errorUtils = (globalThis as typeof globalThis & { ErrorUtils?: ErrorUtilsLike }).ErrorUtils;
-    if (!errorUtils?.setGlobalHandler) return;
-    const previous = errorUtils.getGlobalHandler?.();
+    const previousHandler = errorUtils?.getGlobalHandler?.();
     const handler: GlobalHandler = (error, isFatal) => {
-      void recordError('JavaScript runtime', error, isFatal ? 'crash' : 'error');
-      previous?.(error, isFatal);
+      void recordError('JavaScript runtime', error, isFatal ? 'crash' : 'error', 'runtime');
+      previousHandler?.(error, isFatal);
     };
-    errorUtils.setGlobalHandler(handler);
-    return () => { if (previous) errorUtils.setGlobalHandler?.(previous); };
+    errorUtils?.setGlobalHandler?.(handler);
+
+    const originalWarn = console.warn.bind(console);
+    const originalError = console.error.bind(console);
+    const reportConsole = (level: 'warning' | 'error', args: unknown[]) => {
+      const message = args.map((item) => {
+        if (item instanceof Error) return item.stack || item.message;
+        if (typeof item === 'string') return item;
+        try { return JSON.stringify(item); } catch { return String(item); }
+      }).join(' ').slice(0, 4000);
+      void import('@/state/diagnostics').then(({ recordDiagnostic }) =>
+        recordDiagnostic({
+          level,
+          source: level === 'warning' ? 'Console warning' : 'Console error',
+          category: 'console',
+          message,
+        }),
+      );
+    };
+    const warn = (...args: unknown[]) => { reportConsole('warning', args); originalWarn(...args); };
+    const error = (...args: unknown[]) => { reportConsole('error', args); originalError(...args); };
+    console.warn = warn;
+    console.error = error;
+
+    const originalFetch = globalThis.fetch.bind(globalThis);
+    const monitoredFetch: typeof fetch = async (input, init) => {
+      const rawUrl = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (typeof input !== 'string' && 'method' in input ? input.method : 'GET') || 'GET';
+      try {
+        const response = await originalFetch(input, init);
+        if (!response.ok) {
+          void recordError(
+            'Network request',
+            new Error(`${method} request returned HTTP ${response.status}`),
+            'error',
+            'network',
+          ).then(() => import('@/state/diagnostics')).then(({ recordDiagnostic }) =>
+            recordDiagnostic({
+              level: 'error',
+              source: 'Network request',
+              category: 'network',
+              message: `${method} ${rawUrl.replace(/\\?.*$/, '')} returned HTTP ${response.status}`,
+              details: `status=${response.status}; type=${response.type}`,
+            }),
+          );
+        }
+        return response;
+      } catch (cause) {
+        void recordError(
+          'Network request',
+          cause,
+          'error',
+          'network',
+        );
+        throw cause;
+      }
+    };
+    globalThis.fetch = monitoredFetch;
+
+    return () => {
+      if (errorUtils?.setGlobalHandler && previousHandler) errorUtils.setGlobalHandler(previousHandler);
+      if (console.warn === warn) console.warn = originalWarn;
+      if (console.error === error) console.error = originalError;
+      if (globalThis.fetch === monitoredFetch) globalThis.fetch = originalFetch;
+    };
   }, []);
   // Backgrounding frees decoded bitmaps (the screens' artwork switches also
   // blank them). Temp files stay so returning can reload with no network;
