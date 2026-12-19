@@ -1,5 +1,6 @@
 export function isMagnetLink(value: string): boolean {
-  return /^magnet:\?xt=urn:btih:(?:[a-f0-9]{40}|[a-z2-7]{32})(?:&|$)/i.test(value.trim());
+  const query = value.trim().replace(/^magnet:\?/i, '');
+  return /(?:^|&)xt=urn:btih:(?:[a-f0-9]{40}|[a-z2-7]{32})(?:&|$)/i.test(query);
 }
 
 export function torrentCategory(name: string): 'videos' | 'songs' | 'files' {
