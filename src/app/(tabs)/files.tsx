@@ -13,6 +13,7 @@ import {
   visualFor,
 } from '@/components/files/file-meta';
 import { FilesTab, type FileSort } from '@/components/files/files-tab';
+import { MediaTab, type MediaCategory } from '@/components/files/media-tab';
 import { PressableScale } from '@/components/pressable-scale';
 import { TabScreen } from '@/components/tabs/tab-screen';
 import { useToast } from '@/components/toast';
@@ -320,6 +321,7 @@ export default function FilesRoute() {
   const [menuVisible, setMenuVisible] = useState(false);
   const [mode, setMode] = useState<SheetMode>('menu');
   const [sort, setSort] = useState<FileSort>('newest');
+  const [activeCategory, setActiveCategory] = useState<MediaCategory>('files');
   const [query, setQuery] = useState('');
   const [knownFiles, setKnownFiles] = useState<RecentFile[]>([]);
   const [activeFile, setActiveFile] = useState<RecentFile | null>(null);
@@ -480,6 +482,43 @@ export default function FilesRoute() {
         placeholder="Search files and groups"
         accessibilityLabel="Search files and groups"
       />
+
+      <View style={styles.categorySection}>
+        <Text style={styles.sectionLabel}>Browse by type</Text>
+        {([
+          { id: 'files', title: 'Files', caption: 'Documents, spreadsheets and PDFs', icon: { ios: 'doc.text.fill', android: 'description', web: 'description' } },
+          { id: 'videos', title: 'Videos', caption: 'Your saved video collection', icon: { ios: 'video.fill', android: 'movie', web: 'movie' } },
+          { id: 'images', title: 'Images', caption: 'Photos and pictures on this device', icon: { ios: 'photo.on.rectangle', android: 'photo_library', web: 'photo_library' } },
+        ] as const).map((item) => {
+          const selected = activeCategory === item.id;
+          return (
+            <PressableScale
+              key={item.id}
+              onPress={() => {
+                setActiveCategory(item.id);
+                setMenuVisible(false);
+                setQuery('');
+              }}
+              style={[styles.categoryRow, selected && styles.categoryRowSelected]}
+              accessibilityRole="radio"
+              accessibilityState={{ selected }}
+              accessibilityLabel={`Show ${item.title}`}>
+              <View style={[styles.categoryIcon, selected && styles.categoryIconSelected]}>
+                <SymbolView name={item.icon} size={19} tintColor={selected ? tc.accent : tc.textSecondary} />
+              </View>
+              <View style={styles.rowText}>
+                <Text style={[styles.categoryTitle, selected && styles.categoryTitleSelected]}>{item.title}</Text>
+                <Text style={styles.categoryCaption}>{item.caption}</Text>
+              </View>
+              {selected ? (
+                <SymbolView name={{ ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }} size={19} tintColor={tc.accent} />
+              ) : (
+                <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} size={17} tintColor={tc.textSecondary} />
+              )}
+            </PressableScale>
+          );
+        })}
+      </View>
 
       {searching ? (
         <ScrollView
@@ -917,12 +956,25 @@ export default function FilesRoute() {
         }>
         {searchMode ? (
           renderSearchResults()
-        ) : (
+        ) : activeCategory === 'files' ? (
           <FilesTab
             sort={sort}
             onFileLongPress={openFileDetails}
             onFilesChange={setKnownFiles}
             reloadToken={reloadToken}
+          />
+        ) : (
+          <MediaTab
+            category={activeCategory}
+            sort={sort}
+            onFileLongPress={openFileDetails}
+            onFilesChange={(mediaFiles) =>
+              setKnownFiles((current) => {
+                const byUri = new Map(current.map((file) => [file.uri, file]));
+                mediaFiles.forEach((file) => byUri.set(file.uri, file));
+                return [...byUri.values()];
+              })
+            }
           />
         )}
       </TabScreen>
@@ -953,6 +1005,48 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     minWidth: 0,
+  },
+  categorySection: {
+    gap: spacing.xs,
+    marginTop: spacing.md,
+  },
+  categoryRow: {
+    minHeight: 66,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+    backgroundColor: c.surface1,
+  },
+  categoryRowSelected: {
+    borderColor: c.accentLine,
+    backgroundColor: c.accentFaint,
+  },
+  categoryIcon: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.md,
+    backgroundColor: c.surface2,
+  },
+  categoryIconSelected: {
+    backgroundColor: c.accentFaint,
+  },
+  categoryTitle: {
+    ...type.bodyMedium,
+    color: c.text,
+  },
+  categoryTitleSelected: {
+    color: c.accent,
+  },
+  categoryCaption: {
+    ...type.caption,
+    color: c.textSecondary,
   },
   menuButton: {
     width: 44,
