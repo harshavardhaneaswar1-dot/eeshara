@@ -367,6 +367,12 @@ export function NowPlayingBubble({ style, inline = false }: NowPlayingBubbleProp
                 <Text numberOfLines={1} style={[styles.artist, error && styles.errorText]}>
                   {phase === 'loading' ? 'Loading…' : error ?? track.artist}
                 </Text>
+                <View style={styles.sourceRow}>
+                  <View style={styles.sourceDot} />
+                  <Text style={styles.sourceLabel}>
+                    {track.source === 'youtube' ? 'YOUTUBE' : 'JIOSAAVN'}
+                  </Text>
+                </View>
               </PressableScale>
               <PressableScale
                 onPress={() => {
@@ -419,7 +425,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     marginBottom: spacing.sm,
   },
   card: {
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     backgroundColor: c.surface3,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
@@ -451,9 +457,9 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     borderRadius: radius.sm,
   },
   art: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.sm,
+    width: 44,
+    height: 44,
+    borderRadius: radius.md,
     backgroundColor: c.surface1,
   },
   artFallback: {
@@ -477,6 +483,24 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   errorText: {
     color: c.danger,
+  },
+  sourceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    marginTop: 1,
+  },
+  sourceDot: {
+    width: 5,
+    height: 5,
+    borderRadius: radius.pill,
+    backgroundColor: c.accent,
+  },
+  sourceLabel: {
+    ...type.label,
+    color: c.textTertiary,
+    fontSize: 9,
+    letterSpacing: 0.8,
   },
   playButton: {
     width: control.touch,
