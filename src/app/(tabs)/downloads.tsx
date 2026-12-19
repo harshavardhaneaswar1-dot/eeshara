@@ -389,8 +389,44 @@ export default function DownloadsRoute() {
       contentStyle={styles.screenContent}
       header={
         <View style={styles.headerWrap}>
-          <Text style={styles.title} accessibilityRole="header">Downloads</Text>
-          <Text style={styles.subtitle}>Torrents save to Download/eeshara</Text>
+          <View style={styles.headerTop}>
+            <View style={styles.headerTitleWrap}>
+              <Text style={styles.title} accessibilityRole="header">Downloads</Text>
+              <Text style={styles.subtitle}>Your files, moving at your pace.</Text>
+            </View>
+            <View style={[
+              styles.engineBadge,
+              {
+                borderColor: support === 'ready' ? c.accentLine : c.hairline,
+                backgroundColor: support === 'ready' ? c.accentFaint : c.surface2,
+              },
+            ]}>
+              <SymbolView
+                name={{ ios: support === 'ready' ? 'checkmark.circle.fill' : 'exclamationmark.circle', android: support === 'ready' ? 'check_circle' : 'info', web: support === 'ready' ? 'check_circle' : 'info' }}
+                size={14}
+                tintColor={support === 'ready' ? c.accent : c.textSecondary}
+              />
+              <Text style={[styles.engineBadgeText, { color: support === 'ready' ? c.accent : c.textSecondary }]}>
+                {support === 'ready' ? 'ENGINE READY' : 'ENGINE SETUP'}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.headerStats}>
+            <View style={styles.headerStat}>
+              <Text style={styles.headerStatValue}>{tasks.length}</Text>
+              <Text style={styles.headerStatLabel}>TOTAL</Text>
+            </View>
+            <View style={styles.headerStatDivider} />
+            <View style={styles.headerStat}>
+              <Text style={styles.headerStatValue}>{activeCount}</Text>
+              <Text style={styles.headerStatLabel}>ACTIVE</Text>
+            </View>
+            <View style={styles.headerStatDivider} />
+            <View style={styles.headerStat}>
+              <Text style={styles.headerStatValue}>{tasks.filter((task) => task.state === 'finished').length}</Text>
+              <Text style={styles.headerStatLabel}>COMPLETED</Text>
+            </View>
+          </View>
         </View>
       }>
       <View style={styles.split}>
@@ -536,7 +572,63 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingHorizontal: 0,
   },
   headerWrap: {
+    gap: spacing.sm,
+    paddingBottom: spacing.xs,
+  },
+  headerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  headerTitleWrap: {
+    flex: 1,
+    minWidth: 0,
     gap: 2,
+  },
+  engineBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+  },
+  engineBadgeText: {
+    ...type.caption,
+    fontWeight: '700',
+    letterSpacing: 0.35,
+  },
+  headerStats: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.lg,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: c.surface1,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+  },
+  headerStat: {
+    flex: 1,
+    gap: 1,
+  },
+  headerStatValue: {
+    ...type.bodyMedium,
+    color: c.text,
+    fontVariant: ['tabular-nums'],
+  },
+  headerStatLabel: {
+    ...type.caption,
+    color: c.textSecondary,
+    letterSpacing: 0.6,
+  },
+  headerStatDivider: {
+    width: 1,
+    height: 26,
+    backgroundColor: c.hairlineSoft,
   },
   title: {
     ...type.display,
