@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -140,6 +140,7 @@ export default function DownloadsRoute() {
   const [busy, setBusy] = useState(false);
   const [tasks, setTasks] = useState<TorrentTask[]>([]);
   const [storedFiles, setStoredFiles] = useState<StoredTorrentFile[]>([]);
+  const storedFileIdsRef = useRef(new Set<string>());
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [fileDraft, setFileDraft] = useState<Record<number, boolean>>({});
 
@@ -161,7 +162,11 @@ export default function DownloadsRoute() {
   useEffect(() => {
     let cancelled = false;
     getStoredTorrentFiles()
-      .then((files) => { if (!cancelled) setStoredFiles(files); })
+      .then((files) => {
+        if (cancelled) return;
+        storedFileIdsRef.current = new Set(files.map((file) => file.id));
+        setStoredFiles(files);
+      })
       .catch((error) => { void recordError('Torrent stored-file index', error, 'warning', 'torrent'); });
     return () => { cancelled = true; };
   }, []);
@@ -208,9 +213,15 @@ export default function DownloadsRoute() {
           category: torrentCategory(file.name),
           downloadedAt: Date.now(),
         };
-        void saveStoredTorrentFile(stored)
-          .then(() => setStoredFiles((previous) => [stored, ...previous.filter((item) => item.id !== stored.id)]))
-          .catch((error) => { void recordError('Save torrent file index', error, 'error', 'torrent'); });
+        if (!storedFileIdsRef.current.has(stored.id)) {
+          storedFileIdsRef.current.add(stored.id);
+          void saveStoredTorrentFile(stored)
+            .then(() => setStoredFiles((previous) => [stored, ...previous.filter((item) => item.id !== stored.id)]))
+            .catch((error) => {
+              storedFileIdsRef.current.delete(stored.id);
+              void recordError('Save torrent file index', error, 'error', 'torrent');
+            });
+        }
         if (isAudioTorrentFile(file.name)) addLocalDownload(makeTorrentTrack(task, file), uri, file.size);
       }
     }
@@ -322,6 +333,7 @@ export default function DownloadsRoute() {
               if (!file.exportedPath) continue;
               if (isAudioTorrentFile(file.name)) toggleDownload(makeTorrentTrack(task, file));
               const storedId = `${task.id}-${file.index}`;
+              storedFileIdsRef.current.delete(storedId);
               void removeStoredTorrentFile(storedId);
               setStoredFiles((previous) => previous.filter((item) => item.id !== storedId));
             }
