@@ -1,6 +1,7 @@
 package expo.modules.torrentdownloader
 
 import android.content.Context
+import android.util.Log
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -54,7 +55,12 @@ class TorrentDownloaderModule : Module() {
     }
 
     AsyncFunction("resume") { id: String ->
-      withHandle(id) { it.resume() }
+      recordDiagnostic("resume.begin", id)
+      withHandle(id) { handle ->
+        Log.i("EesharaTorrent", "resume: handle valid=${handle.isValid()}")
+        handle.resume()
+      }
+      recordDiagnostic("resume.complete", id)
       updateTask(id)
       true
     }
@@ -318,15 +324,35 @@ class TorrentDownloaderModule : Module() {
 
   private fun setFilePriorities(id: String, selectedIndexes: List<Int>) {
     val task = tasks[id] ?: throw CodedException("NOT_FOUND", "Download not found", null)
-    val handle = task.handle ?: throw CodedException("NOT_READY", "Metadata not ready yet", null)
-    val selected = selectedIndexes.toSet()
-    val ti = handle.torrentFile() ?: throw CodedException("NOT_READY", "Metadata not ready yet", null)
+    val handle = task.handle ?: throw CodedException("NOT_READY", "Download not ready yet", null)
+    if (!handle.isValid()) {
+      recordDiagnostic("priority.invalid-handle", id)
+      throw CodedException("INVALID_HANDLE", "Torrent handle is no longer valid. Remove and add the magnet again.", null)
+    }
+
+    val ti = handle.torrentFile() ?: throw CodedException("NOT_READY", "Torrent metadata is not available yet", null)
     val count = ti.numFiles()
+    val selected = selectedIndexes.toSet()
+    val invalid = selected.filter { it < 0 || it >= count }
+    if (invalid.isNotEmpty()) {
+      throw CodedException("INVALID_FILE_INDEX", "Selected file index is outside the torrent metadata range: \${invalid.joinToString()}", null)
+    }
+    if (selected.isEmpty()) {
+      throw CodedException("NO_FILES_SELECTED", "Select at least one file to download.", null)
+    }
+
+    recordDiagnostic("priority.begin", "\${id}; files=\${count}; selected=\${selected.size}")
+    Log.i("EesharaTorrent", "priority begin: task=\${id} files=\${count} selected=\${selected.size}")
     for (i in 0 until count) {
       try {
         handle.filePriority(i, if (selected.contains(i)) Priority.DEFAULT else Priority.IGNORE)
-      } catch (_: Throwable) {}
+      } catch (e: Throwable) {
+        recordDiagnostic("priority.failed", "\${id}; index=\${i}; \${e.javaClass.simpleName}: \${e.message}")
+        Log.e("EesharaTorrent", "filePriority failed at index=\${i} task=\${id}", e)
+        throw CodedException("PRIORITY_FAILED", "Could not apply file priority at index \${i}: \${e.message ?: e.javaClass.simpleName}", e)
+      }
     }
+    recordDiagnostic("priority.complete", "\${id}; files=\${count}")
     for (f in task.files) f.selected = selected.contains(f.index)
     updateTask(id)
     emitSnapshot(force = true)
@@ -335,7 +361,24 @@ class TorrentDownloaderModule : Module() {
   private fun withHandle(id: String, block: (TorrentHandle) -> Unit) {
     val task = tasks[id] ?: throw CodedException("NOT_FOUND", "Download not found", null)
     val handle = task.handle ?: throw CodedException("NOT_READY", "Download not ready yet", null)
+    if (!handle.isValid()) {
+      recordDiagnostic("handle.invalid", id)
+      throw CodedException("INVALID_HANDLE", "Torrent handle is no longer valid. Remove and add the magnet again.", null)
+    }
     block(handle)
+  }
+
+  private fun recordDiagnostic(stage: String, detail: String) {
+    val message = "$stage: $detail"
+    Log.i("EesharaTorrent", message)
+    try {
+      context().getSharedPreferences("torrent_diagnostics", Context.MODE_PRIVATE)
+        .edit()
+        .putString("last_stage", message)
+        .commit()
+    } catch (e: Throwable) {
+      Log.e("EesharaTorrent", "Could not persist diagnostic checkpoint", e)
+    }
   }
 
   private fun removeTask(id: String, deleteFiles: Boolean) {
