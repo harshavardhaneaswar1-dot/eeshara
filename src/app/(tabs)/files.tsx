@@ -330,6 +330,13 @@ export default function FilesRoute() {
   const [reloadToken, setReloadToken] = useState(0);
   const [searchMode, setSearchMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const handleMediaFilesChange = useCallback((mediaFiles: RecentFile[]) => {
+    setKnownFiles((current) => {
+      const byUri = new Map(current.map((file) => [file.uri, file]));
+      mediaFiles.forEach((file) => byUri.set(file.uri, file));
+      return [...byUri.values()];
+    });
+  }, []);
   const { groups, createGroup, addFileToGroup, removeFileFromGroup, isFileInGroup } =
     useFileGroups();
   const toast = useToast();
@@ -968,13 +975,7 @@ export default function FilesRoute() {
             category={activeCategory}
             sort={sort}
             onFileLongPress={openFileDetails}
-            onFilesChange={(mediaFiles) =>
-              setKnownFiles((current) => {
-                const byUri = new Map(current.map((file) => [file.uri, file]));
-                mediaFiles.forEach((file) => byUri.set(file.uri, file));
-                return [...byUri.values()];
-              })
-            }
+            onFilesChange={handleMediaFilesChange}
           />
         )}
       </TabScreen>
