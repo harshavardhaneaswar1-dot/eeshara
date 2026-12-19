@@ -68,10 +68,11 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     backgroundColor: c.bg,
   },
   header: {
-    minHeight: 76,
+    minHeight: 80,
     justifyContent: 'center',
     paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.sm,
   },
   headerCompact: {
     minHeight: 0,
