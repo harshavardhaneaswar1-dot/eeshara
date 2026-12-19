@@ -40,6 +40,7 @@ import { loadPreferences } from '@/state/preferences';
 import { getThemeId, loadTheme } from '@/state/theme';
 import { ThemeProvider, THEME_ACCESS, usePalette } from '@/theme';
 import { maybeClearArtworkDiskCache } from '@/utils/artwork-cache';
+import { recordError } from '@/state/diagnostics';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -87,6 +88,20 @@ function usePreferencesHydrated(): boolean {
 }
 
 export default function RootLayout() {
+  // Persist uncaught JavaScript errors before the default handler runs.
+  useEffect(() => {
+    type GlobalHandler = (error: Error, isFatal?: boolean) => void;
+    type ErrorUtilsLike = { getGlobalHandler?: () => GlobalHandler; setGlobalHandler?: (handler: GlobalHandler) => void };
+    const errorUtils = (globalThis as typeof globalThis & { ErrorUtils?: ErrorUtilsLike }).ErrorUtils;
+    if (!errorUtils?.setGlobalHandler) return;
+    const previous = errorUtils.getGlobalHandler?.();
+    const handler: GlobalHandler = (error, isFatal) => {
+      void recordError('JavaScript runtime', error, isFatal ? 'crash' : 'error');
+      previous?.(error, isFatal);
+    };
+    errorUtils.setGlobalHandler(handler);
+    return () => { if (previous) errorUtils.setGlobalHandler?.(previous); };
+  }, []);
   // Backgrounding frees decoded bitmaps (the screens' artwork switches also
   // blank them). Temp files stay so returning can reload with no network;
   // artwork-cache.ts wipes them only once the cleanup window has expired.
@@ -253,6 +268,7 @@ function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
                   <Stack.Screen name="persona" options={pushOptions()} />
                   <Stack.Screen name="memory" options={pushOptions()} />
                   <Stack.Screen name="cache" options={pushOptions()} />
+                  <Stack.Screen name="diagnostics" options={pushOptions()} />
                   <Stack.Screen name="updates" options={pushOptions()} />
                   {/* Only ever reached via a bad link: overlay crossfade. */}
                   <Stack.Screen name="+not-found" options={sheetOptions(true)} />
@@ -281,6 +297,7 @@ function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
  * user on a blank dark screen with no way back except force-quitting.
  */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  useEffect(() => { void recordError('Router render boundary', error, 'crash'); }, [error]);
   // This screen renders outside the ThemeProvider tree (it may have failed
   // mid-render) — the persisted store snapshot is the only palette still
   // readable here. Neutral text roles stay token-frozen in the stylesheet:
