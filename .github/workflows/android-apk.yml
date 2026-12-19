@@ -86,6 +86,15 @@ jobs:
           EXPO_NO_TELEMETRY: '1'
         run: npx expo prebuild --platform android --no-install --clean
 
+      # Expo prebuild on this SDK still generated minSdk 24 for the app,
+      # despite app.json. Set the Gradle property consumed by the generated
+      # Android project so the app matches torrent-downloader's API 28 floor.
+      - name: Enforce Android minimum SDK
+        run: |
+          printf '\\n' >> android/gradle.properties
+          echo "android.minSdkVersion=28" >> android/gradle.properties
+          grep -n "android.minSdkVersion" android/gradle.properties
+
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
