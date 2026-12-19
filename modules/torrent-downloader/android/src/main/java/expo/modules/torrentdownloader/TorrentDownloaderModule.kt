@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.Priority
 import org.libtorrent4j.SessionManager
+import org.libtorrent4j.Sha1Hash
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.swig.torrent_flags_t
@@ -401,10 +402,8 @@ class TorrentDownloaderModule : Module() {
       return cached?.takeIf { try { it.isValid() } catch (_: Throwable) { false } }
     }
     val fresh = try {
-      sm.getTorrentHandles().firstOrNull { candidate ->
-        try {
-          candidate.isValid() && candidate.infoHash().toString().lowercase(Locale.US) == expectedHash
-        } catch (_: Throwable) { false }
+      sm.find(Sha1Hash.parseHex(expectedHash))?.takeIf { candidate ->
+        try { candidate.isValid() } catch (_: Throwable) { false }
       }
     } catch (error: Throwable) {
       recordDiagnostic("handle.lookup.failure", "task=" + task.id + "; " + error.javaClass.simpleName + ": " + error.message)
