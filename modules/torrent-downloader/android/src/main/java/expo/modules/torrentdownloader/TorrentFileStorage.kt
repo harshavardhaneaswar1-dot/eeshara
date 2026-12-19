@@ -12,6 +12,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Locale
 import org.libtorrent4j.TorrentHandle
+import org.libtorrent4j.Priority
 import org.libtorrent4j.TorrentInfo
 
 /** Owns staging files, export destinations, and Android MediaStore interactions. */
