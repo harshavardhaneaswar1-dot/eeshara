@@ -134,7 +134,7 @@ export default function RootLayout() {
               level: 'error',
               source: 'Network request',
               category: 'network',
-              message: `${method} ${rawUrl.replace(/\\?.*$/, '')} returned HTTP ${response.status}`,
+              message: `${method} ${rawUrl.replace(/\?.*$/, '')} returned HTTP ${response.status}`,
               details: `status=${response.status}; type=${response.type}`,
             }),
           );
