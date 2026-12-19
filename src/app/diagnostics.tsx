@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -8,70 +8,215 @@ import { control, radius, spacing, type } from '@/constants/tokens';
 import { clearDiagnostics, getDiagnostics, type DiagnosticEntry } from '@/state/diagnostics';
 import { useThemedColors } from '@/theme';
 
+type Filter = 'all' | DiagnosticEntry['level'];
+
 export default function DiagnosticsScreen() {
   const tc = useThemedColors();
   const [entries, setEntries] = useState<DiagnosticEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState<Filter>('all');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
-    setEntries(await getDiagnostics());
-    setLoading(false);
+    try {
+      setEntries(await getDiagnostics());
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
+  const counts = useMemo(() => ({
+    crash: entries.filter((entry) => entry.level === 'crash').length,
+    error: entries.filter((entry) => entry.level === 'error').length,
+    warning: entries.filter((entry) => entry.level === 'warning').length,
+  }), [entries]);
+
+  const visibleEntries = useMemo(
+    () => filter === 'all' ? entries : entries.filter((entry) => entry.level === filter),
+    [entries, filter],
+  );
+
   const exportReport = async () => {
-    const report = { app: 'Eeshara', generatedAt: new Date().toISOString(), entries };
+    const report = {
+      app: 'Eeshara',
+      generatedAt: new Date().toISOString(),
+      summary: { total: entries.length, ...counts },
+      entries,
+    };
     try {
-      await Share.share({ title: 'Eeshara diagnostic report', message: JSON.stringify(report, null, 2) });
+      await Share.share({
+        title: 'Eeshara nurse report',
+        message: JSON.stringify(report, null, 2),
+      });
     } catch {
       Alert.alert('Export failed', 'Could not open the share menu.');
     }
   };
 
   const confirmClear = () => Alert.alert(
-    'Clear diagnostic history?',
-    'This permanently removes locally stored diagnostic records.',
-    [{ text: 'Cancel', style: 'cancel' }, { text: 'Clear', style: 'destructive', onPress: () => { void clearDiagnostics().then(refresh); } }],
+    'Clear nurse records?',
+    'This permanently removes the diagnostic history stored on this device.',
+    [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Clear records', style: 'destructive', onPress: () => {
+        void clearDiagnostics().then(refresh);
+      } },
+    ],
   );
+
+  const levelColor = (level: DiagnosticEntry['level']) =>
+    level === 'crash' ? tc.danger : level === 'warning' ? tc.warning : tc.accent;
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: tc.bg }]} edges={['top', 'bottom']}>
-      <ScreenHeader title="Diagnostics" subtitle="Eeshara health & error history" />
+      <ScreenHeader title="Eeshara Nurse" subtitle="App health & incident centre" />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={[styles.intro, { backgroundColor: tc.surface, borderColor: tc.hairline }]} >
-          <Text style={[styles.heading, { color: tc.text }]}>Your app's health records</Text>
-          <Text style={[styles.body, { color: tc.textSecondary }]}>Errors are stored on this device so they remain available after reopening Eeshara. The history keeps the latest 150 records.</Text>
-          <Text style={[styles.count, { color: tc.accent }]}>{entries.length} recorded {entries.length === 1 ? 'event' : 'events'}</Text>
-        </View>
-        <View style={styles.actions}>
-          <PressableScale onPress={() => void exportReport()} style={[styles.action, { backgroundColor: tc.accent }]} accessibilityRole="button">
-            <Text style={[styles.actionText, { color: tc.onAccent }]}>Export report</Text>
-          </PressableScale>
-          <PressableScale onPress={confirmClear} style={[styles.action, { borderColor: tc.hairline, borderWidth: 1 }]} accessibilityRole="button">
-            <Text style={[styles.actionText, { color: tc.text }]}>Clear history</Text>
-          </PressableScale>
-        </View>
-        <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: tc.text }]}>Recent events</Text>
-          <PressableScale onPress={() => void refresh()} accessibilityRole="button"><Text style={[styles.refresh, { color: tc.accent }]}>{loading ? 'Loading…' : 'Refresh'}</Text></PressableScale>
-        </View>
-        {entries.length === 0 && !loading ? (
-          <View style={[styles.empty, { borderColor: tc.hairline }]}><Text style={[styles.emptyTitle, { color: tc.text }]}>No errors recorded</Text><Text style={[styles.body, { color: tc.textSecondary }]}>When supported errors occur, their details will appear here.</Text></View>
-        ) : entries.map((entry) => (
-          <View key={entry.id} style={[styles.event, { backgroundColor: tc.surface, borderColor: tc.hairline }]} >
-            <View style={styles.eventTop}>
-              <Text style={[styles.source, { color: tc.text }]}>{entry.source}</Text>
-              <Text style={[styles.level, { color: entry.level === 'crash' ? tc.danger : tc.accent }]}>{entry.level.toUpperCase()}</Text>
+        <View style={[styles.hero, { backgroundColor: tc.surface, borderColor: tc.hairline }]}>
+          <View style={styles.heroTop}>
+            <View style={[styles.pulse, { backgroundColor: tc.accentSoft, borderColor: tc.accentBorder }]}>
+              <Text style={[styles.pulseText, { color: tc.accent }]}>✚</Text>
             </View>
-            <Text selectable style={[styles.message, { color: tc.textSecondary }]}>{entry.message}</Text>
-            <Text style={[styles.date, { color: tc.textSecondary }]}>{new Date(entry.timestamp).toLocaleString()}</Text>
-            {entry.stack ? <Text selectable style={[styles.stack, { color: tc.textSecondary }]}>{entry.stack}</Text> : null}
-            {entry.details ? <Text selectable style={[styles.stack, { color: tc.textSecondary }]}>{entry.details}</Text> : null}
+            <View style={styles.heroCopy}>
+              <Text style={[styles.heroTitle, { color: tc.text }]}>Your app's nurse</Text>
+              <Text style={[styles.body, { color: tc.textSecondary }]}>
+                A local record of problems Eeshara has detected. Open an incident to inspect its details.
+              </Text>
+            </View>
           </View>
-        ))}
-        <Text style={[styles.note, { color: tc.textSecondary }]}>Some low-level Android native crashes cannot be captured by an app process. Native checkpoints and other available details can still be recorded.</Text>
+          <View style={[styles.statusLine, { borderTopColor: tc.hairline }]}>
+            <View style={[styles.statusDot, { backgroundColor: entries.length ? tc.warning : tc.accent }]} />
+            <Text style={[styles.statusText, { color: tc.text }]}>
+              {loading ? 'Checking saved records…' : entries.length ? 'Incidents have been recorded' : 'No incidents recorded yet'}
+            </Text>
+            <Text style={[styles.statusMeta, { color: tc.textSecondary }]}>
+              {entries.length}/150
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.metrics}>
+          <View style={[styles.metric, { backgroundColor: tc.surface, borderColor: tc.hairline }]}>
+            <Text style={[styles.metricValue, { color: tc.text }]}>{entries.length}</Text>
+            <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Total events</Text>
+          </View>
+          <View style={[styles.metric, { backgroundColor: tc.surface, borderColor: tc.hairline }]}>
+            <Text style={[styles.metricValue, { color: tc.danger }]}>{counts.crash}</Text>
+            <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Crashes</Text>
+          </View>
+          <View style={[styles.metric, { backgroundColor: tc.surface, borderColor: tc.hairline }]}>
+            <Text style={[styles.metricValue, { color: tc.warning }]}>{counts.warning}</Text>
+            <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Warnings</Text>
+          </View>
+        </View>
+
+        <View style={styles.actions}>
+          <PressableScale onPress={() => void refresh()} style={[styles.primaryAction, { backgroundColor: tc.accent }]} accessibilityRole="button">
+            <Text style={[styles.primaryActionText, { color: tc.onAccent }]}>{loading ? 'Refreshing…' : 'Refresh records'}</Text>
+          </PressableScale>
+          <PressableScale onPress={() => void exportReport()} style={[styles.secondaryAction, { borderColor: tc.hairline }]} accessibilityRole="button">
+            <Text style={[styles.secondaryActionText, { color: tc.text }]}>Export</Text>
+          </PressableScale>
+        </View>
+
+        <View style={styles.sectionHead}>
+          <View>
+            <Text style={[styles.sectionTitle, { color: tc.text }]}>Incident history</Text>
+            <Text style={[styles.body, { color: tc.textSecondary }]}>Newest records appear first.</Text>
+          </View>
+          <PressableScale onPress={confirmClear} accessibilityRole="button" disabled={entries.length === 0}>
+            <Text style={[styles.clearText, { color: entries.length ? tc.danger : tc.textSecondary }]}>Clear</Text>
+          </PressableScale>
+        </View>
+
+        <View style={styles.filters}>
+          {([
+            ['all', 'All', entries.length],
+            ['crash', 'Crashes', counts.crash],
+            ['error', 'Errors', counts.error],
+            ['warning', 'Warnings', counts.warning],
+          ] as const).map(([value, label, count]) => (
+            <PressableScale
+              key={value}
+              onPress={() => setFilter(value)}
+              style={[
+                styles.filterChip,
+                { borderColor: filter === value ? tc.accent : tc.hairline },
+                filter === value && { backgroundColor: tc.accentSoft },
+              ]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: filter === value }}>
+              <Text style={[styles.filterText, { color: filter === value ? tc.accent : tc.textSecondary }]}>
+                {label} · {count}
+              </Text>
+            </PressableScale>
+          ))}
+        </View>
+
+        {visibleEntries.length === 0 ? (
+          <View style={[styles.empty, { backgroundColor: tc.surface, borderColor: tc.hairline }]}>
+            <Text style={[styles.emptyTitle, { color: tc.text }]}>
+              {loading ? 'Loading records…' : entries.length ? 'No events in this filter' : 'The record book is empty'}
+            </Text>
+            <Text style={[styles.body, { color: tc.textSecondary }]}>
+              {entries.length
+                ? 'Choose another filter to see the saved incidents.'
+                : 'When an instrumented error or crash is detected, its record will appear here.'}
+            </Text>
+          </View>
+        ) : visibleEntries.map((entry) => {
+          const expanded = expandedId === entry.id;
+          return (
+            <View key={entry.id} style={[styles.event, { backgroundColor: tc.surface, borderColor: tc.hairline }]}>
+              <PressableScale
+                onPress={() => setExpandedId(expanded ? null : entry.id)}
+                style={styles.eventPress}
+                accessibilityRole="button"
+                accessibilityState={{ expanded }}>
+                <View style={styles.eventTop}>
+                  <View style={styles.eventCopy}>
+                    <Text numberOfLines={1} style={[styles.source, { color: tc.text }]}>{entry.source}</Text>
+                    <Text numberOfLines={2} style={[styles.message, { color: tc.textSecondary }]}>{entry.message}</Text>
+                  </View>
+                  <View style={[styles.levelPill, { backgroundColor: levelColor(entry.level) + '18' }]}>
+                    <Text style={[styles.levelText, { color: levelColor(entry.level) }]}>{entry.level.toUpperCase()}</Text>
+                  </View>
+                </View>
+                <View style={styles.eventBottom}>
+                  <Text style={[styles.date, { color: tc.textSecondary }]}>{new Date(entry.timestamp).toLocaleString()}</Text>
+                  <Text style={[styles.expandText, { color: tc.accent }]}>{expanded ? 'Hide details' : 'View details'}</Text>
+                </View>
+              </PressableScale>
+              {expanded ? (
+                <View style={[styles.details, { borderTopColor: tc.hairline }]}>
+                  <Text selectable style={[styles.detailLabel, { color: tc.textSecondary }]}>MESSAGE</Text>
+                  <Text selectable style={[styles.detailValue, { color: tc.text }]}>{entry.message}</Text>
+                  {entry.details ? <>
+                    <Text style={[styles.detailLabel, { color: tc.textSecondary }]}>CONTEXT</Text>
+                    <Text selectable style={[styles.detailValue, { color: tc.text }]}>{entry.details}</Text>
+                  </> : null}
+                  {entry.stack ? <>
+                    <Text style={[styles.detailLabel, { color: tc.textSecondary }]}>STACK TRACE</Text>
+                    <Text selectable style={[styles.stack, { color: tc.textSecondary }]}>{entry.stack}</Text>
+                  </> : null}
+                  <Text selectable style={[styles.detailLabel, { color: tc.textSecondary }]}>EVENT ID · {entry.id}</Text>
+                </View>
+              ) : null}
+            </View>
+          );
+        })}
+
+        <View style={[styles.limitNote, { borderColor: tc.hairline }]}>
+          <Text style={[styles.noteTitle, { color: tc.text }]}>What the nurse can currently see</Text>
+          <Text style={[styles.body, { color: tc.textSecondary }]}>
+            Uncaught JavaScript errors, React screen-render errors and saved torrent diagnostic checkpoints. Other modules need explicit error reporting to appear here.
+          </Text>
+          <Text style={[styles.body, { color: tc.textSecondary }]}>
+            Android may keep some hard native crash dumps outside the app. Eeshara cannot read every system-level crash automatically.
+          </Text>
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -80,24 +225,49 @@ export default function DiagnosticsScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
-  intro: { padding: spacing.lg, borderRadius: radius.lg, borderWidth: 1, gap: spacing.sm },
-  heading: { ...type.title },
-  body: { ...type.bodySm, lineHeight: 20 },
-  count: { ...type.bodySemiBold },
+  hero: { padding: spacing.lg, borderRadius: radius.lg, borderWidth: 1, gap: spacing.md },
+  heroTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  pulse: { width: 48, height: 48, borderRadius: radius.md, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  pulseText: { fontSize: 24, fontWeight: '700' },
+  heroCopy: { flex: 1, gap: spacing.xs },
+  heroTitle: { ...type.title },
+  body: { ...type.bodySm, lineHeight: 19 },
+  statusLine: { borderTopWidth: 1, paddingTop: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  statusDot: { width: 8, height: 8, borderRadius: radius.pill },
+  statusText: { ...type.bodySemiBold, flex: 1 },
+  statusMeta: { ...type.caption, fontVariant: ['tabular-nums'] },
+  metrics: { flexDirection: 'row', gap: spacing.sm },
+  metric: { flex: 1, minWidth: 0, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, gap: spacing.xs },
+  metricValue: { ...type.title, fontVariant: ['tabular-nums'] },
+  metricLabel: { ...type.caption },
   actions: { flexDirection: 'row', gap: spacing.sm },
-  action: { minHeight: control.md, flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.md },
-  actionText: { ...type.button },
-  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.sm },
+  primaryAction: { minHeight: control.md, flex: 1.4, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.md },
+  primaryActionText: { ...type.button },
+  secondaryAction: { minHeight: control.md, flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1 },
+  secondaryActionText: { ...type.button },
+  sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.sm },
   sectionTitle: { ...type.title },
-  refresh: { ...type.bodySemiBold },
+  clearText: { ...type.bodySemiBold },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  filterChip: { paddingVertical: spacing.xs, paddingHorizontal: spacing.sm, borderRadius: radius.pill, borderWidth: 1 },
+  filterText: { ...type.caption },
   empty: { padding: spacing.lg, borderRadius: radius.lg, borderWidth: 1, gap: spacing.xs },
   emptyTitle: { ...type.bodySemiBold },
-  event: { padding: spacing.md, borderRadius: radius.md, borderWidth: 1, gap: spacing.sm },
-  eventTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  source: { ...type.bodySemiBold, flex: 1 },
-  level: { ...type.caption },
-  message: { ...type.bodySm },
-  date: { ...type.caption },
-  stack: { ...type.caption, fontFamily: 'monospace' },
-  note: { ...type.caption, lineHeight: 18, marginTop: spacing.sm },
+  event: { borderRadius: radius.md, borderWidth: 1, overflow: 'hidden' },
+  eventPress: { padding: spacing.md, gap: spacing.sm },
+  eventTop: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  eventCopy: { flex: 1, gap: spacing.xs },
+  source: { ...type.bodySemiBold },
+  message: { ...type.bodySm, lineHeight: 19 },
+  levelPill: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.pill },
+  levelText: { ...type.caption },
+  eventBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  date: { ...type.caption, flex: 1 },
+  expandText: { ...type.caption },
+  details: { borderTopWidth: 1, padding: spacing.md, gap: spacing.sm },
+  detailLabel: { ...type.caption, letterSpacing: 0.5 },
+  detailValue: { ...type.bodySm },
+  stack: { ...type.caption, fontFamily: 'monospace', lineHeight: 17 },
+  limitNote: { borderWidth: 1, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm, marginTop: spacing.xs },
+  noteTitle: { ...type.bodySemiBold },
 });
