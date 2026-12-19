@@ -61,7 +61,7 @@ jobs:
       - name: Publish EAS Update
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          CHANNEL: ${{ github.event.inputs.channel || (github.ref_name == 'master' && 'production' || 'preview') }}
+          CHANNEL: ${{ github.event.inputs.channel || 'production' }}
           UPDATE_MESSAGE: ${{ github.event.head_commit.message || 'Manual EAS Update' }}
         run: |
           npx eas-cli@latest update \
