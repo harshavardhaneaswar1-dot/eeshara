@@ -1,0 +1,39 @@
+name: Eeshara Nurse checks
+
+on:
+  push:
+    branches: [nurse-page]
+    paths:
+      - 'src/**'
+      - 'modules/torrent-downloader/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - '.github/workflows/nurse-checks.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nurse-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck:
+    name: TypeScript and lint checks (no APK build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: TypeScript check
+        run: npm run typecheck
+      - name: ESLint check
+        run: npm run lint
