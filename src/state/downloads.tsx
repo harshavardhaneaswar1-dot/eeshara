@@ -46,6 +46,8 @@ type DownloadsContextValue = {
   downloadedTracks: Track[];
   /** Local file URI for a downloaded track, or null. Extra for playback UI. */
   localUri: (id: string) => string | null;
+  /** Register a completed file already stored in the app's private directory. */
+  addLocalDownload: (track: Track, localUri: string, size?: number | null) => void;
 };
 
 const DownloadsContext = createContext<DownloadsContextValue | null>(null);
@@ -181,6 +183,15 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   );
 
   const removeDownload = useCallback((trackId: string) => {
+    const existing = entriesRef.current.find((entry) => entry.track.id === trackId);
+    if (existing) {
+      try {
+        const file = new File(existing.localUri);
+        if (file.exists) file.delete();
+      } catch {
+        // File cleanup is best-effort; the index row is still removed.
+      }
+    }
     deleteFileForTrack(trackId);
     // Sync the ref source of truth immediately: the effect mirror lags a
     // render, so a rapid remove→re-download would otherwise see stale rows.
@@ -382,6 +393,30 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     [runDownload],
   );
 
+  const addLocalDownload = useCallback((track: Track, localUri: string, size: number | null = null) => {
+    const existing = entriesRef.current.find((entry) => entry.track.id === track.id);
+    if (existing) {
+      const updated = { ...existing, track, localUri, size };
+      const next = [updated, ...entriesRef.current.filter((entry) => entry.track.id !== track.id)];
+      entriesRef.current = next;
+      setEntries(next);
+      return;
+    }
+    const next = [{ track, localUri, downloadedAt: Date.now(), size }, ...entriesRef.current].slice(0, MAX_DOWNLOADS);
+    const retained = new Set(next.map((entry) => entry.track.id));
+    for (const entry of entriesRef.current) {
+      if (retained.has(entry.track.id)) continue;
+      try {
+        const file = new File(entry.localUri);
+        if (file.exists) file.delete();
+      } catch {
+        // Eviction cleanup is best-effort.
+      }
+    }
+    entriesRef.current = next;
+    setEntries(next);
+  }, []);
+
   const status = useCallback(
     (id: string): DownloadStatus => {
       if (entries.some((entry) => entry.track.id === id)) return 'done';
@@ -422,6 +457,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     activeTracks,
     downloadedTracks,
     localUri,
+    addLocalDownload,
   };
   const shelfValue = useMemo<DownloadsShelfValue>(
     () => ({ downloadedTracks, activeTracks }),
