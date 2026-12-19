@@ -22,6 +22,7 @@ import {
 } from '@/state/download-index';
 import { registerReset } from '@/state/reset';
 import { recordError } from '@/state/diagnostics';
+import { publishDownloadedAudio } from '@/state/torrents';
 
 export type DownloadStatus = 'none' | 'downloading' | 'done' | 'error';
 
@@ -271,6 +272,13 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
           },
         });
         if (controller.signal.aborted) return false;
+
+        try {
+          await publishDownloadedAudio(file.uri, `${track.artist} - ${track.title}.m4a`);
+        } catch (error) {
+          // Keep the private offline copy playable even if shared publishing fails.
+          void recordError('Publish downloaded music', error, 'warning', 'storage');
+        }
 
         const size = typeof file.size === 'number' && file.size > 0 ? file.size : null;
         const entry: DownloadEntry = {
