@@ -22,7 +22,7 @@ import {
 } from '@/state/download-index';
 import { registerReset } from '@/state/reset';
 import { recordError } from '@/state/diagnostics';
-import { publishDownloadedAudio } from '@/state/torrents';
+import { publishDownloadedMedia } from '@/state/torrents';
 
 export type DownloadStatus = 'none' | 'downloading' | 'done' | 'error';
 
