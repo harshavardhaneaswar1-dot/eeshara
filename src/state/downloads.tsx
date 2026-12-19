@@ -274,10 +274,10 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         if (controller.signal.aborted) return false;
 
         try {
-          await publishDownloadedAudio(file.uri, `${track.artist} - ${track.title}.m4a`);
+          await publishDownloadedMedia(file.uri, `${track.artist} - ${track.title}.m4a`);
         } catch (error) {
           // Keep the private offline copy playable even if shared publishing fails.
-          void recordError('Publish downloaded music', error, 'warning', 'storage');
+          void recordError('Publish downloaded media', error, 'warning', 'storage');
         }
 
         const size = typeof file.size === 'number' && file.size > 0 ? file.size : null;
