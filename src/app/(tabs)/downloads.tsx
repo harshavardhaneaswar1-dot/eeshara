@@ -82,14 +82,14 @@ function toLocalFileUri(path: string): string {
 }
 
 function isAudioTorrentFile(name: string): boolean {
-  return /\\.(mp3|m4a|flac|wav|ogg|aac|opus|wma|aiff)$/i.test(name);
+  return /\.(mp3|m4a|flac|wav|ogg|aac|opus|wma|aiff)$/i.test(name);
 }
 
 function makeTorrentTrack(task: TorrentTask, file: TorrentFile): Track {
   const id = `torrent-${task.id}-${file.index}`;
   return {
     id,
-    title: file.name.replace(/\\.[^.]+$/, '') || file.name,
+    title: file.name.replace(/\.[^.]+$/, '') || file.name,
     artist: 'Torrent download',
     album: task.name,
     artwork: '',
