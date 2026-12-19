@@ -32,6 +32,7 @@ export type TorrentNativeTask = {
 
 export type TorrentNativeApi = {
   startMagnet(magnet: string): Promise<TorrentNativeTask>;
+  publishMediaFile(sourceUri: string, displayName: string): Promise<string>;
   list(): Promise<TorrentNativeTask[]>;
   pause(id: string): Promise<boolean>;
   resume(id: string): Promise<boolean>;
