@@ -29,6 +29,7 @@ import org.libtorrent4j.alerts.TorrentFinishedAlert
 
 class TorrentDownloaderModule : Module() {
   private val executor = Executors.newSingleThreadScheduledExecutor()
+  // Serialize native handle operations across alerts, ticker, and Expo async calls.
   private var session: SessionManager? = null
   private var ticker: ScheduledFuture<*>? = null
   private val tasks = ConcurrentHashMap<String, TaskState>()
@@ -204,6 +205,7 @@ class TorrentDownloaderModule : Module() {
     }
   }
 
+  @Synchronized
   private fun handleAlert(alert: Alert<*>) {
     when (alert.type()) {
       AlertType.ADD_TORRENT -> {
@@ -255,6 +257,7 @@ class TorrentDownloaderModule : Module() {
     }
   }
 
+  @Synchronized
   private fun bindHandle(handle: TorrentHandle) {
     val infoHash: String? = try { handle.infoHash().toString().lowercase(Locale.US) } catch (_: Throwable) { null }
     val name = safeName(handle)
@@ -302,11 +305,12 @@ class TorrentDownloaderModule : Module() {
     }
   }
 
+  @Synchronized
   private fun tick() {
     ensureSession()
     var changed = false
     for (task in tasks.values) {
-      val handle = task.handle ?: continue
+      val handle = currentHandle(task) ?: continue
       try {
         val status = handle.status()
         val progress = status.progress().toDouble().coerceIn(0.0, 1.0)
@@ -331,9 +335,10 @@ class TorrentDownloaderModule : Module() {
     if (changed) emitSnapshot()
   }
 
+  @Synchronized
   private fun getFiles(id: String): List<Map<String, Any?>> {
     val task = tasks[id] ?: return emptyList()
-    val handle = task.handle
+    val handle = currentHandle(task)
     if (handle != null && task.files.isEmpty()) fileStorage.updateFiles(task, handle)
     if (handle != null) {
       // refresh selection state
@@ -344,13 +349,10 @@ class TorrentDownloaderModule : Module() {
     return task.files.map { it.toMap(task.fileExports[it.index], fileStorage.isFileDone(task, it)) }
   }
 
+  @Synchronized
   private fun setFilePriorities(id: String, selectedIndexes: List<Int>) {
     val task = tasks[id] ?: throw CodedException("NOT_FOUND", "Download not found", null)
-    val handle = task.handle ?: throw CodedException("NOT_READY", "Download not ready yet", null)
-    if (!handle.isValid()) {
-      recordDiagnostic("priority.invalid-handle", id)
-      throw CodedException("INVALID_HANDLE", "Torrent handle is no longer valid. Remove and add the magnet again.", null)
-    }
+    val handle = currentHandle(task) ?: throw CodedException("INVALID_HANDLE", "Torrent is no longer present in the active session. Remove and add the magnet again.", null)
 
     val ti = handle.torrentFile() ?: throw CodedException("NOT_READY", "Torrent metadata is not available yet", null)
     val count = ti.numFiles()
@@ -380,14 +382,36 @@ class TorrentDownloaderModule : Module() {
     emitSnapshot(force = true)
   }
 
+  @Synchronized
   private fun withHandle(id: String, block: (TorrentHandle) -> Unit) {
     val task = tasks[id] ?: throw CodedException("NOT_FOUND", "Download not found", null)
-    val handle = task.handle ?: throw CodedException("NOT_READY", "Download not ready yet", null)
-    if (!handle.isValid()) {
-      recordDiagnostic("handle.invalid", id)
-      throw CodedException("INVALID_HANDLE", "Torrent handle is no longer valid. Remove and add the magnet again.", null)
+    val handle = currentHandle(task) ?: run {
+      recordDiagnostic("handle.invalid", "task=" + id + "; infoHash=" + (task.infoHash ?: "missing"))
+      throw CodedException("INVALID_HANDLE", "Torrent is no longer present in the active session. Remove and add the magnet again.", null)
     }
     block(handle)
+  }
+
+  @Synchronized
+  private fun currentHandle(task: TaskState): TorrentHandle? {
+    val sm = session ?: return null
+    val expectedHash = task.infoHash?.lowercase(Locale.US)
+    if (expectedHash.isNullOrBlank()) {
+      val cached = task.handle
+      return cached?.takeIf { try { it.isValid() } catch (_: Throwable) { false } }
+    }
+    val fresh = try {
+      sm.getTorrentHandles().firstOrNull { candidate ->
+        try {
+          candidate.isValid() && candidate.infoHash().toString().lowercase(Locale.US) == expectedHash
+        } catch (_: Throwable) { false }
+      }
+    } catch (error: Throwable) {
+      recordDiagnostic("handle.lookup.failure", "task=" + task.id + "; " + error.javaClass.simpleName + ": " + error.message)
+      null
+    }
+    if (fresh != null) task.handle = fresh
+    return fresh
   }
 
   private fun recordDiagnostic(stage: String, detail: String) {
@@ -403,9 +427,10 @@ class TorrentDownloaderModule : Module() {
     }
   }
 
+  @Synchronized
   private fun removeTask(id: String, deleteFiles: Boolean) {
     val task = tasks.remove(id) ?: return
-    val handle = task.handle
+    val handle = currentHandle(task)
     try {
       val sm = session
       if (sm != null && handle != null && handle.isValid()) {
@@ -428,9 +453,10 @@ class TorrentDownloaderModule : Module() {
     emitSnapshot(force = true)
   }
 
+  @Synchronized
   private fun updateTask(id: String) {
     val task = tasks[id] ?: return
-    val handle = task.handle ?: return
+    val handle = currentHandle(task) ?: return
     try {
       val status = handle.status()
       task.progress = status.progress().toDouble().coerceIn(0.0, 1.0)

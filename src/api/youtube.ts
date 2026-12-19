@@ -326,7 +326,7 @@ function mapItem(item: Record<string, any>, keepNonMusic = true): YoutubeTrack |
   const thumbnails: any[] = item?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ?? [];
   const lastThumb = thumbnails[thumbnails.length - 1];
   const artwork =
-    typeof lastThumb?.url === 'string' ? lastThumb.url.replace(/w\d+-h\d+/, 'w544-h544') : '';
+    typeof lastThumb?.url === 'string' ? lastThumb.url : '';
 
   return {
     id: `yt:${videoId}`,
@@ -783,7 +783,7 @@ function mapPanelItem(item: Record<string, any>): YoutubeTrack | null {
     title,
     artist: segments[0] || 'Unknown artist',
     album: panelAlbum(segments),
-    artwork: typeof lastThumb?.url === 'string' ? panelArtwork(lastThumb.url) : '',
+    artwork: typeof lastThumb?.url === 'string' ? lastThumb.url : '',
     duration: toSeconds(runsText(item?.lengthText)),
     ...(videoType ? { musicVideoType: videoType } : null),
   };

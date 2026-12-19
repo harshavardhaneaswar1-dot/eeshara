@@ -16,15 +16,22 @@ const YOUTUBE_HOSTS = /googleusercontent\.com|ytimg\.com/;
  * (`…-150x150bb.jpg`, `…_50x50.jpg`), never before a `?bch=…` tail. Neither
  * marker sits at the end of the URL, so nothing here is anchored to `$`.
  */
-const CROP_SIZE = /w\d+-h\d+/;
+const CROP_SIZE = /w(\d+)-h(\d+)/;
 const SIZE_PARAM = /=s\d+/;
 const FILENAME_SIZE = /(^|[^0-9])\d{2,4}x\d{2,4}/;
 
 function resize(url: string, size: string): string {
   if (YOUTUBE_HOSTS.test(url)) {
-    return url
-      .replace(CROP_SIZE, `w${size}-h${size}`)
-      .replace(SIZE_PARAM, `=s${size}`);
+    // Keep the provider aspect ratio instead of forcing landscape artwork into a square crop.
+    return url.replace(CROP_SIZE, (match, rawWidth: string, rawHeight: string) => {
+      const width = Number(rawWidth);
+      const height = Number(rawHeight);
+      if (!width || !height) return match;
+      const scale = Number(size) / Math.max(width, height);
+      const nextWidth = Math.max(1, Math.round(width * scale));
+      const nextHeight = Math.max(1, Math.round(height * scale));
+      return "w" + nextWidth + "-h" + nextHeight;
+    });
   }
   // `\b500x500\b` never matched `500x500bb` and never a `-150x150.jpg`, so
   // list art silently stayed at full size; match the digits themselves.
