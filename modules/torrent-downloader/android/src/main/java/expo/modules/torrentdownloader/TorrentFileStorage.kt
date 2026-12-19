@@ -10,7 +10,6 @@ import android.provider.MediaStore
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.util.Locale
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.Priority
 import org.libtorrent4j.TorrentInfo
