@@ -48,6 +48,13 @@ class TorrentDownloaderModule : Module() {
       tasks.values.map { it.toMap() }.sortedByDescending { (it["addedAt"] as? Number)?.toLong() ?: 0L }
     }
 
+    AsyncFunction("consumeLastDiagnostic") {
+      val preferences = context().getSharedPreferences("torrent_diagnostics", Context.MODE_PRIVATE)
+      val value = preferences.getString("last_stage", null)
+      preferences.edit().remove("last_stage").commit()
+      value
+    }
+
     AsyncFunction("pause") { id: String ->
       withHandle(id) { it.pause() }
       updateTask(id)
