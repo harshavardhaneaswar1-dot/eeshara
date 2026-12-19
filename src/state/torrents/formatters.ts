@@ -3,10 +3,11 @@ export function isMagnetLink(value: string): boolean {
   return /(?:^|&)xt=urn:btih:(?:[a-f0-9]{40}|[a-z2-7]{32})(?:&|$)/i.test(query);
 }
 
-export function torrentCategory(name: string): 'videos' | 'songs' | 'files' {
+export function torrentCategory(name: string): 'videos' | 'songs' | 'images' | 'files' {
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'm4v', 'flv', 'ts', '3gp', 'wmv'].includes(ext)) return 'videos';
   if (['mp3', 'm4a', 'flac', 'wav', 'ogg', 'aac', 'opus', 'wma', 'aiff'].includes(ext)) return 'songs';
+  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic', 'heif', 'avif', 'tif', 'tiff'].includes(ext)) return 'images';
   return 'files';
 }
 
