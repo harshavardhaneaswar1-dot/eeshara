@@ -697,7 +697,7 @@ export default function DownloadsRoute() {
                 ))}
                 {storedFiles.length > 30 ? <Text style={styles.metaText}>Showing the latest 30 saved files.</Text> : null}
               </View>
-            ) : null}
+            ) : undefined}
           />
         </View>
       </View>
