@@ -118,8 +118,13 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
           }
         });
         if (!cancelled) {
-          entriesRef.current = verified;
-          setEntries(verified);
+          // Preserve any local torrent imports or fast downloads that completed while the index was hydrating.
+          const merged = [
+            ...entriesRef.current,
+            ...verified.filter((entry) => !entriesRef.current.some((current) => current.track.id === entry.track.id)),
+          ];
+          entriesRef.current = merged;
+          setEntries(merged);
           setLoaded(true);
         }
       })
