@@ -148,8 +148,12 @@ export default function DownloadsRoute() {
 
   const refresh = useCallback(async () => {
     if (!isTorrentReady()) return;
-    const list = await listTorrents();
-    setTasks(list);
+    try {
+      const list = await listTorrents();
+      setTasks(list);
+    } catch (error) {
+      void recordError('Torrent list refresh', error, 'error', 'torrent');
+    }
   }, []);
 
   useEffect(() => {
@@ -159,7 +163,7 @@ export default function DownloadsRoute() {
       .then((list) => {
         if (!cancelled) setTasks(list);
       })
-      .catch(() => {});
+      .catch((error) => { void recordError('Torrent list load', error, 'error', 'torrent'); });
     const sub = subscribeTorrentUpdates((next) => setTasks(next));
     consumeLastTorrentDiagnostic()
       .then(async (diagnostic) => {
@@ -219,16 +223,20 @@ export default function DownloadsRoute() {
           ),
         );
       })
-      .catch(() => {});
+      .catch((error) => { void recordError('Torrent file metadata', error, 'error', 'torrent'); });
     return () => {
       cancelled = true;
     };
   }, [selectedTaskId, selectedHasMetadata, selectedFilesCount]);
 
   const onPaste = useCallback(async () => {
-    const text = (await Clipboard.getStringAsync()).trim();
-    if (!text) return;
-    setMagnet(text);
+    try {
+      const text = (await Clipboard.getStringAsync()).trim();
+      if (text) setMagnet(text);
+    } catch (error) {
+      void recordError('Torrent paste magnet link', error, 'warning', 'torrent');
+      Alert.alert('Paste failed', 'Could not read the clipboard.');
+    }
   }, []);
 
   const onAdd = useCallback(async () => {
