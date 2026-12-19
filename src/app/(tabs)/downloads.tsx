@@ -37,6 +37,7 @@ import {
   type TorrentTask,
 } from '@/state/torrents';
 import { router } from 'expo-router';
+import { recordDiagnostic } from '@/state/diagnostics';
 
 function statusLabel(task: TorrentTask): string {
   switch (task.state) {
@@ -142,10 +143,12 @@ export default function DownloadsRoute() {
     consumeLastTorrentDiagnostic()
       .then((diagnostic) => {
         if (diagnostic) {
-          Alert.alert(
-            'Torrent diagnostic checkpoint',
-            `Last saved operation: ${diagnostic}\n\nIf Eeshara closed during a torrent action, share this message.`,
-          );
+          await recordDiagnostic({
+            level: 'warning',
+            source: 'Torrent native checkpoint',
+            message: 'A previous torrent operation saved a diagnostic checkpoint.',
+            details: diagnostic,
+          });
         }
       })
       .catch(() => {});
