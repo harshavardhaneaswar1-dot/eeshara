@@ -491,7 +491,7 @@ export default function DownloadsRoute() {
             ) : !selectedTask.hasMetadata ? (
               <View style={styles.metaLoading}>
                 <ActivityIndicator size="small" color={c.accent} />
-                <Text style={styles.mutedBody}>Fetching metadata from peers…</Text>
+                <Text style={styles.mutedBody}>Metadata received. Choose the files you want, then apply selection to start.</Text>
               </View>
             ) : (
               <>
