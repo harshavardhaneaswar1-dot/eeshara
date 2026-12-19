@@ -917,8 +917,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   actions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: spacing.sm,
-    marginTop: spacing.sm,
+    gap: spacing.md,
+    marginTop: spacing.md,
   },
   downloadingSection: {
     alignSelf: 'stretch',
