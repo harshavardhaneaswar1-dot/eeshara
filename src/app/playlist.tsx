@@ -894,13 +894,13 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   hero: {
     alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.lg,
+    gap: spacing.md,
+    paddingVertical: spacing.xl,
   },
   heroArt: {
-    width: 168,
-    height: 168,
-    borderRadius: radius.md,
+    width: 184,
+    height: 184,
+    borderRadius: radius.lg,
     backgroundColor: c.surface1,
   },
   heroArtFallback: {
