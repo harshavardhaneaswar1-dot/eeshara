@@ -45,7 +45,7 @@ internal class TorrentFileStorage(private val contextProvider: () -> Context) {
     }
     val cleanName = displayName.substringAfterLast('/').substringAfterLast('\\')
       .replace("/", "_")
-      .replace("\\", "_")
+      .replace("\"", "_")
       .replace(":", "_")
       .replace("*", "_")
       .replace("?", "_")
