@@ -11,6 +11,8 @@ on:
       - 'modules/**'
       - 'src/state/torrents/**'
       - 'src/app/(tabs)/downloads.tsx'
+      - 'src/app/player.tsx'
+      - 'src/app/lyrics.tsx'
       - 'patches/**'
       - '.github/workflows/android-apk.yml'
   workflow_dispatch:
