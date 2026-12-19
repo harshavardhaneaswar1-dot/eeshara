@@ -178,6 +178,7 @@ export default function DiagnosticsScreen() {
                 <View style={styles.eventTop}>
                   <View style={styles.eventCopy}>
                     <Text numberOfLines={1} style={[styles.source, { color: tc.text }]}>{entry.source}</Text>
+                    <Text style={[styles.category, { color: tc.accent }]}>{(entry.category || 'general').toUpperCase()}</Text>
                     <Text numberOfLines={2} style={[styles.message, { color: tc.textSecondary }]}>{entry.message}</Text>
                   </View>
                   <View style={[styles.levelPill, { backgroundColor: levelColor(entry.level) + '18' }]}>
@@ -258,6 +259,7 @@ const styles = StyleSheet.create({
   eventTop: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   eventCopy: { flex: 1, gap: spacing.xs },
   source: { ...type.bodySemiBold },
+  category: { ...type.caption, letterSpacing: 0.4 },
   message: { ...type.bodySm, lineHeight: 19 },
   levelPill: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.pill },
   levelText: { ...type.caption },
