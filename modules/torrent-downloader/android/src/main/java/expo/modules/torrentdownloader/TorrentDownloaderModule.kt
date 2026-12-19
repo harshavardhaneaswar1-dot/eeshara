@@ -409,12 +409,15 @@ class TorrentDownloaderModule : Module() {
     } catch (error: Throwable) {
       recordDiagnostic("remove.native.failure", "task=${id}; ${error.javaClass.simpleName}: ${error.message}")
     }
+    // The engine is detached now, so its temporary staging copy is no longer needed.
+    try { File(task.savePath).deleteRecursively() } catch (error: Throwable) {
+      recordDiagnostic("remove.staging.cleanup.failure", "task=${id}; ${error.javaClass.simpleName}: ${error.message}")
+    }
     if (deleteFiles) {
-      try { File(task.savePath).deleteRecursively() } catch (_: Throwable) {}
-      // delete completed files from Eeshara's private download folders
-      for (f in task.files) {
-        val p = task.fileExports[f.index] ?: continue
-        fileStorage.deleteExportedPath(p)
+      // Completed files are separate private copies and are deleted only on explicit confirmation.
+      for (file in task.files) {
+        val path = task.fileExports[file.index] ?: continue
+        fileStorage.deleteExportedPath(path)
       }
     }
     emitSnapshot(force = true)
