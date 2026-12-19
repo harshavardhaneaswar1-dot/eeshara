@@ -323,11 +323,11 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.xs,
     paddingVertical: 2,
     borderRadius: radius.xs,
-    backgroundColor: c.overlayStrong,
+    backgroundColor: c.scrim,
   },
   durationText: {
     ...type.caption,
-    color: c.textOnAccent,
+    color: c.onAccent,
     fontVariant: ['tabular-nums'],
   },
   tileText: {
@@ -336,7 +336,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingVertical: spacing.sm,
   },
   itemName: {
-    ...type.bodySmMedium,
+    ...type.bodyMedium,
     color: c.text,
   },
   itemMeta: {
