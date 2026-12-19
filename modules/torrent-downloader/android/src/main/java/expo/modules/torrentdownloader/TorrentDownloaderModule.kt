@@ -104,8 +104,13 @@ class TorrentDownloaderModule : Module() {
 
   private fun startMagnet(raw: String): Map<String, Any?> {
     val magnet = raw.trim()
-    if (!magnet.startsWith("magnet:?xt=urn:btih:", ignoreCase = true)) {
-      throw CodedException("INVALID_MAGNET", "Enter a valid magnet link", null)
+    val query = magnet.substringAfter('?', "")
+    val validHash = Regex(
+      "(?:^|&)xt=urn:btih:(?:[a-f0-9]{40}|[a-z2-7]{32})(?:&|$)",
+      RegexOption.IGNORE_CASE
+    ).containsMatchIn(query)
+    if (!magnet.startsWith("magnet:?", ignoreCase = true) || !validHash) {
+      throw CodedException("INVALID_MAGNET", "Enter a valid magnet link with a 32-character base32 or 40-character hex info hash", null)
     }
     ensureSession()
     val sm = session ?: throw CodedException("NO_SESSION", "Torrent session unavailable", null)
@@ -141,9 +146,9 @@ class TorrentDownloaderModule : Module() {
 
   private fun parseInfoHash(magnet: String): String? {
     return try {
-      val m = Regex("[?&]xt=urn:btih:([a-zA-Z0-9]+)").find(magnet) ?: return null
+      val m = Regex("(?:^|[?&])xt=urn:btih:([a-fA-F0-9]{40}|[A-Z2-7]{32})(?:&|$)").find(magnet) ?: return null
       val raw = m.groupValues[1]
-      if (raw.length == 40) raw.lowercase(Locale.US) else null
+      if (raw.length == 40) raw.lowercase(Locale.US) else raw.uppercase(Locale.US)
     } catch (_: Throwable) {
       null
     }
