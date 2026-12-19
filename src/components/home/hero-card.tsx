@@ -29,7 +29,7 @@ import { usePlayerActions, usePlayerTransport, type PlayerPhase } from '@/state/
 import { useThemedColors, useThemedStyles, type ThemeColors } from '@/theme';
 import { haptics } from '@/utils/haptics';
 
-const HERO_HEIGHT = 164;
+const HERO_HEIGHT = 184;
 const MAX_PICKS = 5;
 
 const NOW_ICON = { ios: 'waveform', android: 'graphic_eq', web: 'graphic_eq' } as const;
