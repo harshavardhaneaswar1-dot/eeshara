@@ -46,6 +46,7 @@ export type NativeTorrentDownloaderModule = {
   remove(id: string, deleteFiles: boolean): Promise<boolean>;
   getFiles(id: string): Promise<TorrentFile[]>;
   setFilePriorities(id: string, indexes: number[]): Promise<boolean>;
+  consumeLastDiagnostic(): Promise<string | null>;
   addListener(
     eventName: 'onTorrentUpdate',
     listener: (event: TorrentUpdateEvent) => void,
