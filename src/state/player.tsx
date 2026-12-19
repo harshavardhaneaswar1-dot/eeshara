@@ -36,6 +36,7 @@ import {
 } from '@/state/player-session';
 import { getAutoplay, getLanguage, languageLabel } from '@/state/preferences';
 import { registerReset } from '@/state/reset';
+import { recordError } from '@/state/diagnostics';
 import { dedupeTracks, normalizeText } from '@/utils/track-text';
 import {
   activateForLockScreen,
@@ -1121,6 +1122,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
                   }
                   expectPlayingRef.current = false;
                   setError('Stream stalled — tap play to retry.');
+                  void recordError('Audio playback', new Error('Stream stalled after retry attempts.'), 'error', 'playback');
                   setPhase('error');
                 }, stallAttempt === 0 ? STALL_RETRY_MS : STALL_FAIL_MS);
               });
@@ -1128,6 +1130,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           .catch((err: unknown) => {
             if (seq !== seqRef.current) return;
             expectPlayingRef.current = false;
+            void recordError('Audio playback', err, 'error', 'playback');
             setError(err instanceof Error ? err.message : 'Playback unavailable.');
             setPhase('error');
           });
