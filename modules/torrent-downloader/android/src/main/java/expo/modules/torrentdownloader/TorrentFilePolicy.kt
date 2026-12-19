@@ -16,16 +16,21 @@ internal object TorrentFilePolicy {
   fun mimeForName(name: String): String {
     val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
     return when (ext) {
-      "mp4", "m4v" -> "video/mp4"
+      "mp4", "m4v", "3gp" -> "video/mp4"
       "mkv" -> "video/x-matroska"
       "webm" -> "video/webm"
       "mov" -> "video/quicktime"
       "avi" -> "video/x-msvideo"
+      "flv" -> "video/x-flv"
+      "ts" -> "video/mp2t"
+      "wmv" -> "video/x-ms-wmv"
       "mp3" -> "audio/mpeg"
       "m4a", "aac" -> "audio/mp4"
       "flac" -> "audio/flac"
       "wav" -> "audio/wav"
       "ogg", "opus" -> "audio/ogg"
+      "wma" -> "audio/x-ms-wma"
+      "aiff" -> "audio/aiff"
       "pdf" -> "application/pdf"
       "zip" -> "application/zip"
       "txt" -> "text/plain"
