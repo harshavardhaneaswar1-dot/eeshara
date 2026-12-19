@@ -164,8 +164,12 @@ export default function DownloadsRoute() {
     getStoredTorrentFiles()
       .then((files) => {
         if (cancelled) return;
-        storedFileIdsRef.current = new Set(files.map((file) => file.id));
-        setStoredFiles(files);
+        storedFileIdsRef.current = new Set([...storedFileIdsRef.current, ...files.map((file) => file.id)]);
+        setStoredFiles((previous) => {
+          const merged = new Map(files.map((file) => [file.id, file]));
+          for (const file of previous) merged.set(file.id, file);
+          return [...merged.values()].sort((a, b) => b.downloadedAt - a.downloadedAt);
+        });
       })
       .catch((error) => { void recordError('Torrent stored-file index', error, 'warning', 'torrent'); });
     return () => { cancelled = true; };
