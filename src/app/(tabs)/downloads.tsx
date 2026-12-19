@@ -40,6 +40,7 @@ import { router } from 'expo-router';
 import { recordDiagnostic, recordError } from '@/state/diagnostics';
 import { useDownloads } from '@/state/downloads';
 import type { Track } from '@/api/types';
+import { getStoredTorrentFiles, removeStoredTorrentFile, saveStoredTorrentFile, type StoredTorrentFile } from '@/state/torrents/stored-files';
 
 function statusLabel(task: TorrentTask): string {
   switch (task.state) {
@@ -138,6 +139,7 @@ export default function DownloadsRoute() {
   const [magnet, setMagnet] = useState('');
   const [busy, setBusy] = useState(false);
   const [tasks, setTasks] = useState<TorrentTask[]>([]);
+  const [storedFiles, setStoredFiles] = useState<StoredTorrentFile[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [fileDraft, setFileDraft] = useState<Record<number, boolean>>({});
 
@@ -154,6 +156,14 @@ export default function DownloadsRoute() {
     } catch (error) {
       void recordError('Torrent list refresh', error, 'error', 'torrent');
     }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    getStoredTorrentFiles()
+      .then((files) => { if (!cancelled) setStoredFiles(files); })
+      .catch((error) => { void recordError('Torrent stored-file index', error, 'warning', 'torrent'); });
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -187,8 +197,21 @@ export default function DownloadsRoute() {
   useEffect(() => {
     for (const task of tasks) {
       for (const file of task.files) {
-        if (!file.exportedPath || !isAudioTorrentFile(file.name)) continue;
-        addLocalDownload(makeTorrentTrack(task, file), toLocalFileUri(file.exportedPath), file.size);
+        if (!file.exportedPath) continue;
+        const uri = toLocalFileUri(file.exportedPath);
+        const stored: StoredTorrentFile = {
+          id: `${task.id}-${file.index}`,
+          taskId: task.id,
+          name: file.name,
+          uri,
+          size: file.size,
+          category: torrentCategory(file.name),
+          downloadedAt: Date.now(),
+        };
+        void saveStoredTorrentFile(stored)
+          .then(() => setStoredFiles((previous) => [stored, ...previous.filter((item) => item.id !== stored.id)]))
+          .catch((error) => { void recordError('Save torrent file index', error, 'error', 'torrent'); });
+        if (isAudioTorrentFile(file.name)) addLocalDownload(makeTorrentTrack(task, file), uri, file.size);
       }
     }
   }, [tasks, addLocalDownload]);
@@ -296,7 +319,11 @@ export default function DownloadsRoute() {
           try {
             await removeTorrent(task.id, true);
             for (const file of task.files) {
-              if (file.exportedPath && isAudioTorrentFile(file.name)) toggleDownload(makeTorrentTrack(task, file));
+              if (!file.exportedPath) continue;
+              if (isAudioTorrentFile(file.name)) toggleDownload(makeTorrentTrack(task, file));
+              const storedId = `${task.id}-${file.index}`;
+              void removeStoredTorrentFile(storedId);
+              setStoredFiles((previous) => previous.filter((item) => item.id !== storedId));
             }
             if (selectedTaskId === task.id) selectTask(null);
             await refresh();
@@ -623,6 +650,35 @@ export default function DownloadsRoute() {
                 />
               </View>
             }
+            ListFooterComponent={storedFiles.length > 0 ? (
+              <View style={styles.savedFilesWrap}>
+                <Text style={styles.savedFilesTitle}>Saved inside Eeshara · {storedFiles.length}</Text>
+                {storedFiles.slice(0, 30).map((file) => (
+                  <PressableScale
+                    key={file.id}
+                    onPress={() => router.push({
+                      pathname: '/file-viewer',
+                      params: {
+                        uri: file.uri,
+                        name: file.name,
+                        mimeType: guessMime(file.name),
+                        size: String(file.size),
+                        modifiedAt: String(file.downloadedAt),
+                      },
+                    })}
+                    style={styles.savedFileRow}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open saved file ${file.name}`}>
+                    <SymbolView name={{ ios: 'doc.fill', android: 'description', web: 'description' }} size={15} tintColor={c.accent} />
+                    <View style={styles.savedFileText}>
+                      <Text numberOfLines={1} style={styles.savedFileName}>{file.name}</Text>
+                      <Text style={styles.savedFileMeta}>{file.category} · {formatBytes(file.size)}</Text>
+                    </View>
+                  </PressableScale>
+                ))}
+                {storedFiles.length > 30 ? <Text style={styles.metaText}>Showing the latest 30 saved files.</Text> : null}
+              </View>
+            ) : null}
           />
         </View>
       </View>
@@ -923,6 +979,26 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     flex: 1,
     minHeight: 0,
   },
+  savedFilesWrap: {
+    marginTop: spacing.lg,
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: c.hairline,
+    backgroundColor: c.surface1,
+    gap: spacing.sm,
+  },
+  savedFilesTitle: { ...type.bodySemiBold, color: c.text },
+  savedFileRow: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
+  savedFileText: { flex: 1, minWidth: 0, gap: 2 },
+  savedFileName: { ...type.bodySm, color: c.text },
+  savedFileMeta: { ...type.caption, color: c.textSecondary },
   listContent: {
     gap: spacing.sm,
     paddingBottom: layout.miniPlayer + spacing.xl,
