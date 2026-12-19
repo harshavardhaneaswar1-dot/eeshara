@@ -9,6 +9,7 @@ internal object TorrentFilePolicy {
     return when (ext) {
       "mp4", "mkv", "avi", "mov", "webm", "m4v", "flv", "ts", "3gp", "wmv" -> "videos"
       "mp3", "m4a", "flac", "wav", "ogg", "aac", "opus", "wma", "aiff" -> "songs"
+      "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif", "tif", "tiff" -> "images"
       else -> "files"
     }
   }
@@ -30,6 +31,12 @@ internal object TorrentFilePolicy {
       "txt" -> "text/plain"
       "jpg", "jpeg" -> "image/jpeg"
       "png" -> "image/png"
+      "webp" -> "image/webp"
+      "gif" -> "image/gif"
+      "bmp" -> "image/bmp"
+      "heic", "heif" -> "image/heic"
+      "avif" -> "image/avif"
+      "tif", "tiff" -> "image/tiff"
       else -> "application/octet-stream"
     }
   }
