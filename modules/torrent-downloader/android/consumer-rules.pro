@@ -5,4 +5,3 @@
 -keepclasseswithmembernames class * {
     native <methods>;
 }
--dontwarn org.libtorrent4j.**
