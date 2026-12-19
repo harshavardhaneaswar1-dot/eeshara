@@ -43,8 +43,16 @@ internal class TorrentFileStorage(private val contextProvider: () -> Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
       throw IllegalStateException("Shared audio publishing requires Android 10 or newer")
     }
-    val cleanName = displayName.substringAfterLast('/').substringAfterLast('\\\\')
-      .replace(Regex("[\\\\\\\\/:*?\\"<>|]"), "_")
+    val cleanName = displayName.substringAfterLast('/').substringAfterLast('\\')
+      .replace("/", "_")
+      .replace("\\", "_")
+      .replace(":", "_")
+      .replace("*", "_")
+      .replace("?", "_")
+      .replace("\"", "_")
+      .replace("<", "_")
+      .replace(">", "_")
+      .replace("|", "_")
       .ifBlank { "Eeshara download.m4a" }
     val resolver = context.contentResolver
     val values = ContentValues().apply {
