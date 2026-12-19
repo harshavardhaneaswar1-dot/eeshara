@@ -125,7 +125,12 @@ export function LibraryTab() {
 
   return (
     <View style={styles.wrap}>
-      <View style={styles.segmentGrid} accessibilityRole="tablist">
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.segmentGrid}
+        accessibilityRole="tablist">
         {SEGMENTS.map((item) => {
           const active = item.key === segment;
           const count = counts[item.key];
@@ -157,7 +162,7 @@ export function LibraryTab() {
             </PressableScale>
           );
         })}
-      </View>
+      </ScrollView>
 
       <View style={styles.pane}>
         {segment === 'playlists' && <PlaylistsPane />}
@@ -779,20 +784,21 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   segmentGrid: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
+    alignItems: 'center',
     gap: spacing.sm,
     paddingBottom: spacing.xs,
   },
   segment: {
-    flexGrow: 1,
-    flexBasis: '30%',
+    flexGrow: 0,
+    flexShrink: 0,
     minHeight: control.touch,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.xs2,
-    paddingHorizontal: spacing.sm,
-    borderRadius: radius.lg,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
     backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
