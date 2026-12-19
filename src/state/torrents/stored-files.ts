@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File } from 'expo-file-system';
+import { recordError } from '@/state/diagnostics';
 
 const STORAGE_KEY = '@music/torrent-stored-files-v1';
 const MAX_STORED_FILES = 300;
@@ -43,7 +44,8 @@ export async function getStoredTorrentFiles(): Promise<StoredTorrentFile[]> {
       await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(existing));
     }
     return existing.sort((a, b) => b.downloadedAt - a.downloadedAt);
-  } catch {
+  } catch (error) {
+    void recordError('Torrent stored-file index read', error, 'warning', 'storage');
     return [];
   }
 }
