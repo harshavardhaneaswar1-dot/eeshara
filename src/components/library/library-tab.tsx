@@ -781,6 +781,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.sm,
+    paddingBottom: spacing.xs,
   },
   segment: {
     flexGrow: 1,
@@ -791,7 +792,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.xs2,
     paddingHorizontal: spacing.sm,
-    borderRadius: radius.md2,
+    borderRadius: radius.lg,
     backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
@@ -817,7 +818,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   pane: {
     flex: 1,
-    paddingTop: spacing.md,
+    paddingTop: spacing.lg,
   },
   paneFill: {
     flex: 1,
