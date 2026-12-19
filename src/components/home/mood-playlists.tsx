@@ -10,7 +10,8 @@ import { thumbArtwork } from '@/utils/thumb-artwork';
 
 import { ShelfList } from './shelf';
 
-const CARD_WIDTH = 132;
+const CARD_WIDTH = 152;
+const CARD_ART_HEIGHT = 108;
 
 type MoodPlaylistsProps = {
   cards: MoodCard[];
@@ -76,7 +77,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   art: {
     width: CARD_WIDTH,
-    height: CARD_WIDTH,
+    height: CARD_ART_HEIGHT,
     borderRadius: radius.md,
     backgroundColor: c.surface2,
     marginBottom: spacing.sm,
