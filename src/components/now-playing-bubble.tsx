@@ -498,7 +498,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   sourceLabel: {
     ...type.label,
-    color: c.textTertiary,
+    color: c.textSecondary,
     fontSize: 9,
     letterSpacing: 0.8,
   },
