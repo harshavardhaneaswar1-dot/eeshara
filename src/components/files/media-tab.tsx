@@ -74,7 +74,7 @@ export function MediaTab({
   const [error, setError] = useState<string | null>(null);
 
   const isImages = category === 'images';
-  const mediaType = isImages ? MediaLibrary.MediaType.photo : MediaLibrary.MediaType.video;
+  const mediaType = isImages ? MediaLibrary.MediaType.IMAGE : MediaLibrary.MediaType.VIDEO;
   const granularPermission = isImages ? 'photo' : 'video';
   const title = isImages ? 'Images' : 'Videos';
 
