@@ -1,6 +1,7 @@
 import CryptoJS from 'crypto-js';
 
 import { getCountry } from '@/state/preferences';
+import { recordError } from '@/state/diagnostics';
 
 import { IS_WEB, jiosaavnProxyUrl, pageProxyUrl } from './web-proxy';
 import { matchesLanguage } from '@/utils/language-rank';
@@ -83,10 +84,11 @@ async function callApi(params: Record<string, string>): Promise<Record<string, a
     }
     return data;
   } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
-      throw new Error('JioSaavn took too long to respond.');
-    }
-    throw error;
+    const reported = error instanceof Error && error.name === 'AbortError'
+      ? new Error('JioSaavn took too long to respond.')
+      : error;
+    void recordError('JioSaavn API', reported, 'error', 'api');
+    throw reported;
   } finally {
     clearTimeout(timer);
   }
