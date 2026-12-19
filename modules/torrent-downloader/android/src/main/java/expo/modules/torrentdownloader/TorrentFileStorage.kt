@@ -114,6 +114,7 @@ internal class TorrentFileStorage(private val contextProvider: () -> Context) {
       val category = TorrentFilePolicy.categoryFor(fileState.name)
       val target = uniqueFile(privateDownloadRoot(category), fileState.name.ifBlank { "download-$index" })
       if (source.canonicalFile != target.canonicalFile) copyFile(source, target)
+      if (category == "songs") publishAudioFile(target, fileState.name)
       task.fileExports[index] = target.absolutePath
     } catch (error: Throwable) {
       throw IllegalStateException("Could not save completed torrent file inside Eeshara: ${error.message}", error)
