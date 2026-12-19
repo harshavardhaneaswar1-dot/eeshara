@@ -82,19 +82,19 @@ export function HistoryShelf({ tracks, onPlayIndex }: HistoryShelfProps) {
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   card: {
     width: RECENT_CARD_WIDTH,
-    height: 64,
+    height: 72,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
     paddingHorizontal: spacing.sm,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     backgroundColor: c.surface1,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
   },
   art: {
-    width: 48,
-    height: 48,
+    width: 52,
+    height: 52,
     borderRadius: radius.sm,
     backgroundColor: c.surface2,
   },
