@@ -587,7 +587,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
   },
   title: {
-    ...type.display,
+    ...type.screenTitle,
     color: c.text,
   },
   titleCaption: {
@@ -634,6 +634,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   sourceRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   sourceHint: {
@@ -648,6 +649,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   suggestItem: {
     flexDirection: 'row',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: c.hairline,
     alignItems: 'center',
     gap: spacing.sm,
     minHeight: control.touch,
