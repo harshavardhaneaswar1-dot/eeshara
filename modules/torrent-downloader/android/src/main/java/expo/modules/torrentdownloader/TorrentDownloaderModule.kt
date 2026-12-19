@@ -89,9 +89,11 @@ class TorrentDownloaderModule : Module() {
     }
 
     OnDestroy {
-      try { ticker?.cancel(true) } catch (_: Throwable) {}
-      try { session?.stop() } catch (_: Throwable) {}
-      session = null
+      synchronized(this@TorrentDownloaderModule) {
+        try { ticker?.cancel(true) } catch (_: Throwable) {}
+        try { session?.stop() } catch (_: Throwable) {}
+        session = null
+      }
     }
   }
 
@@ -129,6 +131,7 @@ class TorrentDownloaderModule : Module() {
     }, 1, 1, TimeUnit.SECONDS)
   }
 
+  @Synchronized
   private fun startMagnet(raw: String): Map<String, Any?> {
     val magnet = raw.trim()
     val query = magnet.substringAfter('?', "")
