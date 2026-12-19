@@ -26,6 +26,7 @@ import PdfView from '@/components/files/pdf-view';
 import { Button } from '@/components/ui';
 import { radius, spacing, type } from '@/constants/tokens';
 import { fileKind, fileExtension } from '@/state/recent-files';
+import { recordError } from '@/state/diagnostics';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 type SearchMatch = { index: number; length: number };
@@ -189,6 +190,7 @@ export default function FileViewerScreen() {
           if (!cancelled) setText(content.slice(0, 300000));
         }
       } catch (e) {
+        void recordError('File viewer read', e, 'error', 'file');
         if (!cancelled) setError(e instanceof Error ? e.message : 'Could not read file.');
       } finally {
         if (!cancelled) setLoading(false);
@@ -241,7 +243,8 @@ export default function FileViewerScreen() {
         }
       }
       await Linking.openURL(uri);
-    } catch {
+    } catch (error) {
+      void recordError('File viewer external open', error, 'warning', 'file');
       Alert.alert('Could not open file', 'No app on this device can open this file.');
     }
   };
@@ -415,6 +418,7 @@ function PdfPreview({
         trustAllCerts={false}
         onLoadComplete={() => setStatus('ready')}
         onError={(e: any) => {
+          void recordError('PDF preview', e, 'error', 'file');
           setMessage(e?.message ?? 'Could not open PDF.');
           setStatus('error');
         }}
