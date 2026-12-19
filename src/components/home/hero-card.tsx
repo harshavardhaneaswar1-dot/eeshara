@@ -29,7 +29,7 @@ import { usePlayerActions, usePlayerTransport, type PlayerPhase } from '@/state/
 import { useThemedColors, useThemedStyles, type ThemeColors } from '@/theme';
 import { haptics } from '@/utils/haptics';
 
-const HERO_HEIGHT = 184;
+const HERO_HEIGHT = 196;
 const MAX_PICKS = 5;
 
 const NOW_ICON = { ios: 'waveform', android: 'graphic_eq', web: 'graphic_eq' } as const;
@@ -346,7 +346,7 @@ function ProgressFill({ progress }: { progress: SharedValue<number> }) {
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   card: {
     height: HERO_HEIGHT,
-    borderRadius: radius.lg,
+    borderRadius: radius.xl,
     overflow: 'hidden',
     backgroundColor: c.surface2,
     borderWidth: 1,
