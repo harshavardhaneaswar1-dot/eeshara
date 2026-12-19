@@ -338,7 +338,9 @@ export default function DownloadsRoute() {
               if (isAudioTorrentFile(file.name)) toggleDownload(makeTorrentTrack(task, file));
               const storedId = `${task.id}-${file.index}`;
               storedFileIdsRef.current.delete(storedId);
-              void removeStoredTorrentFile(storedId);
+              void removeStoredTorrentFile(storedId).catch((error) => {
+                void recordError('Remove torrent file index', error, 'error', 'torrent');
+              });
               setStoredFiles((previous) => previous.filter((item) => item.id !== storedId));
             }
             if (selectedTaskId === task.id) selectTask(null);
