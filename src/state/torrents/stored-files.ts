@@ -3,6 +3,7 @@ import { File } from 'expo-file-system';
 
 const STORAGE_KEY = '@eeshara/torrent-stored-files-v1';
 const MAX_STORED_FILES = 300;
+let writeQueue: Promise<void> = Promise.resolve();
 
 export type StoredTorrentFile = {
   id: string;
@@ -48,14 +49,22 @@ export async function getStoredTorrentFiles(): Promise<StoredTorrentFile[]> {
 }
 
 export async function saveStoredTorrentFile(file: StoredTorrentFile): Promise<void> {
-  const current = await getStoredTorrentFiles();
-  const existing = current.find((entry) => entry.id === file.id);
-  if (existing && existing.uri === file.uri && existing.size === file.size) return;
-  const next = [file, ...current.filter((entry) => entry.id !== file.id)].slice(0, MAX_STORED_FILES);
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  const operation = writeQueue.then(async () => {
+    const current = await getStoredTorrentFiles();
+    const existing = current.find((entry) => entry.id === file.id);
+    if (existing && existing.uri === file.uri && existing.size === file.size) return;
+    const next = [file, ...current.filter((entry) => entry.id !== file.id)].slice(0, MAX_STORED_FILES);
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  });
+  writeQueue = operation.catch(() => {});
+  await operation;
 }
 
 export async function removeStoredTorrentFile(id: string): Promise<void> {
-  const current = await getStoredTorrentFiles();
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(current.filter((entry) => entry.id !== id)));
+  const operation = writeQueue.then(async () => {
+    const current = await getStoredTorrentFiles();
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(current.filter((entry) => entry.id !== id)));
+  });
+  writeQueue = operation.catch(() => {});
+  await operation;
 }
