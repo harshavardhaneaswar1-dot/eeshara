@@ -72,11 +72,11 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,
-    marginBottom: spacing.md,
+    marginBottom: spacing.lg,
   },
   iconChip: {
-    width: 32,
-    height: 32,
+    width: 36,
+    height: 36,
     borderRadius: radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
@@ -89,7 +89,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     gap: 1,
   },
   title: {
-    ...type.display,
+    ...type.sectionTitle,
     color: c.text,
   },
   caption: {
