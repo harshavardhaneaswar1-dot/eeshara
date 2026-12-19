@@ -42,6 +42,11 @@ export async function getTorrentFiles(id: string): Promise<TorrentFile[]> {
   return native ? native.getFiles(id) : [];
 }
 
+export async function consumeLastTorrentDiagnostic(): Promise<string | null> {
+  const native = getNativeTorrentModule();
+  return native ? native.consumeLastDiagnostic() : null;
+}
+
 export async function setTorrentFilePriorities(id: string, indexes: number[]): Promise<void> {
   const native = getNativeTorrentModule();
   if (native) await native.setFilePriorities(id, indexes);
