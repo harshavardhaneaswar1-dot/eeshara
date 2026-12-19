@@ -2,7 +2,7 @@ name: Android APK
 
 on:
   push:
-    branches: [master]
+    branches: [master, torrent-rebuild]
     paths:
       - 'android/**'
       - 'package.json'
