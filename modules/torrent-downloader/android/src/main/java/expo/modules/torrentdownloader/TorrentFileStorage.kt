@@ -12,6 +12,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Locale
 import org.libtorrent4j.TorrentHandle
+import org.libtorrent4j.TorrentInfo
 
 /** Owns staging files, export destinations, and Android MediaStore interactions. */
 internal class TorrentFileStorage(private val contextProvider: () -> Context) {
@@ -182,5 +183,48 @@ internal class TorrentFileStorage(private val contextProvider: () -> Context) {
       if (path.startsWith("content://")) return
       MediaScannerConnection.scanFile(context, arrayOf(path), null, null)
     } catch (_: Throwable) {}
+  }
+
+  fun updateFiles(task: TaskState, handle: TorrentHandle) {
+    try {
+      val ti: TorrentInfo = handle.torrentFile() ?: return
+      val count = ti.numFiles()
+      val files = ArrayList<FileState>(count)
+      for (i in 0 until count) {
+        val path = ti.files().filePath(i)
+        val name = path.substringAfterLast('/').substringAfterLast('\\')
+        val size = ti.files().fileSize(i)
+        val selected = try {
+          val p = handle.filePriority(i)
+          p != Priority.IGNORE
+        } catch (_: Throwable) { true }
+        files.add(FileState(index = i, name = name, path = path, size = size, selected = selected))
+      }
+      task.files = files
+      task.name = safeName(handle)
+      task.totalWanted = try { handle.status().totalWanted() } catch (_: Throwable) { files.sumOf { it.size } }
+    } catch (_: Throwable) {
+      // metadata not ready yet
+    }
+  }
+
+  fun isFileDone(task: TaskState, file: FileState): Boolean {
+    if (task.fileExports[file.index] != null) return true
+    val handle = task.handle ?: return false
+    return try {
+      val progress = handle.fileProgress()
+      if (file.index < progress.size) progress[file.index] >= file.size else false
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  private fun safeName(handle: TorrentHandle): String {
+    return try {
+      val n: String? = handle.getName()
+      if (n.isNullOrBlank()) "Torrent" else n
+    } catch (_: Throwable) {
+      "Torrent"
+    }
   }
 }
