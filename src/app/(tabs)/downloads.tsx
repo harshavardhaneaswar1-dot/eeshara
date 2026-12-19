@@ -1066,7 +1066,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     backgroundColor: c.surface2,
   },
   progressTrack: {
-    height: 6,
+    height: 7,
     borderRadius: radius.pill,
     backgroundColor: c.glassWeak,
     overflow: 'hidden',
@@ -1092,7 +1092,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingVertical: 6,
     paddingHorizontal: spacing.sm,
     backgroundColor: c.accentFaint,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     alignSelf: 'flex-start',
     maxWidth: '100%',
   },
