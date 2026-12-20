@@ -37,7 +37,7 @@ export default function SampleFilesScreen() {
         </PressableScale>
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>Sample files</Text>
-          <Text style={styles.subtitle}>Open a sample document to see how files look here.</Text>
+          <Text style={styles.subtitle}>Open a sample file to see how files look here.</Text>
         </View>
       </View>
       <ScrollView contentContainerStyle={styles.content}>

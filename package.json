@@ -15,7 +15,8 @@
   "expo": {
     "autolinking": {
       "buildFromSource": [
-        "expo-audio"
+        "expo-audio",
+        "expo-video"
       ]
     }
   },
@@ -31,6 +32,7 @@
     "expo-asset": "~58.0.21",
     "expo-audio": "~58.0.12",
     "expo-blur": "~58.0.6",
+    "expo-brightness": "~58.0.3",
     "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.16",
     "expo-dev-client": "~58.0.22",
@@ -45,6 +47,7 @@
     "expo-localization": "~58.0.5",
     "expo-media-library": "~58.0.14",
     "expo-router": "~58.0.33",
+    "expo-screen-orientation": "~58.0.4",
     "expo-secure-store": "~58.0.3",
     "expo-sharing": "~58.0.24",
     "expo-speech": "~58.0.4",
@@ -53,6 +56,7 @@
     "expo-symbols": "~58.0.5",
     "expo-system-ui": "~58.0.7",
     "expo-updates": "~58.0.23",
+    "expo-video": "~58.0.14",
     "expo-web-browser": "~58.1.0",
     "fast-xml-parser": "^5.12.0",
     "fflate": "^0.8.3",
@@ -98,6 +102,5 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit"
-  },
-  "private": true
+  }
 }

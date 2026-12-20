@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as Linking from 'expo-linking';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, useRoute } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { SymbolView } from 'expo-symbols';
 import { File as FSFile } from 'expo-file-system';
@@ -23,6 +23,7 @@ import * as XLSX from 'xlsx';
 import { PressableScale } from '@/components/pressable-scale';
 import { FileLoadingSkeleton } from '@/components/files/file-loading-skeleton';
 import PdfView from '@/components/files/pdf-view';
+import { VideoPreview } from '@/components/files/video-preview';
 import { Button } from '@/components/ui';
 import { radius, spacing, type } from '@/constants/tokens';
 import { fileKind, fileExtension } from '@/state/recent-files';
@@ -146,7 +147,12 @@ function sheetToText(sheets: SheetData[]): string {
 export default function FileViewerScreen() {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
-  const params = useLocalSearchParams<{ uri?: string; name?: string; mimeType?: string }>();
+  // `useLocalSearchParams` runs params through `decodeURIComponent` a second
+  // time (expo-router already decodes query values once), which corrupts URIs
+  // containing percent-escaped paths (e.g. Expo Go's `%40user%2Fapp` cache
+  // dir). Reading the navigation route keeps the properly decoded value.
+  const route = useRoute();
+  const params = (route.params ?? {}) as { uri?: string; name?: string; mimeType?: string };
   const uri = getParam(params.uri);
   const name = getParam(params.name) || 'File';
   const mimeType = getParam(params.mimeType);
@@ -167,6 +173,7 @@ export default function FileViewerScreen() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [currentMatch, setCurrentMatch] = useState(0);
+  const [landscape, setLandscape] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -252,19 +259,21 @@ export default function FileViewerScreen() {
   const showSearch = !!searchText && (textLike || csvLike || xlsxLike || docxLike);
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+    <SafeAreaView style={styles.screen} edges={landscape ? ['left', 'right'] : ['top', 'bottom']}>
       <Stack.Screen options={{ headerShown: false }} />
-      <View style={styles.header}>
-        <View style={styles.headerText}>
-          <Text numberOfLines={1} style={styles.title}>{name}</Text>
-          <Text numberOfLines={1} style={styles.subtitle}>{extOf(name).toUpperCase() || kind}</Text>
+      {!landscape ? (
+        <View style={styles.header}>
+          <View style={styles.headerText}>
+            <Text numberOfLines={1} style={styles.title}>{name}</Text>
+            <Text numberOfLines={1} style={styles.subtitle}>{extOf(name).toUpperCase() || kind}</Text>
+          </View>
+          {showSearch ? (
+            <PressableScale onPress={() => setSearchOpen((v) => !v)} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Search in file">
+              <SymbolView name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }} size={20} tintColor={tc.text} />
+            </PressableScale>
+          ) : null}
         </View>
-        {showSearch ? (
-          <PressableScale onPress={() => setSearchOpen((v) => !v)} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Search in file">
-            <SymbolView name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }} size={20} tintColor={tc.text} />
-          </PressableScale>
-        ) : null}
-      </View>
+      ) : null}
 
       {searchOpen && showSearch ? (
         <View style={styles.searchBar}>
@@ -287,6 +296,13 @@ export default function FileViewerScreen() {
         )
       ) : kind === 'image' && uri ? (
         <View style={styles.imageWrap}><Image source={{ uri }} style={styles.image} contentFit="contain" /></View>
+      ) : kind === 'video' && uri ? (
+        <VideoPreview
+          key={uri}
+          uri={uri}
+          onOpenExternal={openExternal}
+          onLandscapeChange={setLandscape}
+        />
       ) : xlsxLike ? (
         <View style={styles.body}>
           {loading ? <FileLoadingSkeleton kind="sheet" />

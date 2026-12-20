@@ -22,6 +22,25 @@ import type { FileSort } from './files-tab';
 
 export type MediaCategory = 'files' | 'videos' | 'images';
 
+type VideoModule = typeof import('expo-video');
+type VideoThumbnail = import('expo-video').VideoThumbnail;
+
+let Video: VideoModule | null = null;
+try {
+  // Bundled in Expo Go and newer builds; older APKs fall back to the icon.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  Video = require('expo-video') as VideoModule;
+} catch {
+  Video = null;
+}
+
+const THUMB_MAX_WIDTH = 480;
+const THUMB_CACHE_LIMIT = 60;
+/** Session cache so switching sort/tabs doesn't regenerate preview frames. */
+const thumbCache = new Map<string, VideoThumbnail>();
+const thumbInFlight = new Set<string>();
+const thumbFailed = new Set<string>();
+
 type MediaItem = RecentFile & {
   assetId: string;
   duration?: number;
@@ -68,6 +87,7 @@ export function MediaTab({
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const [items, setItems] = useState<MediaItem[]>([]);
+  const [thumbs, setThumbs] = useState<Record<string, VideoThumbnail>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [permissionGranted, setPermissionGranted] = useState<boolean | null>(null);
@@ -136,6 +156,69 @@ export function MediaTab({
     onFilesChange?.(items);
   }, [items, onFilesChange]);
 
+  // Pull a real frame out of each video so the grid shows previews instead of
+  // the generic movie icon. Two workers keep large libraries from spawning a
+  // burst of decoders while still filling the visible grid quickly.
+  useEffect(() => {
+    if (category !== 'videos' || !Video || items.length === 0) return;
+    const video = Video;
+    let cancelled = false;
+
+    const queue = items.filter(
+      (item) =>
+        !thumbCache.has(item.assetId) &&
+        !thumbInFlight.has(item.assetId) &&
+        !thumbFailed.has(item.assetId),
+    );
+    if (queue.length === 0) return;
+
+    const worker = async () => {
+      while (!cancelled) {
+        const item = queue.shift();
+        if (!item) return;
+        if (thumbInFlight.has(item.assetId) || thumbCache.has(item.assetId)) continue;
+        thumbInFlight.add(item.assetId);
+        let player: ReturnType<VideoModule['createVideoPlayer']> | null = null;
+        try {
+          player = video.createVideoPlayer(item.uri);
+          const seconds =
+            item.duration && item.duration > 3 ? Math.min(item.duration * 0.1, 30) : 0;
+          const [thumbnail] = await player.generateThumbnailsAsync([seconds], {
+            maxWidth: THUMB_MAX_WIDTH,
+          });
+          if (cancelled) {
+            thumbnail?.release();
+            continue;
+          }
+          if (!thumbnail) {
+            thumbFailed.add(item.assetId);
+            continue;
+          }
+          thumbCache.set(item.assetId, thumbnail);
+          if (thumbCache.size > THUMB_CACHE_LIMIT) {
+            const oldest = thumbCache.keys().next().value;
+            if (oldest && oldest !== item.assetId) thumbCache.delete(oldest);
+          }
+          setThumbs((previous) => ({ ...previous, [item.assetId]: thumbnail }));
+        } catch {
+          if (!cancelled) thumbFailed.add(item.assetId);
+        } finally {
+          thumbInFlight.delete(item.assetId);
+          try {
+            player?.release();
+          } catch {
+            // Player may already be released with the screen.
+          }
+        }
+      }
+    };
+    void Promise.all([worker(), worker()]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [category, items]);
+
   const handleRefresh = useCallback(() => {
     void load(true);
   }, [load]);
@@ -144,6 +227,7 @@ export function MediaTab({
     const meta = isImages
       ? [formatWhen(item.modifiedAt), item.width && item.height ? `${item.width} × ${item.height}` : ''].filter(Boolean).join(' · ')
       : [formatDuration(item.duration ?? 0), formatWhen(item.modifiedAt)].filter(Boolean).join(' · ');
+    const thumbnail = isImages ? undefined : thumbCache.get(item.assetId) ?? thumbs[item.assetId];
     return (
       <View style={styles.tile}>
         <PressableScale
@@ -160,11 +244,20 @@ export function MediaTab({
             <Image source={{ uri: item.uri }} style={styles.thumbnail} contentFit="cover" transition={120} />
           ) : (
             <View style={styles.videoThumbnail}>
-              <SymbolView
-                name={{ ios: 'play.rectangle.fill', android: 'movie', web: 'movie' }}
-                size={34}
-                tintColor={tc.accent}
-              />
+              {thumbnail ? (
+                <Image
+                  source={thumbnail}
+                  style={styles.videoThumbnailImage}
+                  contentFit="cover"
+                  transition={120}
+                />
+              ) : (
+                <SymbolView
+                  name={{ ios: 'play.rectangle.fill', android: 'movie', web: 'movie' }}
+                  size={34}
+                  tintColor={tc.accent}
+                />
+              )}
               {item.duration ? (
                 <View style={styles.durationBadge}>
                   <Text style={styles.durationText}>{formatDuration(item.duration)}</Text>
@@ -179,7 +272,7 @@ export function MediaTab({
         </PressableScale>
       </View>
     );
-  }, [isImages, onFileLongPress, styles, tc.accent]);
+  }, [isImages, onFileLongPress, styles, tc.accent, thumbs]);
 
   const keyExtractor = useCallback((item: MediaItem) => item.assetId, []);
 
@@ -233,6 +326,7 @@ export function MediaTab({
     <FlatList
       key={category}
       data={items}
+      extraData={thumbs}
       numColumns={isImages ? 3 : 2}
       keyExtractor={keyExtractor}
       renderItem={renderItem}
@@ -321,6 +415,10 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: c.surface2,
+  },
+  videoThumbnailImage: {
+    width: '100%',
+    height: '100%',
   },
   durationBadge: {
     position: 'absolute',

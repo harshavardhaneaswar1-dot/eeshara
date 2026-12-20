@@ -75,7 +75,8 @@
       "./plugins/with-pdf-intent-filters",
       "react-native-audio-api",
       "expo-image",
-      "react-native-blob-util"
+      "react-native-blob-util",
+      "expo-video"
     ],
     "experiments": {
       "typedRoutes": true,

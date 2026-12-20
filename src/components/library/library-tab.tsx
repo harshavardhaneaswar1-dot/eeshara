@@ -127,6 +127,7 @@ export function LibraryTab() {
     <View style={styles.wrap}>
       <ScrollView
         horizontal
+        style={styles.segmentScroll}
         showsHorizontalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.segmentGrid}
@@ -781,6 +782,13 @@ function StatsPane() {
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   wrap: {
     flex: 1,
+  },
+  // A horizontal ScrollView defaults to flexGrow: 1 in React Native; without
+  // this it eats half the tab's height and leaves a blank band around the
+  // chips, pushing the playlist pane down.
+  segmentScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
   },
   segmentGrid: {
     flexDirection: 'row',

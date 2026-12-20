@@ -1,0 +1,188 @@
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
+index 7ccce96..9718c92 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
+@@ -16,9 +16,12 @@ import androidx.media3.common.Timeline
+ import androidx.media3.common.TrackSelectionParameters
+ import androidx.media3.common.Tracks
+ import androidx.media3.common.util.UnstableApi
++import androidx.media3.common.audio.AudioProcessor
+ import androidx.media3.exoplayer.DecoderReuseEvaluation
+ import androidx.media3.exoplayer.DefaultRenderersFactory
+ import androidx.media3.exoplayer.ExoPlayer
++import androidx.media3.exoplayer.audio.AudioSink
++import androidx.media3.exoplayer.audio.DefaultAudioSink
+ import androidx.media3.exoplayer.analytics.AnalyticsListener
+ import androidx.media3.exoplayer.hls.HlsManifest
+ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+@@ -57,11 +60,29 @@ import java.io.FileInputStream
+ import java.lang.ref.WeakReference
+ import kotlin.time.DurationUnit
+ 
++private const val MAX_BOOSTED_VOLUME = 2f
++
+ // https://developer.android.com/guide/topics/media/media3/getting-started/migration-guide#improvements_in_media3
+ @UnstableApi
+ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSource?, playerBuilderOptions: expo.modules.video.records.PlayerBuilderOptions? = null) : AutoCloseable, SharedObject(appContext), IntervalUpdateEmitter {
++  // Software gain for volumes above 100%: ExoPlayer clamps player.volume to 0..1, so anything
++  // above 1x is applied by amplifying decoded PCM in this processor instead.
++  private val volumeBoostProcessor = VolumeBoostAudioProcessor()
++
+   // This improves the performance of playing DRM-protected content
+-  private var renderersFactory = DefaultRenderersFactory(context)
++  private var renderersFactory = object : DefaultRenderersFactory(context) {
++    override fun buildAudioSink(
++      context: Context,
++      enableFloatOutput: Boolean,
++      enableAudioOutputPlaybackParameters: Boolean
++    ): AudioSink {
++      return DefaultAudioSink.Builder(context)
++        .setEnableFloatOutput(enableFloatOutput)
++        .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
++        .setAudioProcessors(arrayOf<AudioProcessor>(volumeBoostProcessor))
++        .build()
++    }
++  }
+     .forceEnableMediaCodecAsynchronousQueueing()
+     .setEnableDecoderFallback(true)
+   private val listeners: MutableList<WeakReference<VideoPlayerListener>> = mutableListOf()
+@@ -106,7 +127,7 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+     sendEvent(PlayerEvent.SourceChanged(new, old))
+   }
+ 
+-  // Volume of the player if there was no mute applied.
++  // Volume of the player if there was no mute applied. Values up to 2.0 (200%) are supported.
+   var userVolume = 1f
+   var status: PlayerStatus = IDLE
+   var requiresLinearPlayback = false
+@@ -134,29 +155,35 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+   var duration = 0f
+   var isLive = false
+ 
+-  var volume: Float by IgnoreSameSet(1f) { new: Float, old: Float ->
++  var volume: Float by IgnoreSameSet(
++    1f,
++    propertyMapper = { it.coerceIn(0f, MAX_BOOSTED_VOLUME) }
++  ) { new: Float, old: Float ->
++    userVolume = new
+     appContext.mainQueue.launch {
+-      player.volume = if (muted) {
+-        0f
+-      } else {
+-        new
+-      }
++      applyVolume(new, muted)
+     }
+-    userVolume = volume
+     sendEvent(PlayerEvent.VolumeChanged(new, old))
+   }
+ 
+   var muted: Boolean by IgnoreSameSet(false) { new: Boolean, old: Boolean ->
+     appContext.mainQueue.launch {
+-      player.volume = if (new) {
+-        0f
+-      } else {
+-        userVolume
+-      }
++      applyVolume(userVolume, new)
+     }
+     sendEvent(PlayerEvent.MutedChanged(new, old))
+   }
+ 
++  /**
++   * Applies the effective volume (0..2) to ExoPlayer (0..1) and to the software gain processor
++   * (1..2). ExoPlayer itself clamps `player.volume` to 0..1, so the part above 1x is handled by
++   * [volumeBoostProcessor].
++   */
++  private fun applyVolume(volume: Float, isMuted: Boolean) {
++    val effectiveVolume = if (isMuted) 0f else volume.coerceIn(0f, MAX_BOOSTED_VOLUME)
++    player.volume = effectiveVolume.coerceAtMost(1f)
++    volumeBoostProcessor.gain = effectiveVolume.coerceAtLeast(1f)
++  }
++
+   var playbackParameters by IgnoreSameSet(
+     PlaybackParameters.DEFAULT,
+     propertyMapper = { applyPitchCorrection(it) }
+@@ -352,7 +379,10 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+ 
+     override fun onVolumeChanged(volume: Float) {
+       if (!muted) {
+-        this@VideoPlayer.volume = volume
++        // Ignore the clamped (<= 1) value echoed back while a software volume boost is active.
++        if (volume != userVolume.coerceAtMost(1f)) {
++          this@VideoPlayer.volume = volume
++        }
+       }
+     }
+ 
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VolumeBoostAudioProcessor.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VolumeBoostAudioProcessor.kt
+new file mode 100644
+index 0000000..ce9768c
+--- /dev/null
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VolumeBoostAudioProcessor.kt
+@@ -0,0 +1,65 @@
++package expo.modules.video.player
++
++import androidx.media3.common.C
++import androidx.media3.common.audio.AudioProcessor.AudioFormat
++import androidx.media3.common.audio.BaseAudioProcessor
++import androidx.media3.common.util.UnstableApi
++import java.nio.ByteBuffer
++import kotlin.math.roundToInt
++
++/**
++ * Software gain stage that lets the in-app video player go past Android's 100% volume cap.
++ *
++ * ExoPlayer clamps `player.volume` to 0..1 before it reaches AudioTrack, so values above 1x are
++ * applied by amplifying decoded PCM samples here instead. [gain] is read for every queued buffer,
++ * so JS can change the volume live without reconfiguring the audio pipeline.
++ */
++@UnstableApi
++class VolumeBoostAudioProcessor : BaseAudioProcessor() {
++
++  @Volatile
++  var gain: Float = 1f
++
++  override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
++    val encoding = inputAudioFormat.encoding
++    if (encoding != C.ENCODING_PCM_16BIT && encoding != C.ENCODING_PCM_FLOAT) {
++      // Leave unusual PCM encodings untouched: returning NOT_SET makes the pipeline bypass this
++      // processor instead of failing playback.
++      return AudioFormat.NOT_SET
++    }
++    return inputAudioFormat
++  }
++
++  override fun queueInput(inputBuffer: ByteBuffer) {
++    if (!inputBuffer.hasRemaining()) {
++      return
++    }
++
++    val frameSize = inputAudioFormat.bytesPerFrame
++    val currentGain = gain
++    val buffer = replaceOutputBuffer(inputBuffer.remaining())
++
++    if (frameSize <= 0 || inputBuffer.remaining() % frameSize != 0) {
++      // Defensive: pass malformed chunks straight through rather than dropping audio.
++      buffer.put(inputBuffer)
++    } else if (currentGain == 1f) {
++      buffer.put(inputBuffer)
++    } else if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT) {
++      while (inputBuffer.hasRemaining()) {
++        val sample = inputBuffer.short * currentGain
++        buffer.putShort(sample.roundToInt().coerceIn(MIN_PCM16, MAX_PCM16).toShort())
++      }
++    } else {
++      // Other active encodings are PCM_FLOAT (checked in onConfigure).
++      while (inputBuffer.hasRemaining()) {
++        buffer.putFloat((inputBuffer.float * currentGain).coerceIn(-1f, 1f))
++      }
++    }
++    buffer.flip()
++  }
++
++  private companion object {
++    const val MIN_PCM16 = -32768
++    const val MAX_PCM16 = 32767
++  }
++}

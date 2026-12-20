@@ -30,6 +30,24 @@ import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 type IconName = { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol };
 
+const CATEGORY_TABS: { id: MediaCategory; label: string; icon: IconName }[] = [
+  {
+    id: 'videos',
+    label: 'Videos',
+    icon: { ios: 'video.fill', android: 'movie', web: 'movie' },
+  },
+  {
+    id: 'images',
+    label: 'Images',
+    icon: { ios: 'photo.fill', android: 'photo', web: 'photo' },
+  },
+  {
+    id: 'files',
+    label: 'Files',
+    icon: { ios: 'doc.text.fill', android: 'description', web: 'description' },
+  },
+];
+
 type SortOption = {
   id: FileSort;
   label: string;
@@ -481,6 +499,36 @@ export default function FilesRoute() {
 
   const renderMenu = () => (
     <>
+      <View style={styles.categoryBox} accessibilityRole="tablist">
+        {CATEGORY_TABS.map((tab) => {
+          const selected = activeCategory === tab.id;
+          return (
+            <PressableScale
+              key={tab.id}
+              onPress={() => {
+                setActiveCategory(tab.id);
+                setMenuVisible(false);
+                setQuery('');
+              }}
+              style={[styles.categoryPart, selected && styles.categoryPartActive]}
+              accessibilityRole="tab"
+              accessibilityLabel={`Show ${tab.label.toLowerCase()}`}
+              accessibilityState={{ selected }}>
+              <SymbolView
+                name={tab.icon}
+                size={16}
+                tintColor={selected ? tc.accent : tc.textSecondary}
+              />
+              <Text
+                numberOfLines={1}
+                style={[styles.categoryLabel, selected && styles.categoryLabelActive]}>
+                {tab.label}
+              </Text>
+            </PressableScale>
+          );
+        })}
+      </View>
+
       <SheetHeader title="Files" caption="Search files and groups." />
 
       <SearchField
@@ -489,43 +537,6 @@ export default function FilesRoute() {
         placeholder="Search files and groups"
         accessibilityLabel="Search files and groups"
       />
-
-      <View style={styles.categorySection}>
-        <Text style={styles.sectionLabel}>Browse by type</Text>
-        {([
-          { id: 'files', title: 'Files', caption: 'Documents, spreadsheets and PDFs', icon: { ios: 'doc.text.fill', android: 'description', web: 'description' } },
-          { id: 'videos', title: 'Videos', caption: 'Your saved video collection', icon: { ios: 'video.fill', android: 'movie', web: 'movie' } },
-          { id: 'images', title: 'Images', caption: 'Photos and pictures on this device', icon: { ios: 'photo.on.rectangle', android: 'photo_library', web: 'photo_library' } },
-        ] as const).map((item) => {
-          const selected = activeCategory === item.id;
-          return (
-            <PressableScale
-              key={item.id}
-              onPress={() => {
-                setActiveCategory(item.id);
-                setMenuVisible(false);
-                setQuery('');
-              }}
-              style={[styles.categoryRow, selected && styles.categoryRowSelected]}
-              accessibilityRole="radio"
-              accessibilityState={{ selected }}
-              accessibilityLabel={`Show ${item.title}`}>
-              <View style={[styles.categoryIcon, selected && styles.categoryIconSelected]}>
-                <SymbolView name={item.icon} size={19} tintColor={selected ? tc.accent : tc.textSecondary} />
-              </View>
-              <View style={styles.rowText}>
-                <Text style={[styles.categoryTitle, selected && styles.categoryTitleSelected]}>{item.title}</Text>
-                <Text style={styles.categoryCaption}>{item.caption}</Text>
-              </View>
-              {selected ? (
-                <SymbolView name={{ ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }} size={19} tintColor={tc.accent} />
-              ) : (
-                <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} size={17} tintColor={tc.textSecondary} />
-              )}
-            </PressableScale>
-          );
-        })}
-      </View>
 
       {searching ? (
         <ScrollView
@@ -946,7 +957,11 @@ export default function FilesRoute() {
                     Files
                   </Text>
                   <Text style={styles.subtitle} numberOfLines={1}>
-                    Documents, imports and groups
+                    {activeCategory === 'files'
+                      ? 'Documents, imports and groups'
+                      : activeCategory === 'videos'
+                        ? 'Videos on this device'
+                        : 'Photos on this device'}
                   </Text>
                 </View>
               </View>
@@ -1007,47 +1022,37 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     gap: spacing.sm,
     minWidth: 0,
   },
-  categorySection: {
-    gap: spacing.xs,
-    marginTop: spacing.md,
-  },
-  categoryRow: {
-    minHeight: 66,
+  categoryBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
+    gap: spacing.xs,
+    padding: spacing.xs,
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: c.hairlineSoft,
     backgroundColor: c.surface1,
   },
-  categoryRowSelected: {
-    borderColor: c.accentLine,
-    backgroundColor: c.accentFaint,
-  },
-  categoryIcon: {
-    width: 40,
-    height: 40,
+  categoryPart: {
+    flex: 1,
+    minHeight: control.touch,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: spacing.xs,
     borderRadius: radius.md,
-    backgroundColor: c.surface2,
+    borderWidth: 1,
+    borderColor: 'transparent',
   },
-  categoryIconSelected: {
-    backgroundColor: c.accentFaint,
+  categoryPartActive: {
+    borderColor: c.accentBorder,
+    backgroundColor: c.accentSoft,
   },
-  categoryTitle: {
-    ...type.bodyMedium,
-    color: c.text,
-  },
-  categoryTitleSelected: {
-    color: c.accent,
-  },
-  categoryCaption: {
-    ...type.caption,
+  categoryLabel: {
+    ...type.bodySm,
     color: c.textSecondary,
+  },
+  categoryLabelActive: {
+    color: c.accent,
   },
   menuButton: {
     width: 44,
