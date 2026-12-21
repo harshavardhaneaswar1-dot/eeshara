@@ -45,6 +45,7 @@ function isAvailable(
 function missingKeyHint(option: ChatModelOption): string {
   if (option.provider === 'gemini') return 'Add a Gemini key in API keys.';
   if (option.provider === 'nvidia') return 'Add an NVIDIA key in API keys.';
+  if (option.provider === 'freeai') return 'Add a FreeAI token in API keys.';
   return '';
 }
 
@@ -111,8 +112,8 @@ export function ModelPicker({
           <Text style={styles.sheetTitle}>Model</Text>
           <Text style={styles.sheetBody}>
             {hasAttachments
-              ? 'Files need Gemini, so NVIDIA is hidden while files are attached.'
-              : 'Two free-tier routes. Gemini Auto handles files; NVIDIA is text only.'}
+              ? 'Files need Gemini, so NVIDIA and FreeAI are hidden while files are attached.'
+              : 'Free-tier routes. Gemini Auto handles files; NVIDIA and FreeAI are text only.'}
           </Text>
         </View>
 

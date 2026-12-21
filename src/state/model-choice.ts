@@ -5,6 +5,13 @@ import type { ProviderId } from '@/state/api-keys';
 /** The single NVIDIA pick exposed in the dropdown. */
 export const NVIDIA_MODEL_ID = 'nvidia-nemotron-3.5-lightning' as const;
 
+/** FreeAI's stable free Auto routes exposed in the dropdown. */
+export const FREEAI_MODEL_IDS = {
+  chat: 'freeai-auto-chat',
+  coding: 'freeai-auto-coding',
+  reasoning: 'freeai-auto-reasoning',
+} as const;
+
 /**
  * Picker entries plus the hidden Gemini models Auto can fall back to. The
  * hidden ids never appear in the dropdown, but replies still report them so
@@ -13,6 +20,7 @@ export const NVIDIA_MODEL_ID = 'nvidia-nemotron-3.5-lightning' as const;
 export type ChatModelId =
   | 'auto'
   | typeof NVIDIA_MODEL_ID
+  | (typeof FREEAI_MODEL_IDS)[keyof typeof FREEAI_MODEL_IDS]
   | 'gemini-3.5-flash-lite'
   | 'gemini-3.1-flash-lite';
 
@@ -32,8 +40,8 @@ export type ChatModelOption = {
 };
 
 /**
- * What the picker offers: Gemini Auto and NVIDIA. Only free-tier routes are
- * listed; paid-only Gemini models stay removed.
+ * What the picker offers: Gemini Auto, FreeAI's free Auto routes and NVIDIA.
+ * Only free-tier routes are listed; paid-only Gemini models stay removed.
  */
 export const CHAT_MODELS: readonly ChatModelOption[] = [
   {
@@ -41,8 +49,35 @@ export const CHAT_MODELS: readonly ChatModelOption[] = [
     apiModel: null,
     label: 'Gemini Auto',
     short: 'Auto',
-    hint: '3.5 Flash-Lite → 3.1 Flash-Lite',
+    hint: '3.5 Flash-Lite → 3.1 Flash-Lite → FreeAI',
     provider: null,
+  },
+  {
+    id: FREEAI_MODEL_IDS.chat,
+    apiModel: 'auto/chat:free',
+    label: 'FreeAI Chat',
+    short: 'FreeAI Chat',
+    hint: 'FreeAI auto · fast replies · text only',
+    provider: 'freeai',
+    supportsAttachments: false,
+  },
+  {
+    id: FREEAI_MODEL_IDS.coding,
+    apiModel: 'auto/coding:free',
+    label: 'FreeAI Coding',
+    short: 'FreeAI Code',
+    hint: 'FreeAI auto · code & tools · text only',
+    provider: 'freeai',
+    supportsAttachments: false,
+  },
+  {
+    id: FREEAI_MODEL_IDS.reasoning,
+    apiModel: 'auto/reasoning:free',
+    label: 'FreeAI Reasoning',
+    short: 'FreeAI Reason',
+    hint: 'FreeAI auto · deeper reasoning · text only',
+    provider: 'freeai',
+    supportsAttachments: false,
   },
   {
     id: NVIDIA_MODEL_ID,

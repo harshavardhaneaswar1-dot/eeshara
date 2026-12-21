@@ -56,23 +56,26 @@ type PopupState = {
   message?: string;
 } | null;
 
-const EMPTY_VALUES: ProviderValues = { gemini: '', nvidia: '', tavily: '' };
-const EMPTY_FLAGS: ProviderFlags = { gemini: false, nvidia: false, tavily: false };
-const EMPTY_TESTING: ProviderFlags = { gemini: false, nvidia: false, tavily: false };
-const EMPTY_ERRORS: ProviderErrors = { gemini: null, nvidia: null, tavily: null };
+const EMPTY_VALUES: ProviderValues = { gemini: '', nvidia: '', freeai: '', tavily: '' };
+const EMPTY_FLAGS: ProviderFlags = { gemini: false, nvidia: false, freeai: false, tavily: false };
+const EMPTY_TESTING: ProviderFlags = { gemini: false, nvidia: false, freeai: false, tavily: false };
+const EMPTY_ERRORS: ProviderErrors = { gemini: null, nvidia: null, freeai: null, tavily: null };
 const EMPTY_BACKUP_VALUES: BackupValues = {
   gemini: ['', '', '', ''],
   nvidia: ['', '', '', ''],
+  freeai: ['', '', '', ''],
   tavily: ['', '', '', ''],
 };
 const EMPTY_BACKUP_REVEALED: BackupFlags = {
   gemini: [false, false, false, false],
   nvidia: [false, false, false, false],
+  freeai: [false, false, false, false],
   tavily: [false, false, false, false],
 };
 const EMPTY_BACKUP_ERRORS: BackupErrors = {
   gemini: [null, null, null, null],
   nvidia: [null, null, null, null],
+  freeai: [null, null, null, null],
   tavily: [null, null, null, null],
 };
 
@@ -82,6 +85,7 @@ const PROVIDER_ICONS: Record<
 > = {
   gemini: { ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' },
   nvidia: { ios: 'cpu', android: 'memory', web: 'memory' },
+  freeai: { ios: 'bolt.fill', android: 'bolt', web: 'bolt' },
   tavily: { ios: 'globe', android: 'public', web: 'public' },
 };
 
@@ -91,6 +95,8 @@ const PROVIDER_SUMMARIES: Record<ProviderId, string> = {
     'Fast free replies with music + web tools. Create a key in Google AI Studio → API Keys; it starts with AIza.',
   nvidia:
     'Text-only free tier with Nemotron 3.5 Lightning. Create a key on NVIDIA Build → API Keys; it starts with nvapi-.',
+  freeai:
+    'Free OpenAI-compatible chat, coding and reasoning routes with tool calling. Create an API token at freeai.com → Settings → API; no per-minute or daily request limit.',
   tavily:
     'Real-time web search and answer generation built for AI agents. Free 1,000 requests/month at app.tavily.com; key starts with tvly-.',
 };
@@ -104,6 +110,10 @@ const PROVIDER_STEPS: Record<ProviderId, { signup: string; create: string }> = {
   nvidia: {
     signup: 'Sign in with your NVIDIA account',
     create: 'Create an API key and copy it (it starts with nvapi-)',
+  },
+  freeai: {
+    signup: 'Sign in at freeai.com with a free account',
+    create: 'Create an API token in Settings → API and copy it',
   },
   tavily: {
     signup: 'Sign up for a free account at app.tavily.com',
@@ -157,6 +167,7 @@ export default function ApiKeysScreen() {
   const extraKeysLoadedRef = useRef<Record<BackupProviderId, boolean>>({
     gemini: false,
     nvidia: false,
+    freeai: false,
     tavily: false,
   });
 
@@ -200,6 +211,7 @@ export default function ApiKeysScreen() {
         const loaded: Record<BackupProviderId, boolean> = {
           gemini: false,
           nvidia: false,
+          freeai: false,
           tavily: false,
         };
         for (const [id, stored] of entries) {
@@ -1205,7 +1217,8 @@ export default function ApiKeysScreen() {
           </View>
 
           <Text style={styles.caption}>
-            Chat starts with Gemini Auto; NVIDIA is a text-only alternative.
+            Chat starts with Gemini Auto and falls back to FreeAI when a token is saved;
+            NVIDIA and FreeAI routes can also be pinned.
           </Text>
         </ScrollView>
       </SafeAreaView>
@@ -1326,9 +1339,9 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     borderColor: c.hairlineSoft,
   },
   pagerButton: {
-    minWidth: 96,
+    minWidth: 76,
     minHeight: 44,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.md,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',

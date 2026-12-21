@@ -82,7 +82,7 @@ import {
 import { useDownloadsActions, useDownloadsShelf } from '@/state/downloads';
 import { useFavorites } from '@/state/favorites';
 import {
-  NVIDIA_MODEL_ID,
+  chatModel,
   loadChatModel,
   saveChatModel,
   type ChatModelId,
@@ -536,13 +536,22 @@ export function AssistantTab() {
   // focus/key edits clear it, and the availability check below owns the rest.
   const [keyErrorProvider, setKeyErrorProvider] = useState<ProviderId | null>(null);
 
-  const requiredProvider: ProviderId = modelChoice === NVIDIA_MODEL_ID ? 'nvidia' : 'gemini';
-  const keyProviderName =
-    PROVIDERS.find((item) => item.id === requiredProvider)?.name ?? 'Gemini';
+  const selectedModel = chatModel(modelChoice);
+  // Gemini Auto can use Gemini or FreeAI for text; file attachments still need
+  // Gemini because it is the only provider wired for inline files.
+  const requiredProviders: ProviderId[] = selectedModel.provider
+    ? [selectedModel.provider]
+    : pendingAttachments.length > 0
+      ? ['gemini']
+      : ['gemini', 'freeai'];
+  const keyProviderName = requiredProviders
+    .map((id) => PROVIDERS.find((item) => item.id === id)?.name ?? id)
+    .join(' or ');
   const needsKey =
     apiKeys !== null &&
     modelLoaded &&
-    (!apiKeys[requiredProvider] || keyErrorProvider === requiredProvider);
+    (requiredProviders.every((id) => !apiKeys[id]) ||
+      (keyErrorProvider !== null && requiredProviders.includes(keyErrorProvider)));
   const player = usePlayerActions();
   const toast = useToast();
   const favorites = useFavorites();
@@ -1595,7 +1604,8 @@ export function AssistantTab() {
   // provider chain, tools and error handling.
   //
   // Chat runs on the saved provider keys: Gemini Auto walks 3.5 → 3.1
-  // Flash-Lite, and the header picker can pin NVIDIA's text-only model instead.
+  // Flash-Lite with FreeAI Chat as fallback, and the header picker can pin a
+  // FreeAI route or NVIDIA's text-only model instead.
   // Failures land as a bot line so the log never hangs on a dead request.
   const runChatRequest = async (
     nextMessages: ChatMessage[],
@@ -1663,12 +1673,14 @@ export function AssistantTab() {
       AccessibilityInfo.announceForAccessibility(`Assistant: ${spoken.slice(0, 300)}`);
     } catch (error) {
       if (requestRef.current !== requestToken) return;
-      if (error instanceof NoApiKeysError) setKeyErrorProvider(requiredProvider);
+      if (error instanceof NoApiKeysError) {
+        setKeyErrorProvider(selectedModel.provider ?? requiredProviders[0] ?? 'gemini');
+      }
       const message =
         error instanceof NoApiKeysError
-          ? modelChoice === NVIDIA_MODEL_ID
-            ? 'I need an NVIDIA API key first. Add one above, or switch to Gemini Auto.'
-            : 'I need a Gemini API key first. Add one above, then ask me again.'
+          ? modelChoice === 'auto'
+            ? 'I need a Gemini or FreeAI API key first. Add one above, then ask me again.'
+            : `I need a ${keyProviderName} API key first. Add one above, then ask me again.`
           : `⚠️ ${error instanceof Error ? error.message : 'Something went wrong. Try again.'}`;
       setMessages((previous) => [...previous, { role: 'bot', text: message }]);
       AccessibilityInfo.announceForAccessibility(message);
@@ -2005,8 +2017,11 @@ export function AssistantTab() {
                 />
               </View>
               <Text style={styles.addKeyBody}>
-                Chat uses {keyProviderName} for this model. Add a key, or switch to{' '}
-                {modelChoice === NVIDIA_MODEL_ID ? 'Gemini Auto' : 'NVIDIA'} above.
+                {modelChoice === 'auto' && pendingAttachments.length > 0
+                  ? 'File attachments need a Gemini key. Add one above, or remove the files.'
+                  : modelChoice === 'auto'
+                    ? 'Auto uses Gemini or FreeAI for chat. Add a key above to start chatting.'
+                    : `Chat uses ${keyProviderName} for this model. Add a key, or switch models above.`}
               </Text>
             </PressableScale>
           )}

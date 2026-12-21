@@ -1,6 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 
-export type ProviderId = 'gemini' | 'nvidia' | 'tavily';
+export type ProviderId = 'gemini' | 'nvidia' | 'freeai' | 'tavily';
 
 export type Provider = {
   id: ProviderId;
@@ -33,6 +33,13 @@ export const PROVIDERS: readonly Provider[] = [
     placeholder: 'nvapi-…',
   },
   {
+    id: 'freeai',
+    name: 'FreeAI',
+    hint: 'Free OpenAI-compatible models · auto routes',
+    keyUrl: 'https://www.freeai.com/settings/api',
+    placeholder: 'fai_…',
+  },
+  {
     id: 'tavily',
     name: 'Tavily',
     hint: 'Real-time AI search & answers',
@@ -47,7 +54,7 @@ export type ProviderKeys = Record<ProviderId, string | null>;
 export const KEY_SLOTS = 5;
 
 /** Providers whose cards show the four backup key boxes. */
-export const BACKUP_KEY_PROVIDERS = ['gemini', 'nvidia', 'tavily'] as const;
+export const BACKUP_KEY_PROVIDERS = ['gemini', 'nvidia', 'freeai', 'tavily'] as const;
 export type BackupProviderId = (typeof BACKUP_KEY_PROVIDERS)[number];
 
 export function supportsBackupKeys(id: ProviderId): id is BackupProviderId {

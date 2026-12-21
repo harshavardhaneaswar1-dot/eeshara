@@ -19,8 +19,9 @@ import {
 } from '@/state/api-keys';
 import {
   CHAT_MODELS,
+  FREEAI_MODEL_IDS,
   GEMINI_MODELS,
-  type ChatModelId
+  type ChatModelId,
 } from '@/state/model-choice';
 import { loadPersona } from '@/state/persona';
 import { getLanguage, LANGUAGES, loadPreferences } from '@/state/preferences';
@@ -206,6 +207,11 @@ const MONTHS = [
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const NVIDIA_BASE = 'https://integrate.api.nvidia.com/v1/chat/completions';
+const FREEAI_BASE = 'https://www.freeai.com/api/v1/chat/completions';
+// FreeAI routes choose an upstream model per request and often emit reasoning
+// tokens first; replies can take 15-40 s even when the final text is short.
+const FREEAI_TIMEOUT_MS = 60_000;
+const FREEAI_REASONING_TIMEOUT_MS = 90_000;
 
 type ToolSpec = {
   name: string;
@@ -793,8 +799,8 @@ function buildGeminiTools() {
   ];
 }
 
-/** OpenAI-compatible wire format used by NVIDIA NIM. */
-function buildNvidiaTools() {
+/** OpenAI-compatible wire format used by NVIDIA NIM and FreeAI. */
+function buildOpenAiTools() {
   return orderedToolSpecs().map((spec) => ({
     type: 'function',
     function: {
@@ -918,6 +924,8 @@ function providerLabel(id: ProviderId): string {
   switch (id) {
     case 'nvidia':
       return 'NVIDIA';
+    case 'freeai':
+      return 'FreeAI';
     case 'tavily':
       return 'Tavily';
     case 'gemini':
@@ -1022,8 +1030,8 @@ function readGeminiMessage(data: unknown): CompletionMessage | null {
   return { text: trimmed || null, toolCalls };
 }
 
-/** OpenAI-style message parsing for NVIDIA NIM. */
-function readNvidiaText(content: unknown): string {
+/** OpenAI-style message parsing for NVIDIA NIM and FreeAI. */
+function readOpenAiText(content: unknown): string {
   if (typeof content === 'string') return content.trim();
   if (!Array.isArray(content)) return '';
   let text = '';
@@ -1038,7 +1046,7 @@ function readNvidiaText(content: unknown): string {
   return text.trim();
 }
 
-function readNvidiaMessage(data: unknown): CompletionMessage | null {
+function readOpenAiMessage(data: unknown): CompletionMessage | null {
   if (!data || typeof data !== 'object') return null;
   const choices = (data as { choices?: unknown }).choices;
   if (!Array.isArray(choices) || choices.length === 0) return null;
@@ -1048,7 +1056,7 @@ function readNvidiaMessage(data: unknown): CompletionMessage | null {
   if (!rawMessage || typeof rawMessage !== 'object') return null;
   const message = rawMessage as Record<string, unknown>;
 
-  const text = readNvidiaText(message.content);
+  const text = readOpenAiText(message.content);
   const toolCalls: ToolCall[] = [];
   if (Array.isArray(message.tool_calls)) {
     for (const raw of message.tool_calls) {
@@ -2155,7 +2163,7 @@ async function askNvidia(
     stream: false,
   };
   if (request.tools) {
-    body.tools = buildNvidiaTools();
+    body.tools = buildOpenAiTools();
     // Omitting tool_choice leaves OpenAI's default auto; only a forced first
     // round needs an explicit function choice.
     if (request.forcedTool) {
@@ -2183,7 +2191,60 @@ async function askNvidia(
   if (!result.ok) {
     throw new ProviderHttpError(providerFailure(label, result), result.status);
   }
-  const message = readNvidiaMessage(result.data);
+  const message = readOpenAiMessage(result.data);
+  if (!message) throw new Error(`${label}: empty reply`);
+  return message;
+}
+
+async function askFreeAi(
+  key: string,
+  request: ProviderRequest,
+  model: string,
+  label: string,
+  timeoutMs = FREEAI_TIMEOUT_MS,
+): Promise<CompletionMessage> {
+  // Same OpenAI-compatible mapping as NVIDIA: the tool loop keeps tool results
+  // as normal user messages, so the conversation maps straight onto roles.
+  const messages = (request.messages as ChatTurn[]).map((turn) => ({
+    role: turn.role,
+    content: turn.content,
+  }));
+  const body: Record<string, unknown> = {
+    model,
+    messages,
+    temperature: request.temperature ?? 0.6,
+    // FreeAI routes spend part of the output budget on reasoning tokens, so
+    // keep a larger default than the NVIDIA adapter's 4096.
+    max_tokens: request.maxOutputTokens ?? 8192,
+    stream: false,
+  };
+  if (request.tools) {
+    body.tools = buildOpenAiTools();
+    // FreeAI accepts `auto` everywhere; a named function needs a compatible
+    // routed model. If that fails the tool loop retries without forcing it.
+    body.tool_choice = request.forcedTool
+      ? { type: 'function', function: { name: request.forcedTool } }
+      : 'auto';
+  }
+
+  const result = await postJson(
+    FREEAI_BASE,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${key}`,
+      },
+      body: JSON.stringify(body),
+    },
+    request.signal,
+    timeoutMs,
+  );
+  if (!result.ok) {
+    throw new ProviderHttpError(providerFailure(label, result), result.status);
+  }
+  const message = readOpenAiMessage(result.data);
   if (!message) throw new Error(`${label}: empty reply`);
   return message;
 }
@@ -2241,6 +2302,34 @@ const GEMINI_ATTEMPTS: readonly Attempt[] = GEMINI_MODELS.flatMap(
   },
 );
 
+/** FreeAI's free Auto routes use the OpenAI-compatible adapter too. */
+const FREEAI_ATTEMPTS: readonly Attempt[] = CHAT_MODELS.flatMap(
+  (option): Attempt[] => {
+    const apiModel = option.apiModel;
+    if (option.provider !== 'freeai' || !apiModel) return [];
+    return [
+      {
+        id: 'freeai',
+        model: option.id,
+        name: option.label,
+        supportsTools: true,
+        supportsAttachments: false,
+        maxToolRounds: 7,
+        call: (key, request) =>
+          askFreeAi(
+            key,
+            request,
+            apiModel,
+            option.label,
+            apiModel === 'auto/reasoning:free'
+              ? FREEAI_REASONING_TIMEOUT_MS
+              : FREEAI_TIMEOUT_MS,
+          ),
+      },
+    ];
+  },
+);
+
 /** NVIDIA is a manual pick: text only, with the same tool loop. */
 const NVIDIA_ATTEMPTS: readonly Attempt[] = CHAT_MODELS.flatMap(
   (option): Attempt[] => {
@@ -2264,21 +2353,23 @@ const NVIDIA_ATTEMPTS: readonly Attempt[] = CHAT_MODELS.flatMap(
 /** All selectable models mapped to their execution attempts. */
 const ALL_ATTEMPTS: readonly Attempt[] = [
   ...GEMINI_ATTEMPTS,
+  ...FREEAI_ATTEMPTS,
   ...NVIDIA_ATTEMPTS,
 ];
 
 /**
- * Auto runs both 500-RPD free models in order. The ring expansion below turns
- * each model into one attempt per saved key, so two keys try four times:
- * 3.5·key1 → 3.5·key2 → 3.1·key1 → 3.1·key2. The slice keeps Auto usable if
- * both entries are ever renamed.
+ * Auto runs both 500-RPD free Gemini models in order, then FreeAI Chat as the
+ * last fallback when a FreeAI token is saved. The ring expansion below turns
+ * each model into one attempt per saved key. The slice keeps Auto usable if
+ * the entries are ever renamed.
  */
 const AUTO_MODELS: readonly ChatModelId[] = [
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
+  FREEAI_MODEL_IDS.chat,
 ];
 const AUTO_ATTEMPTS = AUTO_MODELS.flatMap((id) =>
-  GEMINI_ATTEMPTS.filter((attempt) => attempt.model === id),
+  ALL_ATTEMPTS.filter((attempt) => attempt.model === id),
 );
 const AUTO_CHAIN: readonly Attempt[] =
   AUTO_ATTEMPTS.length > 0 ? AUTO_ATTEMPTS : GEMINI_ATTEMPTS.slice(0, 1);
