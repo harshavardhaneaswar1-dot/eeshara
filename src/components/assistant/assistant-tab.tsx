@@ -50,6 +50,7 @@ import { IS_WEB } from '@/api/web-proxy';
 import { searchYouTube } from '@/api/youtube';
 import { AnimatedSheet } from '@/components/animated-sheet';
 import { ChatPanel } from '@/components/chat/chat-panel';
+import { toolStatusText } from '@/components/chat/thinking-indicator';
 import { VoiceStatusCard } from '@/components/assistant/voice-status-card';
 import { FilePickSheet } from '@/components/files/file-pick-sheet';
 import { ModelPicker } from '@/components/model-picker';
@@ -120,12 +121,6 @@ function trimChatHistory(messages: ChatMessage[]): ChatMessage[] {
 
 /** One pick can carry up to seven attachments. */
 const MAX_UPLOAD_FILES = 7;
-
-/** "https://www.example.com/page" → "example.com" for the reading status row. */
-function formatHost(url: string): string {
-  const match = /^https?:\/\/([^/]+)/i.exec(url);
-  return match ? match[1].replace(/^www\./i, '') : url;
-}
 
 type NotesReplyParts = {
   before: string;
@@ -323,129 +318,6 @@ function toLibraryPlaylist(playlist: SavedPlaylist): ChatLibraryPlaylist {
   };
 }
 
-function toolStatusText(status: ChatToolStatus): string {
-  if (status.kind === 'search') {
-    return `Searching the web for “${status.query}”…`;
-  }
-  if (status.kind === 'catalog') {
-    return `Searching the catalog for “${status.query}”…`;
-  }
-  if (status.kind === 'youtube') {
-    return `Searching YouTube for “${status.query}”…`;
-  }
-  if (status.kind === 'movie') {
-    return `Looking up songs from “${status.query}”…`;
-  }
-  if (status.kind === 'read') {
-    return `Opening ${formatHost(status.url)}…`;
-  }
-  if (status.kind === 'image_search') {
-    return `Finding images for “${status.query}”…`;
-  }
-  if (status.kind === 'lyrics') {
-    return 'Fetching the lyrics…';
-  }
-  if (status.kind === 'state') {
-    return 'Reading the player state…';
-  }
-  if (status.kind === 'control') {
-    const labels: Record<string, string> = {
-      pause: 'Pausing…',
-      resume: 'Resuming…',
-      next: 'Skipping ahead…',
-      previous: 'Going back…',
-      seek: 'Seeking…',
-      volume: 'Changing volume…',
-      remove: 'Removing from the queue…',
-      clear_queue: 'Clearing the queue…',
-    };
-    return labels[status.action] ?? 'Controlling playback…';
-  }
-  if (status.kind === 'library') {
-    const labels: Record<string, string> = {
-      overview: 'Reading your library…',
-      playlists: 'Reading your playlists…',
-      favorites: 'Reading your favorites…',
-      downloads: 'Reading your downloads…',
-      history: 'Reading your listening history…',
-      top: 'Reading your most-played songs…',
-      stats: 'Reading your listening stats…',
-    };
-    return labels[status.section] ?? 'Reading your library…';
-  }
-  if (status.kind === 'update') {
-    const labels: Record<string, string> = {
-      favorite: 'Adding to favorites…',
-      unfavorite: 'Removing from favorites…',
-      download: 'Saving for offline…',
-      remove_download: 'Removing the download…',
-    };
-    return labels[status.action] ?? 'Updating your library…';
-  }
-  if (status.kind === 'playlist') {
-    const title = status.title ? `“${status.title}”` : 'the playlist';
-    const labels: Record<string, string> = {
-      create: 'Creating a playlist…',
-      rename: `Renaming ${title}…`,
-      delete: `Deleting ${title}…`,
-      add_tracks: `Adding songs to ${title}…`,
-      remove_track: `Removing a song from ${title}…`,
-    };
-    return labels[status.action] ?? 'Editing your playlist…';
-  }
-  if (status.kind === 'chat') {
-    return status.title
-      ? `Renaming this chat to “${status.title}”…`
-      : 'Renaming this chat…';
-  }
-  if (status.kind === 'playlist_play') {
-    return status.title ? `Playing “${status.title}”…` : 'Playing your playlist…';
-  }
-  if (status.kind === 'playlist_merge') {
-    const names = status.names ?? [];
-    return names.length > 0
-      ? `Combining ${names.length} playlists…`
-      : 'Combining your playlists…';
-  }
-  if (status.kind === 'sleep') {
-    if (status.action === 'set') {
-      return status.minutes
-        ? `Setting the sleep timer for ${status.minutes} minutes…`
-        : 'Setting the sleep timer…';
-    }
-    return status.action === 'end_of_track'
-      ? 'Stopping after this song…'
-      : 'Clearing the sleep timer…';
-  }
-  if (status.kind === 'queue') {
-    if (status.title) {
-      if (status.started) {
-        return status.count
-          ? `Playing “${status.title}” (${status.count} ${
-              status.count === 1 ? 'song' : 'songs'
-            })…`
-          : `Playing “${status.title}”…`;
-      }
-      return status.count
-        ? `Added “${status.title}” (${status.count} ${
-            status.count === 1 ? 'song' : 'songs'
-          }) to the queue`
-        : `Added “${status.title}” to the queue`;
-    }
-    return status.position === 'next'
-      ? 'Queueing to play next…'
-      : 'Adding to the queue…';
-  }
-  if (status.title) {
-    return status.count
-      ? `Playing “${status.title}” (${status.count} ${
-          status.count === 1 ? 'song' : 'songs'
-        })…`
-      : `Playing “${status.title}”…`;
-  }
-  return 'Starting playback…';
-}
-
 /** One tile in the assistant sheet's 2×2 action grid. */
 function SheetAction({
   label,
@@ -537,6 +409,14 @@ export function AssistantTab() {
   const [keyErrorProvider, setKeyErrorProvider] = useState<ProviderId | null>(null);
 
   const selectedModel = chatModel(modelChoice);
+  // Card title while a reply is pending: the chosen route, or "Auto" when the
+  // provider chain picks a model behind the scenes.
+  const thinkingModelName =
+    modelChoice === 'auto'
+      ? 'Auto'
+      : selectedModel.provider === 'nvidia'
+        ? selectedModel.short
+        : selectedModel.label;
   // Gemini Auto can use Gemini or FreeAI for text; file attachments still need
   // Gemini because it is the only provider wired for inline files.
   const requiredProviders: ProviderId[] = selectedModel.provider
@@ -601,13 +481,15 @@ export function AssistantTab() {
   // Copy a cleaned version of the source text — markup stripped so the
   // clipboard reads clean, while links and list markers stay useful when
   // the reply is pasted somewhere else.
-  const copyMessage = async (text: string) => {
+  const copyMessage = async (text: string): Promise<boolean> => {
     try {
       await Clipboard.setStringAsync(markupToPlainText(text));
       haptics.light();
       toast('Copied to clipboard');
+      return true;
     } catch {
       toast('That text could not be copied.', 'error');
+      return false;
     }
   };
 
@@ -2047,6 +1929,8 @@ export function AssistantTab() {
             onCopyMessage={copyMessage}
             onRetryLast={retryLastTurn}
             canRetryLast={canRetryLast}
+            thinkingModel={thinkingModelName}
+            thinkingStatus={toolStatus}
             disabled={busy || voice.recording || voice.transcribing}
             footerTop={
               <View>

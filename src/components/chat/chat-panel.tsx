@@ -12,11 +12,20 @@ import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { useKeyboardHandler } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  FadeInDown,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 
+import type { ChatToolStatus } from '@/api/chat-ai';
 import { InlineReplyImages } from '@/components/chat/image-block';
+import { ThinkingIndicator } from '@/components/chat/thinking-indicator';
 import { PressableScale } from '@/components/pressable-scale';
-import { control, radius, spacing, type } from '@/constants/tokens';
+import { control, fonts, motion, radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 const STARTER_PROMPTS = [
@@ -55,12 +64,16 @@ type ChatPanelProps = {
   micActive?: boolean;
   /** Gemini Live talk button. */
   onLivePress?: () => void;
-  onCopyMessage?: (text: string) => void | Promise<void>;
+  onCopyMessage?: (text: string) => void | boolean | Promise<void | boolean>;
   onRetryLast?: () => void;
   canRetryLast?: boolean;
   /** Disable send while voice/other flows are busy. */
   disabled?: boolean;
   placeholder?: string;
+  /** Model name shown in the thinking card while a reply loads. */
+  thinkingModel?: string | null;
+  /** Live tool activity rendered under the thinking label. */
+  thinkingStatus?: ChatToolStatus | null;
   /** Extra content rendered above the composer (attachments, key banner, voice status). */
   footerTop?: React.ReactNode;
 };
@@ -94,11 +107,22 @@ function BubbleImpl({
   message: ChatPanelMessage;
   isLast: boolean;
   canRetryLast?: boolean;
-  onCopyMessage?: (text: string) => void | Promise<void>;
+  onCopyMessage?: (text: string) => void | boolean | Promise<void | boolean>;
   onRetryLast?: () => void;
   tc: ThemeColors;
   styles: ReturnType<typeof stylesFactory>;
 }) {
+  const reduceMotion = useReducedMotion();
+  const [copied, setCopied] = useState(false);
+  const copyResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copyResetRef.current) clearTimeout(copyResetRef.current);
+    },
+    [],
+  );
+
   const isUser = message.role === 'user';
   const userImages = (message.attachments ?? []).filter((f) =>
     (f.mimeType ?? '').startsWith('image/'),
@@ -106,11 +130,33 @@ function BubbleImpl({
   const userFiles = (message.attachments ?? []).filter(
     (f) => !(f.mimeType ?? '').startsWith('image/'),
   );
+  const showActions =
+    Boolean(message.text) &&
+    Boolean(onCopyMessage || (isLast && canRetryLast && onRetryLast));
+  const showRetry = Boolean(message.text && isLast && canRetryLast && onRetryLast);
+
+  const handleCopy = () => {
+    if (!onCopyMessage) return;
+    Promise.resolve(onCopyMessage(message.text))
+      .then((result) => {
+        if (result === false) return;
+        setCopied(true);
+        if (copyResetRef.current) clearTimeout(copyResetRef.current);
+        copyResetRef.current = setTimeout(() => setCopied(false), 1600);
+      })
+      .catch(() => undefined);
+  };
+
+  const entering = reduceMotion
+    ? undefined
+    : FadeInDown.duration(motion.base).easing(Easing.out(Easing.cubic));
 
   return (
-    <View style={[styles.msgRow, isUser ? styles.msgRowUser : styles.msgRowBot]}>
-      <View style={[styles.bubble, isUser ? styles.bubbleUser : styles.bubbleBot]}>
-        {isUser ? (
+    <Animated.View
+      entering={entering}
+      style={[styles.msgRow, isUser ? styles.msgRowUser : styles.msgRowBot]}>
+      {isUser ? (
+        <View style={[styles.bubble, styles.bubbleUser]}>
           <View style={styles.userContent}>
             {userImages.length > 0 && (
               <View style={styles.msgImages}>
@@ -142,42 +188,70 @@ function BubbleImpl({
               </Text>
             ) : null}
           </View>
-        ) : (
+        </View>
+      ) : (
+        <View style={styles.replyCard}>
+          <View style={styles.replyHead}>
+            <View style={styles.replyAvatar}>
+              <SymbolView
+                name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
+                size={14}
+                tintColor={tc.accent}
+              />
+            </View>
+            <Text style={styles.replyAuthor}>Eeshara</Text>
+          </View>
           <View style={styles.botContent}>
             <InlineReplyImages text={message.text} images={message.images ?? []} />
             {!message.text && (message.images?.length ?? 0) === 0 ? (
               <Text style={styles.msgText}> </Text>
             ) : null}
-            {(onCopyMessage || (isLast && canRetryLast && onRetryLast)) && message.text ? (
+            {showActions ? (
               <View style={styles.msgActions}>
                 {onCopyMessage ? (
                   <PressableScale
-                    onPress={() => void onCopyMessage(message.text)}
+                    onPress={handleCopy}
                     haptic={false}
-                    style={styles.msgActionBtn}
+                    hitSlop={6}
+                    style={[styles.msgActionBtn, copied && styles.msgActionBtnDone]}
                     accessibilityRole="button"
-                    accessibilityLabel="Copy message">
-                    <SymbolView name={{ ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' }} size={14} tintColor={tc.textSecondary} />
-                    <Text style={styles.msgActionText}>Copy</Text>
+                    accessibilityLabel={copied ? 'Copied' : 'Copy message'}>
+                    <SymbolView
+                      name={
+                        copied
+                          ? { ios: 'checkmark', android: 'check', web: 'check' }
+                          : { ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' }
+                      }
+                      size={14}
+                      tintColor={copied ? tc.accent : tc.textSecondary}
+                    />
+                    <Text style={[styles.msgActionText, copied && styles.msgActionTextDone]}>
+                      {copied ? 'Copied' : 'Copy'}
+                    </Text>
                   </PressableScale>
                 ) : null}
-                {isLast && canRetryLast && onRetryLast ? (
+                {showRetry && onRetryLast ? (
                   <PressableScale
                     onPress={onRetryLast}
                     haptic={false}
+                    hitSlop={6}
                     style={styles.msgActionBtn}
                     accessibilityRole="button"
                     accessibilityLabel="Retry">
-                    <SymbolView name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }} size={14} tintColor={tc.textSecondary} />
+                    <SymbolView
+                      name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }}
+                      size={14}
+                      tintColor={tc.textSecondary}
+                    />
                     <Text style={styles.msgActionText}>Retry</Text>
                   </PressableScale>
                 ) : null}
               </View>
             ) : null}
           </View>
-        )}
-      </View>
-    </View>
+        </View>
+      )}
+    </Animated.View>
   );
 }
 
@@ -203,6 +277,8 @@ export function ChatPanel({
   canRetryLast = false,
   disabled = false,
   placeholder = "Tell me what you'd like to hear…",
+  thinkingModel = null,
+  thinkingStatus = null,
   footerTop,
 }: ChatPanelProps) {
   const tc = useThemedColors();
@@ -269,9 +345,10 @@ export function ChatPanel({
     copyRef.current = onCopyMessage;
     retryRef.current = onRetryLast;
   }, [onCopyMessage, onRetryLast]);
-  const handleCopyMessage = useCallback((text: string) => {
-    void copyRef.current?.(text);
-  }, []);
+  const handleCopyMessage = useCallback(
+    (text: string) => Promise.resolve(copyRef.current?.(text)),
+    [],
+  );
   const handleRetryLast = useCallback(() => {
     retryRef.current?.();
   }, []);
@@ -351,14 +428,7 @@ export function ChatPanel({
           )
         }
         ListFooterComponent={
-          loading ? (
-            <View style={styles.loadingRow}>
-              <View style={styles.loadingDot} />
-              <View style={[styles.loadingDot, styles.loadingDotMid]} />
-              <View style={styles.loadingDot} />
-              <Text style={styles.loadingText}>Thinking…</Text>
-            </View>
-          ) : undefined
+          loading ? <ThinkingIndicator modelName={thinkingModel} status={thinkingStatus} /> : undefined
         }
       />
 
@@ -457,7 +527,7 @@ const stylesFactory = (c: ThemeColors) =>
       flexGrow: 1,
       paddingTop: spacing.md,
       paddingBottom: spacing.sm,
-      gap: spacing.sm,
+      gap: spacing.md,
     },
     emptyWrap: {
       flex: 1,
@@ -512,7 +582,7 @@ const stylesFactory = (c: ThemeColors) =>
     },
     msgRow: { paddingHorizontal: spacing.md, flexDirection: 'row', justifyContent: 'flex-start' },
     msgRowUser: { justifyContent: 'flex-end' },
-    msgRowBot: { paddingHorizontal: 0 },
+    msgRowBot: { paddingHorizontal: spacing.md },
     bubble: {
       maxWidth: '86%',
       borderRadius: radius.lg,
@@ -520,22 +590,71 @@ const stylesFactory = (c: ThemeColors) =>
       paddingVertical: spacing.sm,
       borderWidth: 1,
     },
-    bubbleUser: { backgroundColor: c.accentFaint, borderColor: c.accent },
-    bubbleBot: {
-      maxWidth: '100%',
-      width: '100%',
-      backgroundColor: 'transparent',
-      borderColor: 'transparent',
-      borderRadius: 0,
+    bubbleUser: {
+      backgroundColor: c.accentFaint,
+      borderColor: c.accentBorder,
+      borderBottomRightRadius: radius.xs,
+    },
+    replyCard: {
+      flex: 1,
+      gap: spacing.sm,
       paddingHorizontal: spacing.md,
+      paddingVertical: spacing.md,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: c.accentLine,
+      backgroundColor: c.surface1,
+    },
+    replyHead: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs2,
+    },
+    replyAvatar: {
+      width: 28,
+      height: 28,
+      borderRadius: radius.pill,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.accentFaint,
+      borderWidth: 1,
+      borderColor: c.accentLine,
+    },
+    replyAuthor: {
+      ...type.caption,
+      fontFamily: fonts.bodySemiBold,
+      color: c.textSecondary,
+      letterSpacing: 0.2,
     },
     userContent: { gap: spacing.xs },
-    botContent: { gap: spacing.xs },
+    botContent: { gap: spacing.xs2 },
     msgText: { ...type.body, color: c.text },
     msgTextUser: { color: c.text },
-    msgActions: { flexDirection: 'row', gap: spacing.md, paddingTop: 2 },
-    msgActionBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4 },
-    msgActionText: { ...type.bodySm, color: c.textSecondary },
+    msgActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: spacing.xs2,
+      paddingTop: 2,
+    },
+    msgActionBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      minHeight: 32,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 5,
+      borderRadius: radius.pill,
+      backgroundColor: c.glassWeak,
+      borderWidth: 1,
+      borderColor: c.hairline,
+    },
+    msgActionBtnDone: {
+      backgroundColor: c.accentFaint,
+      borderColor: c.accentLine,
+    },
+    msgActionText: { ...type.caption, color: c.textSecondary },
+    msgActionTextDone: { color: c.accent },
     msgImages: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
     msgImage: {
       width: 140,
@@ -555,16 +674,6 @@ const stylesFactory = (c: ThemeColors) =>
       backgroundColor: c.surface3,
     },
     fileChipText: { ...type.bodySm, color: c.textSecondary, flex: 1 },
-    loadingRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      paddingHorizontal: spacing.lg,
-      paddingVertical: spacing.sm,
-    },
-    loadingDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: c.textSecondary },
-    loadingDotMid: { opacity: 0.6 },
-    loadingText: { ...type.bodySm, color: c.textSecondary, marginLeft: spacing.xs },
     composerWrap: {
       backgroundColor: c.bg,
       paddingHorizontal: spacing.md,

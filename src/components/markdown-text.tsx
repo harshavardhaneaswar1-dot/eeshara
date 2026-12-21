@@ -729,6 +729,7 @@ function MarkdownTextImpl({ text }: { text: string }) {
             }
             return (
               <View key={index} style={styles.codeBlock}>
+                {block.lang ? <Text style={styles.codeLang}>{block.lang}</Text> : null}
                 <Text selectable style={styles.codeText}>
                   {block.text}
                 </Text>
@@ -907,19 +908,32 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     color: c.textSecondary,
   },
   codeBlock: {
-    backgroundColor: c.glassWeak,
-    borderRadius: radius.sm,
+    backgroundColor: c.surface3,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: c.hairline,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
   },
+  codeLang: {
+    ...type.overline,
+    color: c.textSecondary,
+    textTransform: 'uppercase',
+    marginBottom: spacing.xs2,
+  },
   codeText: {
     ...type.code,
-    color: c.textSecondary,
+    color: c.text,
   },
   quote: {
     borderLeftWidth: 2,
     borderLeftColor: c.accentBorder,
+    backgroundColor: c.glassWeak,
     paddingLeft: spacing.md,
+    paddingRight: spacing.sm,
+    paddingVertical: spacing.xs2,
+    borderTopRightRadius: radius.sm,
+    borderBottomRightRadius: radius.sm,
   },
   quoteText: {
     fontFamily: fonts.bodyItalic,
