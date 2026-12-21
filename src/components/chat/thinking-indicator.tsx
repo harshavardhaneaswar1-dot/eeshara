@@ -338,8 +338,6 @@ const stylesFactory = (c: ThemeColors) =>
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.md,
       borderRadius: radius.lg,
-      borderWidth: 1,
-      borderColor: c.accentLine,
       backgroundColor: c.surface1,
     },
     avatar: {

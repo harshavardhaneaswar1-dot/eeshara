@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -14,7 +15,9 @@ import { useKeyboardHandler } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   Easing,
+  FadeIn,
   FadeInDown,
+  FadeOut,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -48,6 +51,8 @@ export type ChatPanelMessage = {
   kind?: 'notes';
   attachments?: ChatPanelAttachment[];
   images?: { url: string; caption?: string }[];
+  /** Fresh assistant reply: reveal it letter by letter on mount. */
+  reveal?: boolean;
 };
 
 type ChatPanelProps = {
@@ -66,6 +71,8 @@ type ChatPanelProps = {
   onLivePress?: () => void;
   onCopyMessage?: (text: string) => void | boolean | Promise<void | boolean>;
   onRetryLast?: () => void;
+  /** Called once a fresh reply has finished revealing, so callers can clear its flag. */
+  onReplyRevealDone?: () => void;
   canRetryLast?: boolean;
   /** Disable send while voice/other flows are busy. */
   disabled?: boolean;
@@ -101,6 +108,8 @@ function BubbleImpl({
   canRetryLast,
   onCopyMessage,
   onRetryLast,
+  reveal = false,
+  onRevealDone,
   tc,
   styles,
 }: {
@@ -109,12 +118,33 @@ function BubbleImpl({
   canRetryLast?: boolean;
   onCopyMessage?: (text: string) => void | boolean | Promise<void | boolean>;
   onRetryLast?: () => void;
+  reveal?: boolean;
+  onRevealDone?: () => void;
   tc: ThemeColors;
   styles: ReturnType<typeof stylesFactory>;
 }) {
   const reduceMotion = useReducedMotion();
   const [copied, setCopied] = useState(false);
+  // Remembers that this bubble once started revealing, so its action pills
+  // fade in after the typing finishes rather than popping in.
+  const [startedReveal] = useState(() => Boolean(reveal) && !reduceMotion);
+  const [revealing, setRevealing] = useState(startedReveal);
+  const isRevealing = revealing && !reduceMotion;
+  const onRevealDoneRef = useRef(onRevealDone);
   const copyResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    onRevealDoneRef.current = onRevealDone;
+  }, [onRevealDone]);
+
+  const finishReveal = useCallback(() => {
+    setRevealing(false);
+    onRevealDoneRef.current?.();
+  }, []);
+
+  useEffect(() => {
+    if (reveal && reduceMotion) onRevealDoneRef.current?.();
+  }, [reveal, reduceMotion]);
 
   useEffect(
     () => () => {
@@ -202,12 +232,29 @@ function BubbleImpl({
             <Text style={styles.replyAuthor}>Eeshara</Text>
           </View>
           <View style={styles.botContent}>
-            <InlineReplyImages text={message.text} images={message.images ?? []} />
+            <InlineReplyImages
+              text={message.text}
+              images={message.images}
+              reveal={isRevealing}
+              onRevealDone={finishReveal}
+            />
             {!message.text && (message.images?.length ?? 0) === 0 ? (
               <Text style={styles.msgText}> </Text>
             ) : null}
-            {showActions ? (
-              <View style={styles.msgActions}>
+            {isRevealing ? (
+              <Pressable
+                style={StyleSheet.absoluteFill}
+                onPress={finishReveal}
+                accessibilityRole="button"
+                accessibilityLabel="Show full reply"
+              />
+            ) : null}
+            {showActions && !isRevealing ? (
+              <Animated.View
+                entering={
+                  startedReveal && !reduceMotion ? FadeIn.duration(220) : undefined
+                }
+                style={styles.msgActions}>
                 {onCopyMessage ? (
                   <PressableScale
                     onPress={handleCopy}
@@ -246,7 +293,7 @@ function BubbleImpl({
                     <Text style={styles.msgActionText}>Retry</Text>
                   </PressableScale>
                 ) : null}
-              </View>
+              </Animated.View>
             ) : null}
           </View>
         </View>
@@ -274,6 +321,7 @@ export function ChatPanel({
   onLivePress,
   onCopyMessage,
   onRetryLast,
+  onReplyRevealDone,
   canRetryLast = false,
   disabled = false,
   placeholder = "Tell me what you'd like to hear…",
@@ -284,6 +332,7 @@ export function ChatPanel({
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const insets = useSafeAreaInsets();
+  const reduceMotion = useReducedMotion();
   const [internalDraft, setInternalDraft] = useState('');
   const draft = draftProp ?? internalDraft;
   const updateDraft = onDraftChange ?? setInternalDraft;
@@ -292,6 +341,11 @@ export function ChatPanel({
   const isIOS = Platform.OS === 'ios';
   const bottomInset = insets.bottom;
   const keyboardPad = useSharedValue(Math.max(bottomInset, 8));
+  const [showJump, setShowJump] = useState(false);
+  const scrollingToEndRef = useRef(false);
+  const scrollEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollMetricsRef = useRef({ contentHeight: 0, offsetY: 0, layoutHeight: 0 });
+  const revealDoneRef = useRef(onReplyRevealDone);
 
   useKeyboardHandler(
     {
@@ -324,10 +378,44 @@ export function ChatPanel({
   const composerPadStyle = useAnimatedStyle(() => ({ paddingBottom: keyboardPad.value }));
 
   useEffect(() => {
+    revealDoneRef.current = onReplyRevealDone;
+  }, [onReplyRevealDone]);
+
+  const handleReplyRevealDone = useCallback(() => {
+    revealDoneRef.current?.();
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (scrollEndTimerRef.current) clearTimeout(scrollEndTimerRef.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
     if (atBottomRef.current && messages.length > 0) {
       requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
     }
+    if (messages.length === 0) {
+      scrollingToEndRef.current = false;
+      scrollMetricsRef.current = { contentHeight: 0, offsetY: 0, layoutHeight: 0 };
+    }
   }, [messages.length, loading]);
+
+  const scrollToBottom = useCallback(() => {
+    atBottomRef.current = true;
+    scrollingToEndRef.current = true;
+    setShowJump(false);
+    listRef.current?.scrollToEnd({ animated: true });
+    if (scrollEndTimerRef.current) clearTimeout(scrollEndTimerRef.current);
+    scrollEndTimerRef.current = setTimeout(() => {
+      scrollingToEndRef.current = false;
+      const { contentHeight, offsetY, layoutHeight } = scrollMetricsRef.current;
+      const atBottom = contentHeight - offsetY - layoutHeight < 80;
+      atBottomRef.current = atBottom;
+      setShowJump(!atBottom && contentHeight > layoutHeight + 24);
+    }, 520);
+  }, []);
 
   const handleSend = useCallback(() => {
     const text = draft.trim();
@@ -361,6 +449,8 @@ export function ChatPanel({
         canRetryLast={canRetryLast}
         onCopyMessage={onCopyMessage ? handleCopyMessage : undefined}
         onRetryLast={onRetryLast ? handleRetryLast : undefined}
+        reveal={item.reveal}
+        onRevealDone={handleReplyRevealDone}
         tc={tc}
         styles={styles}
       />
@@ -374,63 +464,112 @@ export function ChatPanel({
       onRetryLast,
       handleCopyMessage,
       handleRetryLast,
+      handleReplyRevealDone,
     ],
   );
 
   return (
     <View style={styles.root}>
-      <FlatList
-        ref={listRef}
-        data={messages}
-        keyExtractor={messageKey}
-        renderItem={renderItem}
-        style={styles.list}
-        contentContainerStyle={styles.listContent}
-        keyboardShouldPersistTaps="handled"
-        onContentSizeChange={() => {
-          if (atBottomRef.current) listRef.current?.scrollToEnd({ animated: false });
-        }}
-        onScroll={(e) => {
-          const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
-          atBottomRef.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 80;
-        }}
-        scrollEventThrottle={16}
-        ListEmptyComponent={
-          loading ? undefined : (
-            <View style={styles.emptyWrap}>
-              <View style={styles.emptyDisc}>
-                <SymbolView
-                  name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
-                  size={28}
-                  tintColor={tc.accent}
-                />
+      <View style={styles.listWrap}>
+        <FlatList
+          ref={listRef}
+          data={messages}
+          keyExtractor={messageKey}
+          renderItem={renderItem}
+          style={styles.list}
+          contentContainerStyle={styles.listContent}
+          keyboardShouldPersistTaps="handled"
+          nestedScrollEnabled
+          onContentSizeChange={(_contentWidth, contentHeight) => {
+            const { layoutHeight } = scrollMetricsRef.current;
+            if (atBottomRef.current) {
+              listRef.current?.scrollToEnd({ animated: false });
+              setShowJump(false);
+            } else if (contentHeight <= layoutHeight + 24) {
+              setShowJump(false);
+            }
+          }}
+          onScroll={(e) => {
+            const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+            scrollMetricsRef.current = {
+              contentHeight: contentSize.height,
+              offsetY: contentOffset.y,
+              layoutHeight: layoutMeasurement.height,
+            };
+            const distance = contentSize.height - contentOffset.y - layoutMeasurement.height;
+            const atBottom = distance < 80;
+            atBottomRef.current = atBottom;
+            if (scrollingToEndRef.current) {
+              if (atBottom) {
+                scrollingToEndRef.current = false;
+                if (scrollEndTimerRef.current) clearTimeout(scrollEndTimerRef.current);
+                setShowJump(false);
+              }
+              return;
+            }
+            const canScroll = contentSize.height > layoutMeasurement.height + 24;
+            const next = !atBottom && canScroll;
+            setShowJump((previous) => (previous === next ? previous : next));
+          }}
+          scrollEventThrottle={16}
+          ListEmptyComponent={
+            loading ? undefined : (
+              <View style={styles.emptyWrap}>
+                <View style={styles.emptyDisc}>
+                  <SymbolView
+                    name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
+                    size={28}
+                    tintColor={tc.accent}
+                  />
+                </View>
+                <Text style={styles.emptyTitle} accessibilityRole="header">
+                  What do you want to hear?
+                </Text>
+                <Text style={styles.emptyBody}>
+                  Ask for a song, a mood, a playlist, or anything about your library.
+                </Text>
+                <View style={styles.starterRow}>
+                  {STARTER_PROMPTS.map((prompt) => (
+                    <PressableScale
+                      key={prompt}
+                      onPress={() => onSend(prompt)}
+                      disabled={disabled}
+                      style={styles.starterChip}
+                      accessibilityRole="button"
+                      accessibilityLabel={prompt}>
+                      <Text style={styles.starterText}>{prompt}</Text>
+                    </PressableScale>
+                  ))}
+                </View>
               </View>
-              <Text style={styles.emptyTitle} accessibilityRole="header">
-                What do you want to hear?
-              </Text>
-              <Text style={styles.emptyBody}>
-                Ask for a song, a mood, a playlist, or anything about your library.
-              </Text>
-              <View style={styles.starterRow}>
-                {STARTER_PROMPTS.map((prompt) => (
-                  <PressableScale
-                    key={prompt}
-                    onPress={() => onSend(prompt)}
-                    disabled={disabled}
-                    style={styles.starterChip}
-                    accessibilityRole="button"
-                    accessibilityLabel={prompt}>
-                    <Text style={styles.starterText}>{prompt}</Text>
-                  </PressableScale>
-                ))}
-              </View>
-            </View>
-          )
-        }
-        ListFooterComponent={
-          loading ? <ThinkingIndicator modelName={thinkingModel} status={thinkingStatus} /> : undefined
-        }
-      />
+            )
+          }
+          ListFooterComponent={
+            loading ? (
+              <ThinkingIndicator modelName={thinkingModel} status={thinkingStatus} />
+            ) : undefined
+          }
+        />
+        {showJump ? (
+          <Animated.View
+            entering={reduceMotion ? undefined : FadeIn.duration(180)}
+            exiting={reduceMotion ? undefined : FadeOut.duration(140)}
+            style={styles.jumpWrap}
+            pointerEvents="box-none">
+            <PressableScale
+              onPress={scrollToBottom}
+              style={styles.jumpBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Scroll to latest message">
+              <SymbolView
+                name={{ ios: 'arrow.down', android: 'arrow_downward', web: 'arrow_downward' }}
+                size={18}
+                tintColor={tc.accent}
+              />
+            </PressableScale>
+          </Animated.View>
+        ) : null}
+      </View>
 
       {footerTop}
 
@@ -522,7 +661,28 @@ export function ChatPanel({
 const stylesFactory = (c: ThemeColors) =>
   StyleSheet.create({
     root: { flex: 1 },
+    listWrap: { flex: 1 },
     list: { flex: 1 },
+    jumpWrap: {
+      position: 'absolute',
+      right: spacing.md,
+      bottom: spacing.sm,
+    },
+    jumpBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: radius.pill,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.surface1,
+      borderWidth: 1,
+      borderColor: c.accentLine,
+      shadowColor: '#000',
+      shadowOpacity: 0.22,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 3 },
+      elevation: 5,
+    },
     listContent: {
       flexGrow: 1,
       paddingTop: spacing.md,
@@ -601,8 +761,6 @@ const stylesFactory = (c: ThemeColors) =>
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.md,
       borderRadius: radius.lg,
-      borderWidth: 1,
-      borderColor: c.accentLine,
       backgroundColor: c.surface1,
     },
     replyHead: {

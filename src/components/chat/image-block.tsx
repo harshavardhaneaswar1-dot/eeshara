@@ -9,7 +9,7 @@
 import { Image } from 'expo-image';
 import * as LegacyFileSystem from 'expo-file-system/legacy';
 import { SymbolView } from 'expo-symbols';
-import { useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import type { ChatReplyImage } from '@/api/chat-ai';
@@ -214,82 +214,120 @@ export function ReplyImages({ images }: { images: ChatReplyImage[] }) {
   );
 }
 
-export function InlineReplyImages({ text, images }: { text: string; images: ChatReplyImage[] }) {
+const EMPTY_REPLY_IMAGES: ChatReplyImage[] = [];
+
+type ReplySegment =
+  | { kind: 'text'; text: string }
+  | { kind: 'images'; images: ChatReplyImage[] };
+
+/**
+ * Split a reply into the pieces the renderer shows: text runs with the
+ * `<image>` markers removed, and one image group placed at the marker (or
+ * inline where a direct image URL appeared).
+ */
+function buildReplySegments(text: string, images: ChatReplyImage[]): ReplySegment[] {
+  const segments: ReplySegment[] = [];
+
   if (images.length > 0) {
-    const markerRe = /(?:<|&lt;)\s*image\s*(?:>|&gt;)/gi;
-    const parts = text.split(markerRe);
+    const parts = text.split(IMAGE_MARKER);
     if (parts.length > 1) {
-      // Multiple images: show them together in one horizontal gallery at the first marker.
-      // This keeps layout stable and avoids splitting images into separate cards.
-      if (images.length > 1) {
-        const firstMarkerIndex = parts.findIndex((_part, i) => i < parts.length - 1);
-        return (
-          <View>
-            {parts.map((part, index) => {
-              const chunk = part.trim();
-              const isLast = index === parts.length - 1;
-              const showGallery = index === firstMarkerIndex;
-              return (
-                <View key={`img-part-${index}`}>
-                  {chunk ? <MarkdownText text={chunk} /> : null}
-                  {showGallery ? <ReplyImages images={images} /> : null}
-                  {isLast && !showGallery && firstMarkerIndex === -1 ? <ReplyImages images={images} /> : null}
-                </View>
-              );
-            })}
-          </View>
-        );
-      }
-
-      // Single image: place it at its first marker.
-      const image = images[0];
-      const firstMarkerIndex = 0;
-      return (
-        <View>
-          {parts.map((part, index) => {
-            const chunk = part.trim();
-            return (
-              <View key={`img-part-${index}`}>
-                {chunk ? <MarkdownText text={chunk} /> : null}
-                {index === firstMarkerIndex && index < parts.length - 1 ? (
-                  <ReplyImages images={[image]} />
-                ) : null}
-              </View>
-            );
-          })}
-        </View>
-      );
+      parts.forEach((part, index) => {
+        const chunk = part.trim();
+        if (chunk) segments.push({ kind: 'text', text: chunk });
+        if (index === 0) segments.push({ kind: 'images', images });
+      });
+      return segments;
     }
+
+    const embedded = findEmbeddedImage(text);
+    if (embedded) {
+      const queued = images.find((image) => image.url === embedded.url);
+      const image: ChatReplyImage = {
+        url: embedded.url,
+        ...(queued?.caption ?? embedded.caption
+          ? { caption: queued?.caption ?? embedded.caption }
+          : {}),
+      };
+      const remaining = images.filter((img) => img.url !== embedded.url);
+      const before = text.slice(0, embedded.start).trim();
+      const after = stripImageMarkers(text.slice(embedded.end)).trim();
+      if (before) segments.push({ kind: 'text', text: before });
+      segments.push({ kind: 'images', images: [image, ...remaining] });
+      if (after) segments.push({ kind: 'text', text: after });
+      return segments;
+    }
+
+    const stripped = stripImageMarkers(text);
+    if (stripped) segments.push({ kind: 'text', text: stripped });
+    segments.push({ kind: 'images', images });
+    return segments;
   }
 
-  const embedded = findEmbeddedImage(text);
-  if (embedded) {
-    const queued = images.find((image) => image.url === embedded.url);
-    const image: ChatReplyImage = {
-      url: embedded.url,
-      ...(queued?.caption ?? embedded.caption ? { caption: queued?.caption ?? embedded.caption } : {}),
-    };
-    const remaining = images.filter((img) => img.url !== embedded.url);
-    const before = text.slice(0, embedded.start).trim();
-    const after = stripImageMarkers(text.slice(embedded.end)).trim();
-    return (
-      <View>
-        {before ? <MarkdownText text={before} /> : null}
-        <ReplyImages images={[image, ...remaining]} />
-        {after ? <MarkdownText text={after} /> : null}
-      </View>
-    );
-  }
+  const stripped = stripImageMarkers(text);
+  if (stripped) segments.push({ kind: 'text', text: stripped });
+  return segments;
+}
 
-  if (images.length > 0) {
-    return (
-      <View>
-        <MarkdownText text={text} />
-        <ReplyImages images={images} />
-      </View>
-    );
-  }
-  return <MarkdownText text={stripImageMarkers(text)} />;
+export function InlineReplyImages({
+  text,
+  images,
+  reveal = false,
+  onRevealDone,
+}: {
+  text: string;
+  images?: ChatReplyImage[];
+  reveal?: boolean;
+  onRevealDone?: () => void;
+}) {
+  const safeImages = images ?? EMPTY_REPLY_IMAGES;
+  const segments = useMemo(() => buildReplySegments(text, safeImages), [text, safeImages]);
+  const textChunkCount = useMemo(
+    () => segments.reduce((count, segment) => (segment.kind === 'text' ? count + 1 : count), 0),
+    [segments],
+  );
+  const remainingRef = useRef(textChunkCount);
+  const finishedRef = useRef(!reveal);
+  const onDoneRef = useRef(onRevealDone);
+
+  useEffect(() => {
+    onDoneRef.current = onRevealDone;
+  }, [onRevealDone]);
+
+  useEffect(() => {
+    remainingRef.current = textChunkCount;
+    finishedRef.current = !reveal || textChunkCount === 0;
+    if (reveal && textChunkCount === 0) {
+      onDoneRef.current?.();
+    }
+  }, [reveal, textChunkCount, segments]);
+
+  const handleChunkDone = useCallback(() => {
+    if (finishedRef.current) return;
+    remainingRef.current -= 1;
+    if (remainingRef.current <= 0) {
+      finishedRef.current = true;
+      onDoneRef.current?.();
+    }
+  }, []);
+
+  if (segments.length === 0) return null;
+
+  return (
+    <View>
+      {segments.map((segment, index) =>
+        segment.kind === 'text' ? (
+          <MarkdownText
+            key={`text-${index}`}
+            text={segment.text}
+            reveal={reveal}
+            onRevealDone={handleChunkDone}
+          />
+        ) : (
+          <ReplyImages key={`images-${index}`} images={segment.images} />
+        ),
+      )}
+    </View>
+  );
 }
 
 const stylesFactory = (c: ThemeColors) =>

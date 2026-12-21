@@ -18,8 +18,33 @@
  * tinted inline highlights — so assistant replies do not read as one flat
  * block of body text.
  */
-import { memo, useMemo, useState } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  Linking,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type TextStyle,
+} from 'react-native';
+import Animated, {
+  Easing,
+  FadeInDown,
+  cancelAnimation,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from 'react-native-reanimated';
 
 import {
   ChartBlock,
@@ -490,90 +515,295 @@ function parseBlocks(source: string): Block[] {
   return blocks;
 }
 
-function Inline({ text }: { text: string }) {
+// ---------------------------------------------------------------------------
+// Typewriter reveal
+//
+// Replies arrive whole, so the "typing" is a client-side reveal. Text-bearing
+// blocks reveal letter by letter through their parsed inline tokens (so the
+// formatting never flashes raw markers), while rich blocks (code, charts,
+// tables, mind maps) bloom in at their place in the reply.
+// ---------------------------------------------------------------------------
+
+const REVEAL_CHAR_MS = 42;
+const REVEAL_HEADING_MS = 48;
+const REVEAL_BLOCK_PAUSE_MS = 140;
+const REVEAL_ITEM_PAUSE_MS = 150;
+const REVEAL_RICH_UNITS = 14;
+const REVEAL_MAX_MS = 10000;
+const REVEAL_TICK_MS = 32;
+
+type BlockRevealPlan = {
+  start: number;
+  cost: number;
+  itemCosts?: number[];
+};
+
+type RevealPlan = {
+  blocks: BlockRevealPlan[];
+  total: number;
+  stepTimes: number[];
+};
+
+function punctuationPause(char: string): number {
+  if (char === '.' || char === '!' || char === '?' || char === '…') return 280;
+  if (char === ',' || char === ';' || char === ':') return 120;
+  if (char === '—' || char === '–') return 80;
+  return 0;
+}
+
+/** Push one delay (ms, before global scaling) per UTF-16 unit of plain text. */
+function pushRevealText(delays: number[], plain: string, baseMs: number) {
+  for (let index = 0; index < plain.length; index += 1) {
+    delays.push(baseMs + punctuationPause(plain[index] ?? ''));
+  }
+}
+
+function tokenDisplayText(token: InlineToken): string {
+  if (token.type === 'math') return latexToUnicode(token.value);
+  if (token.type === 'styled') return inlinePlainText(token.value);
+  return token.value;
+}
+
+/** The visible characters of an inline string, without markdown syntax. */
+function inlinePlainText(text: string): string {
+  return parseInline(text).map(tokenDisplayText).join('');
+}
+
+function buildRevealPlan(blocks: Block[]): RevealPlan {
+  const delays: number[] = [];
+  const plans: BlockRevealPlan[] = [];
+  let cursor = 0;
+
+  for (const block of blocks) {
+    const start = cursor;
+
+    if (block.kind === 'paragraph' || block.kind === 'heading' || block.kind === 'quote') {
+      const plain = inlinePlainText(block.text);
+      if (plain.length === 0) {
+        delays.push(REVEAL_CHAR_MS);
+        plans.push({ start, cost: 1 });
+        cursor += 1;
+        continue;
+      }
+      const base = block.kind === 'heading' ? REVEAL_HEADING_MS : REVEAL_CHAR_MS;
+      pushRevealText(delays, plain, base);
+      delays[delays.length - 1] = (delays[delays.length - 1] ?? 0) + REVEAL_BLOCK_PAUSE_MS;
+      plans.push({ start, cost: plain.length });
+      cursor += plain.length;
+      continue;
+    }
+
+    if (block.kind === 'list') {
+      const delayStart = delays.length;
+      const itemCosts: number[] = [];
+      for (const item of block.items) {
+        const plain = inlinePlainText(item.text);
+        if (plain.length === 0) {
+          delays.push(REVEAL_CHAR_MS);
+          itemCosts.push(1);
+          continue;
+        }
+        pushRevealText(delays, plain, REVEAL_CHAR_MS);
+        delays[delays.length - 1] = (delays[delays.length - 1] ?? 0) + REVEAL_ITEM_PAUSE_MS;
+        itemCosts.push(plain.length);
+      }
+      if (delays.length > delayStart) {
+        delays[delays.length - 1] = (delays[delays.length - 1] ?? 0) + REVEAL_BLOCK_PAUSE_MS;
+      }
+      const cost = itemCosts.reduce((sum, value) => sum + value, 0);
+      plans.push({ start, cost, itemCosts });
+      cursor += cost;
+      continue;
+    }
+
+    if (block.kind === 'math') {
+      const plain = latexToUnicode(block.text);
+      if (plain.length === 0) {
+        delays.push(REVEAL_CHAR_MS);
+        plans.push({ start, cost: 1 });
+        cursor += 1;
+        continue;
+      }
+      pushRevealText(delays, plain, REVEAL_CHAR_MS + 4);
+      delays[delays.length - 1] = (delays[delays.length - 1] ?? 0) + REVEAL_BLOCK_PAUSE_MS;
+      plans.push({ start, cost: plain.length });
+      cursor += plain.length;
+      continue;
+    }
+
+    const cost = block.kind === 'hr' ? 4 : REVEAL_RICH_UNITS;
+    for (let unit = 0; unit < cost; unit += 1) {
+      delays.push(REVEAL_CHAR_MS);
+    }
+    plans.push({ start, cost });
+    cursor += cost;
+  }
+
+  const rawTotal = delays.reduce((sum, delay) => sum + delay, 0);
+  const scale = rawTotal > REVEAL_MAX_MS ? REVEAL_MAX_MS / rawTotal : 1;
+  let elapsed = 0;
+  const stepTimes = delays.map((delay) => {
+    elapsed += delay * scale;
+    return elapsed;
+  });
+
+  return { blocks: plans, total: cursor, stepTimes };
+}
+
+function RevealCaret({ style }: { style: StyleProp<TextStyle> }) {
+  const opacity = useSharedValue(1);
+
+  useEffect(() => {
+    opacity.value = withRepeat(
+      withTiming(0.25, { duration: 520, easing: Easing.inOut(Easing.quad) }),
+      -1,
+      true,
+    );
+    return () => {
+      cancelAnimation(opacity);
+      opacity.value = 1;
+    };
+  }, [opacity]);
+
+  const animatedStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  return <Animated.Text style={[style, animatedStyle]}>▍</Animated.Text>;
+}
+
+type InlineStyles = ReturnType<typeof stylesFactory>;
+
+function renderInlineTokens(
+  tokens: InlineToken[],
+  budget: number | undefined,
+  styles: InlineStyles,
+): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  let remaining = budget;
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (remaining !== undefined && remaining <= 0) break;
+    const token = tokens[index];
+
+    if (token.type === 'styled') {
+      const innerPlain = inlinePlainText(token.value);
+      const innerBudget =
+        remaining === undefined ? undefined : Math.min(remaining, innerPlain.length);
+      if (remaining !== undefined) remaining -= innerBudget ?? 0;
+      if (innerBudget === 0) continue;
+      const style = {
+        ...(token.fontFamily ? { fontFamily: token.fontFamily } : null),
+        ...(token.color ? { color: token.color } : null),
+      };
+      nodes.push(
+        <Text key={index} style={style}>
+          {renderInlineTokens(parseInline(token.value), innerBudget, styles)}
+        </Text>,
+      );
+      continue;
+    }
+
+    const full = token.type === 'math' ? latexToUnicode(token.value) : token.value;
+    let value = full;
+    if (remaining !== undefined) {
+      value = full.slice(0, remaining);
+      remaining -= value.length;
+    }
+    if (!value) continue;
+
+    switch (token.type) {
+      case 'bold':
+        nodes.push(
+          <Text key={index} style={styles.bold}>
+            {value}
+          </Text>,
+        );
+        break;
+      case 'boldItalic':
+        nodes.push(
+          <Text key={index} style={styles.boldItalic}>
+            {value}
+          </Text>,
+        );
+        break;
+      case 'italic':
+        nodes.push(
+          <Text key={index} style={styles.italic}>
+            {value}
+          </Text>,
+        );
+        break;
+      case 'strike':
+        nodes.push(
+          <Text key={index} style={styles.strike}>
+            {value}
+          </Text>,
+        );
+        break;
+      case 'code':
+        nodes.push(
+          <Text key={index} style={styles.inlineCode}>
+            {value}
+          </Text>,
+        );
+        break;
+      case 'highlight':
+        nodes.push(
+          <Text key={index} style={styles.highlight}>
+            {value}
+          </Text>,
+        );
+        break;
+      case 'math':
+        nodes.push(
+          <Text key={index} style={styles.mathInline}>
+            {value}
+          </Text>,
+        );
+        break;
+      case 'link':
+        nodes.push(
+          <Text
+            key={index}
+            style={styles.link}
+            onPress={() => {
+              if (!token.url) return;
+              void Linking.openURL(token.url).catch(() => {
+                // A malformed or unsupported URL should not crash the log.
+              });
+            }}
+            accessibilityRole="link"
+            accessibilityLabel={token.url ?? token.value}>
+            {value}
+          </Text>,
+        );
+        break;
+      default:
+        nodes.push(<Text key={index}>{value}</Text>);
+        break;
+    }
+  }
+
+  return nodes;
+}
+
+const Inline = memo(function Inline({
+  text,
+  budget,
+  caret = false,
+}: {
+  text: string;
+  /** When set, render only the first `budget` visible characters. */
+  budget?: number;
+  caret?: boolean;
+}) {
   const styles = useThemedStyles(stylesFactory);
+  const tokens = useMemo(() => parseInline(text), [text]);
   return (
     <>
-      {parseInline(text).map((token, index) => {
-        switch (token.type) {
-          case 'bold':
-            return (
-              <Text key={index} style={styles.bold}>
-                {token.value}
-              </Text>
-            );
-          case 'boldItalic':
-            return (
-              <Text key={index} style={styles.boldItalic}>
-                {token.value}
-              </Text>
-            );
-          case 'italic':
-            return (
-              <Text key={index} style={styles.italic}>
-                {token.value}
-              </Text>
-            );
-          case 'strike':
-            return (
-              <Text key={index} style={styles.strike}>
-                {token.value}
-              </Text>
-            );
-          case 'code':
-            return (
-              <Text key={index} style={styles.inlineCode}>
-                {token.value}
-              </Text>
-            );
-          case 'highlight':
-            return (
-              <Text key={index} style={styles.highlight}>
-                {token.value}
-              </Text>
-            );
-          case 'styled': {
-            // Nested Text inherits the surrounding size/line-height; only the
-            // face and colour the model asked for are overridden.
-            const style = {
-              ...(token.fontFamily ? { fontFamily: token.fontFamily } : null),
-              ...(token.color ? { color: token.color } : null),
-            };
-            return (
-              <Text key={index} style={style}>
-                <Inline text={token.value} />
-              </Text>
-            );
-          }
-          case 'math':
-            return (
-              <Text key={index} style={styles.mathInline}>
-                {latexToUnicode(token.value)}
-              </Text>
-            );
-          case 'link':
-            return (
-              <Text
-                key={index}
-                style={styles.link}
-                onPress={() => {
-                  if (!token.url) return;
-                  void Linking.openURL(token.url).catch(() => {
-                    // A malformed or unsupported URL should not crash the log.
-                  });
-                }}
-                accessibilityRole="link"
-                accessibilityLabel={token.url ?? token.value}>
-                {token.value}
-              </Text>
-            );
-          default:
-            return <Text key={index}>{token.value}</Text>;
-        }
-      })}
+      {renderInlineTokens(tokens, budget, styles)}
+      {caret ? <RevealCaret style={styles.caret} /> : null}
     </>
   );
-}
+});
 
 /** Minimum width a table column gets before the table starts scrolling. */
 const TABLE_COLUMN_MIN_WIDTH = 80;
@@ -668,107 +898,214 @@ function MarkdownTable({ header, rows }: { header: string[]; rows: string[][] })
   );
 }
 
-function MarkdownTextImpl({ text }: { text: string }) {
+function MarkdownTextImpl({
+  text,
+  reveal = false,
+  onRevealDone,
+}: {
+  text: string;
+  /** Reveal a fresh assistant reply progressively, letter by letter. */
+  reveal?: boolean;
+  /** Called once when the reveal finishes. */
+  onRevealDone?: () => void;
+}) {
   const styles = useThemedStyles(stylesFactory);
+  const reduceMotion = useReducedMotion();
   const blocks = useMemo(() => parseBlocks(text), [text]);
+  const plan = useMemo(() => buildRevealPlan(blocks), [blocks]);
+  const animate = reveal && !reduceMotion && plan.total > 0;
+  const [visibleChars, setVisibleChars] = useState(0);
+  const onRevealDoneRef = useRef(onRevealDone);
+  const finishedRef = useRef(false);
+
+  useEffect(() => {
+    onRevealDoneRef.current = onRevealDone;
+  }, [onRevealDone]);
+
+  useEffect(() => {
+    if (!animate) return;
+    finishedRef.current = false;
+    let shown = 0;
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      const elapsed = Date.now() - startedAt;
+      let next = shown;
+      while (next < plan.total && plan.stepTimes[next] <= elapsed) {
+        next += 1;
+      }
+      if (next >= plan.total) {
+        clearInterval(timer);
+        setVisibleChars(plan.total);
+        if (!finishedRef.current) {
+          finishedRef.current = true;
+          onRevealDoneRef.current?.();
+        }
+        return;
+      }
+      if (next !== shown) {
+        shown = next;
+        setVisibleChars(next);
+      }
+    }, REVEAL_TICK_MS);
+    return () => clearInterval(timer);
+  }, [animate, plan]);
+
+  // With no animation (history, reduced motion, finished reveal) everything is
+  // visible at once; `shown` mirrors the character budget otherwise.
+  const shown = animate ? visibleChars : plan.total;
+  const entering =
+    reveal && !reduceMotion
+      ? FadeInDown.duration(340).easing(Easing.out(Easing.cubic))
+      : undefined;
   // A short lead sentence set slightly larger gives longer answers an
   // editorial shape instead of one flat column of 16px text.
   const leadFirst = blocks.length >= 3 && blocks[0]?.kind === 'paragraph';
 
-  return (
-    <View style={styles.root}>
-      {blocks.map((block, index) => {
-        switch (block.kind) {
-          case 'heading': {
-            const sizeStyle =
-              block.level <= 1 ? styles.h1 : block.level === 2 ? styles.h2 : styles.h3;
-            return (
-              <Text key={index} selectable accessibilityRole="header" style={[styles.heading, sizeStyle]}>
-                <Inline text={block.text} />
-              </Text>
-            );
-          }
-          case 'list':
-            return (
-              <View key={index} style={styles.list}>
-                {block.items.map((item, itemIndex) => (
-                  <View
-                    key={itemIndex}
-                    style={[styles.listItem, { paddingLeft: item.indent * 16 }]}>
-                    <Text style={styles.listMarker}>{item.marker}</Text>
-                    <Text selectable style={styles.listText}>
-                      <Inline text={item.text} />
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            );
-          case 'table':
-            return <MarkdownTable key={index} header={block.header} rows={block.rows} />;
-          case 'code': {
-            const codeFallback = (
-              <View style={styles.codeBlock}>
-                <Text selectable style={styles.codeText}>
-                  {block.text}
-                </Text>
-              </View>
-            );
-            if (isMindMapLanguage(block.lang)) {
-              return <MindMapBlock key={index} source={block.text} fallback={codeFallback} />;
-            }
-            if (isChartLanguage(block.lang)) {
-              // A mind map wrapped in a ```chart fence fails the chart parse,
-              // so fall back to the mind-map renderer before raw code.
-              return (
-                <ChartBlock
-                  key={index}
-                  source={block.text}
-                  fallback={<MindMapBlock source={block.text} fallback={codeFallback} />}
+  const rendered: ReactNode[] = [];
+  for (let index = 0; index < blocks.length; index += 1) {
+    const block = blocks[index];
+    const blockPlan = plan.blocks[index];
+    if (!block || !blockPlan || shown <= blockPlan.start) break;
+
+    const local = Math.min(blockPlan.cost, shown - blockPlan.start);
+    const partial = local < blockPlan.cost;
+    const budget = partial ? local : undefined;
+
+    switch (block.kind) {
+      case 'heading': {
+        const sizeStyle =
+          block.level <= 1 ? styles.h1 : block.level === 2 ? styles.h2 : styles.h3;
+        rendered.push(
+          <Text
+            key={index}
+            selectable
+            accessibilityRole="header"
+            style={[styles.heading, sizeStyle]}>
+            <Inline text={block.text} budget={budget} caret={partial} />
+          </Text>,
+        );
+        break;
+      }
+      case 'list': {
+        const itemCosts = blockPlan.itemCosts ?? [];
+        let remaining = local;
+        const items: ReactNode[] = [];
+        for (let itemIndex = 0; itemIndex < block.items.length; itemIndex += 1) {
+          if (remaining <= 0) break;
+          const item = block.items[itemIndex];
+          if (!item) continue;
+          const itemCost = itemCosts[itemIndex] ?? 1;
+          const itemBudget = Math.min(itemCost, remaining);
+          remaining -= itemBudget;
+          const itemPartial = itemBudget < itemCost;
+          items.push(
+            <View
+              key={itemIndex}
+              style={[styles.listItem, { paddingLeft: item.indent * 16 }]}>
+              <Text style={styles.listMarker}>{item.marker}</Text>
+              <Text selectable style={styles.listText}>
+                <Inline
+                  text={item.text}
+                  budget={itemPartial ? itemBudget : undefined}
+                  caret={itemPartial}
                 />
-              );
-            }
-            return (
-              <View key={index} style={styles.codeBlock}>
-                {block.lang ? <Text style={styles.codeLang}>{block.lang}</Text> : null}
-                <Text selectable style={styles.codeText}>
-                  {block.text}
-                </Text>
-              </View>
-            );
-          }
-          case 'quote':
-            return (
-              <View key={index} style={styles.quote}>
-                <Text selectable style={styles.quoteText}>
-                  <Inline text={block.text} />
-                </Text>
-              </View>
-            );
-          case 'math':
-            return (
-              <View key={index} style={styles.mathBlock}>
-                <Text selectable style={styles.mathBlockText}>
-                  {latexToUnicode(block.text)}
-                </Text>
-              </View>
-            );
-          case 'hr':
-            return <View key={index} style={styles.hr} />;
-          case 'paragraph':
-            return (
-              <Text
-                key={index}
-                selectable
-                style={[styles.paragraph, leadFirst && index === 0 && styles.paragraphLead]}>
-                <Inline text={block.text} />
               </Text>
-            );
-          default:
-            return null;
+            </View>,
+          );
         }
-      })}
-    </View>
-  );
+        rendered.push(
+          <View key={index} style={styles.list}>
+            {items}
+          </View>,
+        );
+        break;
+      }
+      case 'table':
+        rendered.push(
+          <Animated.View key={index} entering={entering}>
+            <MarkdownTable header={block.header} rows={block.rows} />
+          </Animated.View>,
+        );
+        break;
+      case 'code': {
+        const codeFallback = (
+          <View style={styles.codeBlock}>
+            <Text selectable style={styles.codeText}>
+              {block.text}
+            </Text>
+          </View>
+        );
+        let content: ReactNode;
+        if (isMindMapLanguage(block.lang)) {
+          content = <MindMapBlock source={block.text} fallback={codeFallback} />;
+        } else if (isChartLanguage(block.lang)) {
+          // A mind map wrapped in a ```chart fence fails the chart parse,
+          // so fall back to the mind-map renderer before raw code.
+          content = (
+            <ChartBlock
+              source={block.text}
+              fallback={<MindMapBlock source={block.text} fallback={codeFallback} />}
+            />
+          );
+        } else {
+          content = (
+            <View style={styles.codeBlock}>
+              {block.lang ? <Text style={styles.codeLang}>{block.lang}</Text> : null}
+              <Text selectable style={styles.codeText}>
+                {block.text}
+              </Text>
+            </View>
+          );
+        }
+        rendered.push(
+          <Animated.View key={index} entering={entering}>
+            {content}
+          </Animated.View>,
+        );
+        break;
+      }
+      case 'quote':
+        rendered.push(
+          <View key={index} style={styles.quote}>
+            <Text selectable style={styles.quoteText}>
+              <Inline text={block.text} budget={budget} caret={partial} />
+            </Text>
+          </View>,
+        );
+        break;
+      case 'math': {
+        const fullMath = latexToUnicode(block.text);
+        rendered.push(
+          <View key={index} style={styles.mathBlock}>
+            <Text selectable style={styles.mathBlockText}>
+              {partial ? fullMath.slice(0, local) : fullMath}
+              {partial ? <RevealCaret style={styles.caret} /> : null}
+            </Text>
+          </View>,
+        );
+        break;
+      }
+      case 'hr':
+        rendered.push(
+          <Animated.View key={index} entering={entering}>
+            <View style={styles.hr} />
+          </Animated.View>,
+        );
+        break;
+      case 'paragraph':
+        rendered.push(
+          <Text
+            key={index}
+            selectable
+            style={[styles.paragraph, leadFirst && index === 0 && styles.paragraphLead]}>
+            <Inline text={block.text} budget={budget} caret={partial} />
+          </Text>,
+        );
+        break;
+    }
+  }
+
+  return <View style={styles.root}>{rendered}</View>;
 }
 
 /**
@@ -837,6 +1174,10 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   link: {
     color: c.accent,
     textDecorationLine: 'underline',
+  },
+  caret: {
+    color: c.accent,
+    fontFamily: fonts.bodyMedium,
   },
   /** Inline formula: italic reads as math without pulling in a math font. */
   mathInline: {

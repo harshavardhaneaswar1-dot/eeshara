@@ -1022,7 +1022,12 @@ function MindMapCanvas({ layout }: { layout: MindMapLayout }) {
   // Zoom and pan deliberately use plain React Native views here. Worklet-based
   // gestures mounted inside a chat message were a crash source on Android.
   const [scale, setScale] = useState(1);
-  const scrollRef = useRef<ScrollViewInstance>(null);
+  // Two nested one-axis ScrollViews: React Native cannot pan both axes in a
+  // single ScrollView, and a horizontal-only container left tall branches
+  // (up/down) unreachable. Vertical handles up/down, inner horizontal handles
+  // left/right; both re-centre on zoom.
+  const scrollXRef = useRef<ScrollViewInstance>(null);
+  const scrollYRef = useRef<ScrollViewInstance>(null);
 
   const scaledWidth = Math.max(1, Math.round(layout.width * scale));
   const scaledHeight = Math.max(1, Math.round(layout.height * scale));
@@ -1030,8 +1035,11 @@ function MindMapCanvas({ layout }: { layout: MindMapLayout }) {
 
   useEffect(() => {
     if (viewportWidth <= 0 || viewportHeight <= 0) return;
-    scrollRef.current?.scrollTo({
+    scrollXRef.current?.scrollTo({
       x: Math.max(0, (scaledWidth - viewportWidth) / 2),
+      animated: false,
+    });
+    scrollYRef.current?.scrollTo({
       y: Math.max(0, (scaledHeight - viewportHeight) / 2),
       animated: false,
     });
@@ -1049,8 +1057,11 @@ function MindMapCanvas({ layout }: { layout: MindMapLayout }) {
   const zoomReset = useCallback(() => {
     haptics.select();
     setScale(1);
-    scrollRef.current?.scrollTo({
+    scrollXRef.current?.scrollTo({
       x: Math.max(0, (layout.width - viewportWidth) / 2),
+      animated: false,
+    });
+    scrollYRef.current?.scrollTo({
       y: Math.max(0, (layout.height - viewportHeight) / 2),
       animated: false,
     });
@@ -1124,23 +1135,30 @@ function MindMapCanvas({ layout }: { layout: MindMapLayout }) {
         </Pressable>
       </View>
       <ScrollView
-        ref={scrollRef}
-        horizontal
+        ref={scrollYRef}
         nestedScrollEnabled
-        showsHorizontalScrollIndicator
         showsVerticalScrollIndicator
         style={styles.mindCanvas}
         contentContainerStyle={[
-          styles.mindScrollContent,
-          viewportWidth > 0 && scaledWidth <= viewportWidth && styles.mindScrollContentCenterX,
-          viewportHeight > 0 && scaledHeight <= viewportHeight && styles.mindScrollContentCenterY,
+          styles.mindScrollVertical,
+          viewportHeight > 0 && scaledHeight <= viewportHeight && styles.mindCenterVertical,
         ]}
         onLayout={(event) => {
           const { width, height } = event.nativeEvent.layout;
           if (width > 0 && Math.abs(width - viewportWidth) > 1) setViewportWidth(width);
           if (height > 0 && Math.abs(height - viewportHeight) > 1) setViewportHeight(height);
         }}>
-        <View style={{ width: scaledWidth, height: scaledHeight }}>
+        <ScrollView
+          ref={scrollXRef}
+          horizontal
+          nestedScrollEnabled
+          showsHorizontalScrollIndicator
+          style={[styles.mindHorizontal, { height: scaledHeight }]}
+          contentContainerStyle={[
+            styles.mindScrollHorizontal,
+            viewportWidth > 0 && scaledWidth <= viewportWidth && styles.mindCenterHorizontal,
+          ]}>
+          <View style={{ width: scaledWidth, height: scaledHeight }}>
           <Svg
             width={scaledWidth}
             height={scaledHeight}
@@ -1197,6 +1215,7 @@ function MindMapCanvas({ layout }: { layout: MindMapLayout }) {
             })}
           </Svg>
         </View>
+        </ScrollView>
       </ScrollView>
     </View>
   );
@@ -1252,14 +1271,26 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     height: 240,
     overflow: 'hidden',
   },
-  mindScrollContent: {
-    minWidth: '100%',
-    minHeight: '100%',
+  // Outer vertical viewport: grows to fill the 240px frame so short maps can
+  // be vertically centred, while tall maps scroll from top to bottom.
+  mindScrollVertical: {
+    flexGrow: 1,
   },
-  mindScrollContentCenterX: {
-    alignItems: 'center',
+  mindCenterVertical: {
+    justifyContent: 'center',
   },
-  mindScrollContentCenterY: {
+  // Inner horizontal viewport inside the vertical content. Height is set to
+  // the scaled map so the outer vertical view always has real overflow to
+  // scroll; ScrollView's default flexShrink would otherwise clip it.
+  mindHorizontal: {
+    width: '100%',
+    flexGrow: 0,
+    flexShrink: 0,
+  },
+  mindScrollHorizontal: {
+    flexGrow: 1,
+  },
+  mindCenterHorizontal: {
     justifyContent: 'center',
   },
   zoomRow: {

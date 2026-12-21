@@ -96,7 +96,10 @@ import { haptics } from '@/utils/haptics';
 import { normalizeText } from '@/utils/track-text';
 import { confirm } from '@/utils/confirm';
 
-type ChatMessage = ChatSessionMessage;
+type ChatMessage = ChatSessionMessage & {
+  /** Transient UI flag: this reply should reveal letter by letter. */
+  reveal?: boolean;
+};
 
 /** Approximate 2,000-token history budget, using four characters per token. */
 const MAX_CHAT_HISTORY_CHARS = 2000 * 4;
@@ -534,11 +537,18 @@ export function AssistantTab() {
       'New chat';
     const title = renamedTitlesRef.current.get(activeSessionId) ?? derivedTitle;
 
+    const persistedMessages = messages.map((message) => {
+      if (message.reveal === undefined) return message;
+      const copy = { ...message };
+      delete copy.reveal;
+      return copy;
+    });
+
     const timer = setTimeout(() => {
       saveChatSession({
         id: activeSessionId,
         title,
-        messages,
+        messages: persistedMessages,
         updatedAt: Date.now(),
       }).then((sessions) => {
         setRecentSessions(sessions);
@@ -1548,6 +1558,7 @@ export function AssistantTab() {
           tools: reply.tools,
           sources: reply.sources,
           images: reply.images,
+          reveal: true,
         },
       ]);
       setLastModel(reply.model);
@@ -1678,6 +1689,17 @@ export function AssistantTab() {
   const removePendingAttachment = (index: number) => {
     setPendingAttachments((previous) => previous.filter((_, i) => i !== index));
   };
+
+  // Once a reply finishes revealing, clear its transient flag so remounting the
+  // bubble (e.g. scrolling far away and back) never replays the animation.
+  const clearReplyReveal = useCallback(() => {
+    setMessages((previous) => {
+      if (!previous.some((message) => message.reveal)) return previous;
+      return previous.map((message) =>
+        message.reveal ? { ...message, reveal: false } : message,
+      );
+    });
+  }, []);
 
   const lastMessage = messages[messages.length - 1];
   const canRetryLast =
@@ -1928,6 +1950,7 @@ export function AssistantTab() {
             onLivePress={() => router.push('/live')}
             onCopyMessage={copyMessage}
             onRetryLast={retryLastTurn}
+            onReplyRevealDone={clearReplyReveal}
             canRetryLast={canRetryLast}
             thinkingModel={thinkingModelName}
             thinkingStatus={toolStatus}
