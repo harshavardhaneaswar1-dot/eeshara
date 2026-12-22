@@ -24,7 +24,7 @@ export default function JamScreen() {
   const [feedback, setFeedback] = useState('');
 
   const createPreview = () => {
-    setFeedback('The Jam room screen is ready. Server connection is the next step.');
+    setFeedback('UI preview: room creation isn't connected to the server yet.');
   };
 
   const joinPreview = () => {
@@ -33,7 +33,7 @@ export default function JamScreen() {
       setFeedback('Enter the 6-character room code shared by your friend.');
       return;
     }
-    setFeedback('Room-code entry is ready. Live room joining will be connected next.');
+    setFeedback('UI preview: joining a live room will be connected to the server next.');
   };
 
   return (
@@ -63,7 +63,7 @@ export default function JamScreen() {
             </View>
             <View style={styles.livePill}>
               <View style={styles.liveDot} />
-              <Text style={styles.liveText}>BETA</Text>
+              <Text style={styles.liveText}>PREVIEW</Text>
             </View>
           </View>
 
