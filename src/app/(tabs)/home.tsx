@@ -74,6 +74,16 @@ export default function HomeRoute() {
               />
             </IconButton>
             <IconButton
+              label="Jam"
+              onPress={() => router.push('/jam')}
+              style={styles.iconButton}>
+              <SymbolView
+                name={{ ios: 'person.2.wave.2', android: 'groups', web: 'groups' }}
+                size={20}
+                tintColor={tc.text}
+              />
+            </IconButton>
+            <IconButton
               label="Settings"
               onPress={() => router.push('/settings')}
               style={styles.iconButton}>
