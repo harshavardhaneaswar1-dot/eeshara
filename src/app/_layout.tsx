@@ -65,6 +65,7 @@ const HIDDEN_BUBBLE_ROUTES = [
   '/player',
   '/lyrics',
   '/file-viewer',
+  '/jam',
 ] as const;
 
 /**
@@ -314,6 +315,7 @@ function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
                   <Stack.Screen name="file-viewer" options={sheetOptions()} />
                   {/* Pushes: hierarchy pages with platform back navigation */}
                   <Stack.Screen name="search" options={pushOptions()} />
+                  <Stack.Screen name="jam" options={pushOptions()} />
                   <Stack.Screen name="settings" options={pushOptions()} />
                   <Stack.Screen name="appearance" options={pushOptions()} />
                   <Stack.Screen name="stats" options={pushOptions()} />
