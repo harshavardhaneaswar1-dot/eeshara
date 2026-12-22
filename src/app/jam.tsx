@@ -124,7 +124,7 @@ export default function JamScreen() {
             <View style={styles.joinHeading}>
               <View style={styles.cardIconSecondary}>
                 <SymbolView
-                  name={{ ios: 'rectangle.and.person.and.arrow.right', android: 'login', web: 'login' }}
+                  name={{ ios: 'rectangle.portrait.and.arrow.right', android: 'login', web: 'login' }}
                   size={20}
                   tintColor={tc.accent}
                 />
