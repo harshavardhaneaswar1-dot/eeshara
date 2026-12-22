@@ -24,13 +24,13 @@ export default function JamScreen() {
   const [feedback, setFeedback] = useState('');
 
   const createPreview = () => {
-    setFeedback('UI preview: room creation isn't connected to the server yet.');
+    setFeedback("UI preview: room creation isn't connected to the server yet.");
   };
 
   const joinPreview = () => {
     const normalized = roomCode.trim().toUpperCase();
     if (normalized.length !== 6) {
-      setFeedback('Enter the 6-character room code shared by your friend.');
+      setFeedback("Enter the 6-character room code shared by your friend.");
       return;
     }
     setFeedback('UI preview: joining a live room will be connected to the server next.');
