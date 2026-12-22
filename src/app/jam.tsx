@@ -142,7 +142,7 @@ export default function JamScreen() {
                 setFeedback('');
               }}
               placeholder="E.G.  A7K2PQ"
-              placeholderTextColor={tc.textMuted}
+              placeholderTextColor={tc.textSecondary}
               autoCapitalize="characters"
               autoCorrect={false}
               maxLength={6}
