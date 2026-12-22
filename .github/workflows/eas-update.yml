@@ -2,7 +2,7 @@ name: EAS Update
 
 on:
   push:
-    branches: [master, nurse-page]
+    branches: [master, nurse-page, feature/eeshara-jam-mvp]
     paths:
       - 'src/**'
       - 'assets/**'
@@ -61,7 +61,7 @@ jobs:
       - name: Publish EAS Update
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          CHANNEL: ${{ github.event.inputs.channel || 'production' }}
+          CHANNEL: ${{ github.event.inputs.channel || (github.ref == 'refs/heads/feature/eeshara-jam-mvp' && 'preview' || 'production') }}
           UPDATE_MESSAGE: ${{ github.event.head_commit.message || 'Manual EAS Update' }}
         run: |
           npx eas-cli@latest update \
