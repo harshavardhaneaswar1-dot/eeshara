@@ -1,4 +1,4 @@
-diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
+﻿diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
 index 6c81fce..e899c00 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
@@ -26,7 +26,7 @@ index 6c81fce..e899c00 100644
          runOnMain {
            player.setSamplingEnabled(enabled)
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
-index fb2d0b5..60d1c23 100644
+index fb2d0b5..b1a1027 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
 @@ -72,6 +72,43 @@ class AudioPlayer(
@@ -73,6 +73,49 @@ index fb2d0b5..60d1c23 100644
    val currentOffsetFromLive: Double?
      get() {
        val offset = ref.currentLiveOffset
+@@ -82,6 +119,8 @@ class AudioPlayer(
+       }
+     }
+ 
++  private val soundEnhancer = BuiltInSoundEnhancer()
++
+   private var samplingEnabled = false
+   private var visualizer: Visualizer? = null
+   private val context by lazy {
+@@ -91,6 +130,15 @@ class AudioPlayer(
+ 
+   init {
+     installPlayerListeners()
++    // Built-in, always-on sound enhancement (Android only). ExoPlayer assigns the
++    // audio session id when its AudioTrack is first created and reports every later
++    // change here; the enhancer follows that id so the tuning survives track swaps.
++    ref.addListener(object : Player.Listener {
++      override fun onAudioSessionIdChanged(audioSessionId: Int) {
++        soundEnhancer.attachToSession(audioSessionId)
++      }
++    })
++    soundEnhancer.attachToSession(ref.audioSessionId)
+     source?.let {
+       setMediaSource(source)
+     }
+@@ -110,6 +158,9 @@ class AudioPlayer(
+   }
+ 
+   override fun onPlaybackStateUpdated(playbackState: Int, justFinished: Boolean) {
++    // Second chance for devices that only expose the session id once playback is
++    // preparing/ready; a no-op once attached to this session.
++    soundEnhancer.attachToSession(ref.audioSessionId)
+     val updateMap = mutableMapOf<String, Any?>(
+       "playbackState" to playbackStateToString(playbackState)
+     )
+@@ -258,6 +309,7 @@ class AudioPlayer(
+   }
+ 
+   override fun releasePlayer() {
++    soundEnhancer.release()
+     mediaSession.release()
+     if (isActiveForLockScreen) {
+       serviceConnection.playbackServiceBinder?.service?.unregisterPlayable()
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
 index b6b3b73..661a08b 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
@@ -102,6 +145,179 @@ index b6b3b73..661a08b 100644
  ) : Record
  
  enum class InterruptionMode(val value: String) : Enumerable {
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/BuiltInSoundEnhancer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/BuiltInSoundEnhancer.kt
+new file mode 100644
+index 0000000..6e4f49d
+--- /dev/null
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/BuiltInSoundEnhancer.kt
+@@ -0,0 +1,167 @@
++package expo.modules.audio
++
++import android.media.audiofx.AudioEffect
++import android.media.audiofx.BassBoost
++import android.media.audiofx.Equalizer
++import android.media.audiofx.LoudnessEnhancer
++import android.util.Log
++import kotlin.math.log10
++
++/**
++ * Always-on sound enhancement for Android music playback.
++ *
++ * There is deliberately no JS toggle or settings screen: the music player attaches
++ * this fixed tuning to its own audio session as soon as ExoPlayer creates one, and
++ * keeps it for the player's whole lifetime. Three system effects work together:
++ *
++ *  - [LoudnessEnhancer] lifts perceived loudness with built-in compression, so
++ *    peaks are limited instead of hard-clipping.
++ *  - [BassBoost] adds low-end weight the phone's small speakers can still move.
++ *  - [Equalizer] applies a gentle clarity curve: a little warmth below 200 Hz,
++ *    a small cut around 400 Hz where phone speakers sound boxy, then presence
++ *    around 2-5 kHz and a hint of air above 8 kHz.
++ *
++ * Audio effects are optional hardware/firmware features: an OEM can omit or reject
++ * any of them. Every attach is therefore best-effort and independent, so the player
++ * still works (just without that piece of the tuning) when a device refuses one.
++ * This class lives in the patched Android source of expo-audio, so it only exists
++ * in Android builds - iOS and web are untouched.
++ */
++internal class BuiltInSoundEnhancer {
++
++  private var sessionId = 0
++  private var loudness: LoudnessEnhancer? = null
++  private var bassBoost: BassBoost? = null
++  private var equalizer: Equalizer? = null
++
++  /**
++   * Attach the fixed tuning to [audioSessionId]. A non-positive id means the player
++   * has no audio session yet, so this is a no-op. Repeating the current session is
++   * also a no-op, so a device that refused one effect is not retried in a loop.
++   */
++  fun attachToSession(audioSessionId: Int) {
++    if (audioSessionId <= 0 || audioSessionId == sessionId) {
++      return
++    }
++    release()
++    sessionId = audioSessionId
++    attachLoudness(audioSessionId)
++    attachBassBoost(audioSessionId)
++    attachEqualizer(audioSessionId)
++  }
++
++  /** Detach every effect and let the audio framework free its resources. */
++  fun release() {
++    loudness?.let { runCatching { it.release() } }
++    bassBoost?.let { runCatching { it.release() } }
++    equalizer?.let { runCatching { it.release() } }
++    loudness = null
++    bassBoost = null
++    equalizer = null
++    sessionId = 0
++  }
++
++  private fun attachLoudness(audioSessionId: Int) {
++    try {
++      val effect = LoudnessEnhancer(audioSessionId)
++      effect.setTargetGain(LOUDNESS_GAIN_MB)
++      if (effect.setEnabled(true) == AudioEffect.SUCCESS) {
++        loudness = effect
++      } else {
++        runCatching { effect.release() }
++      }
++    } catch (error: Exception) {
++      Log.w(TAG, "LoudnessEnhancer unavailable: ${error.message}")
++    }
++  }
++
++  private fun attachBassBoost(audioSessionId: Int) {
++    try {
++      val effect = BassBoost(EFFECT_PRIORITY, audioSessionId)
++      if (effect.getStrengthSupported()) {
++        effect.setStrength(BASS_STRENGTH)
++      }
++      if (effect.setEnabled(true) == AudioEffect.SUCCESS) {
++        bassBoost = effect
++      } else {
++        runCatching { effect.release() }
++      }
++    } catch (error: Exception) {
++      Log.w(TAG, "BassBoost unavailable: ${error.message}")
++    }
++  }
++
++  private fun attachEqualizer(audioSessionId: Int) {
++    try {
++      val effect = Equalizer(EFFECT_PRIORITY, audioSessionId)
++      val range = effect.getBandLevelRange()
++      if (range.size < 2) {
++        runCatching { effect.release() }
++        return
++      }
++      val minLevel = range[0].toInt()
++      val maxLevel = range[1].toInt()
++      val bandCount = effect.getNumberOfBands().toInt()
++      for (band in 0 until bandCount) {
++        val bandIndex = band.toShort()
++        val centerHz = effect.getCenterFreq(bandIndex) / 1000.0
++        val targetMb = (targetGainDb(centerHz) * 100.0).toInt()
++        val clamped = targetMb.coerceIn(minLevel, maxLevel).toShort()
++        effect.setBandLevel(bandIndex, clamped)
++      }
++      if (effect.setEnabled(true) == AudioEffect.SUCCESS) {
++        equalizer = effect
++      } else {
++        runCatching { effect.release() }
++      }
++    } catch (error: Exception) {
++      Log.w(TAG, "Equalizer unavailable: ${error.message}")
++    }
++  }
++
++  /**
++   * Desired response in dB at [frequencyHz], interpolated linearly between control
++   * points on a log-frequency axis (the way EQ bands are actually spaced).
++   */
++  private fun targetGainDb(frequencyHz: Double): Double {
++    if (frequencyHz <= CURVE_FREQUENCIES_HZ.first()) {
++      return CURVE_GAINS_DB.first()
++    }
++    for (index in 1 until CURVE_FREQUENCIES_HZ.size) {
++      val upper = CURVE_FREQUENCIES_HZ[index]
++      if (frequencyHz <= upper) {
++        val lower = CURVE_FREQUENCIES_HZ[index - 1]
++        val position =
++          (log10(frequencyHz) - log10(lower)) / (log10(upper) - log10(lower))
++        val from = CURVE_GAINS_DB[index - 1]
++        val to = CURVE_GAINS_DB[index]
++        return from + position * (to - from)
++      }
++    }
++    return CURVE_GAINS_DB.last()
++  }
++
++  private companion object {
++    const val TAG = "EesharaSoundEnhancer"
++    const val EFFECT_PRIORITY = 0
++
++    /**
++     * Target loudness gain in millibels (3.5 dB). LoudnessEnhancer compresses
++     * peaks above full scale, so this is louder without hard clipping.
++     */
++    const val LOUDNESS_GAIN_MB = 600
++
++    /** BassBoost strength on its 0-1000 scale: present, but not rattle-heavy. */
++    const val BASS_STRENGTH: Short = 500
++
++    /**
++     * Phone-speaker curve. Small speakers cannot reproduce deep sub-bass, so the
++     * biggest lift sits where speech and melody live (2-5 kHz); the low end gets
++     * just enough warmth to feel fuller, and 400 Hz is trimmed where phone
++     * speakers turn boxy. Gains are gentle on purpose: they sit on top of
++     * LoudnessEnhancer and BassBoost, and Equalizer ranges vary by device.
++     */
++    val CURVE_FREQUENCIES_HZ = doubleArrayOf(60.0, 200.0, 400.0, 900.0, 2400.0, 4800.0, 10000.0)
+    val CURVE_GAINS_DB = doubleArrayOf(2.0, 0.5, -0.3, 0.5, 3.5, 2.5, 1.5)
++  }
++}
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 index 53c36f7..4019136 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt

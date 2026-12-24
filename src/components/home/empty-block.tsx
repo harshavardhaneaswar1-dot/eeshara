@@ -1,5 +1,5 @@
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { Button } from '@/components/ui';
 import { radius, spacing, type } from '@/constants/tokens';
@@ -14,6 +14,7 @@ type EmptyBlockProps = {
   actionLabel?: string;
   onAction?: () => void;
   tone?: 'neutral' | 'danger';
+  style?: StyleProp<ViewStyle>;
 };
 
 /**
@@ -21,12 +22,12 @@ type EmptyBlockProps = {
  * of guidance, and an optional real button. Used by Search, Library, and the
  * queue, so an empty screen always looks like the same product.
  */
-export function EmptyBlock({ icon, title, body, actionLabel, onAction, tone }: EmptyBlockProps) {
+export function EmptyBlock({ icon, title, body, actionLabel, onAction, tone, style }: EmptyBlockProps) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const danger = tone === 'danger';
   return (
-    <View style={[styles.wrap, danger && styles.wrapDanger]}>
+    <View style={[styles.wrap, danger && styles.wrapDanger, style]}>
       <View style={[styles.icon, danger && styles.iconDanger]}>
         <SymbolView
           name={icon}

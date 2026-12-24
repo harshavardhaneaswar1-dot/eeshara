@@ -5,7 +5,12 @@ export type TorrentFile = {
   size: number;
   selected: boolean;
   done: boolean;
+  /** Private copy inside Eeshara used for in-app playback. */
   exportedPath: string | null;
+  /** Shared-storage copy (content:// on Android 10+, file:// on Android 9), if published. */
+  publicUri: string | null;
+  /** Latest shared-storage publishing error; cleared after a successful retry. */
+  publishError: string | null;
 };
 
 export type TorrentState =
@@ -41,7 +46,7 @@ export type TorrentUpdateEvent = { tasks?: TorrentTask[] };
 export type NativeTorrentDownloaderModule = {
   startMagnet(magnet: string): Promise<TorrentTask>;
   publishMediaFile(sourceUri: string, displayName: string): Promise<string>;
-  publishAudioFile(sourceUri: string, displayName: string): Promise<string>;
+  deletePublishedMedia(uri: string): Promise<boolean>;
   list(): Promise<TorrentTask[]>;
   pause(id: string): Promise<boolean>;
   resume(id: string): Promise<boolean>;

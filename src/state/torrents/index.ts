@@ -9,13 +9,12 @@ export type {
 } from './types';
 export { isTorrentReady, torrentSupport } from './native';
 export { formatBytes, formatSpeed, isMagnetLink, torrentCategory } from './formatters';
-
-/** Copy a completed media file into Android's shared media collections. */
-export async function publishDownloadedMedia(sourceUri: string, displayName: string): Promise<string | null> {
-  const native = getNativeTorrentModule();
-  if (!native) return null;
-  return native.publishMediaFile(sourceUri, displayName);
-}
+export {
+  deleteSharedMedia,
+  ensureSharedStoragePermission,
+  needsLegacyStoragePermission,
+  publishToSharedStorage,
+} from '@/state/shared-storage';
 
 export async function startMagnet(magnet: string): Promise<TorrentTask> {
   const native = getNativeTorrentModule();

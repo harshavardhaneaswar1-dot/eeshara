@@ -8,6 +8,8 @@ export type TorrentNativeFile = {
   selected: boolean;
   done: boolean;
   exportedPath: string | null;
+  publicUri: string | null;
+  publishError: string | null;
 };
 
 export type TorrentNativeTask = {
@@ -33,6 +35,7 @@ export type TorrentNativeTask = {
 export type TorrentNativeApi = {
   startMagnet(magnet: string): Promise<TorrentNativeTask>;
   publishMediaFile(sourceUri: string, displayName: string): Promise<string>;
+  deletePublishedMedia(uri: string): Promise<boolean>;
   list(): Promise<TorrentNativeTask[]>;
   pause(id: string): Promise<boolean>;
   resume(id: string): Promise<boolean>;

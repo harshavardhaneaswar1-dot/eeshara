@@ -49,6 +49,11 @@ class TorrentDownloaderModule : Module() {
       fileStorage.publishMediaFile(File(android.net.Uri.parse(sourcePath).path ?: sourcePath), displayName)
     }
 
+    AsyncFunction("deletePublishedMedia") { uri: String ->
+      fileStorage.deletePublishedUri(uri)
+      true
+    }
+
     AsyncFunction("list") {
       ensureSession()
       tasks.values.map { it.toMap() }.sortedByDescending { (it["addedAt"] as? Number)?.toLong() ?: 0L }
@@ -334,7 +339,9 @@ class TorrentDownloaderModule : Module() {
           task.totalWanted = status.totalWanted()
           changed = true
         }
-        if (state == "downloading" || state == "finished") fileStorage.exportAll(task, handle)
+        if (state == "downloading" || state == "finished") {
+          if (fileStorage.exportAll(task, handle)) changed = true
+        }
       } catch (error: Throwable) {
         recordDiagnostic("tick.failure", "task=${task.id}; ${error.javaClass.simpleName}: ${error.message}")
         Log.e("EesharaTorrent", "Torrent status update failed for ${task.id}", error)
@@ -354,7 +361,14 @@ class TorrentDownloaderModule : Module() {
         try { f.selected = handle.filePriority(f.index) != Priority.IGNORE } catch (_: Throwable) {}
       }
     }
-    return task.files.map { it.toMap(task.fileExports[it.index], fileStorage.isFileDone(task, it)) }
+    return task.files.map {
+      it.toMap(
+        exportedPath = task.fileExports[it.index],
+        publicUri = task.filePublicUris[it.index],
+        publishError = task.filePublishErrors[it.index],
+        done = fileStorage.isFileDone(task, it),
+      )
+    }
   }
 
   @Synchronized
@@ -450,11 +464,9 @@ class TorrentDownloaderModule : Module() {
       recordDiagnostic("remove.staging.cleanup.failure", "task=${id}; ${error.javaClass.simpleName}: ${error.message}")
     }
     if (deleteFiles) {
-      // Completed files are separate private copies and are deleted only on explicit confirmation.
-      for (file in task.files) {
-        val path = task.fileExports[file.index] ?: continue
-        fileStorage.deleteExportedPath(path)
-      }
+      // Completed files have a private copy and a shared copy; delete both on explicit confirmation.
+      for (path in task.fileExports.values) fileStorage.deleteExportedPath(path)
+      for (uri in task.filePublicUris.values) fileStorage.deletePublishedUri(uri)
     }
     emitSnapshot(force = true)
   }
@@ -480,7 +492,13 @@ class TorrentDownloaderModule : Module() {
   private fun emitSnapshot(force: Boolean = false) {
     val payload = tasks.values.map { it.toMap() }.sortedByDescending { (it["addedAt"] as? Number)?.toLong() ?: 0L }
     val sig = payload.joinToString("|") { t ->
-      "${t["id"]}:${t["state"]}:${t["progress"]}:${t["downloadRate"]}:${t["peers"]}:${t["name"]}:${t["error"]}"
+      val files = (t["files"] as? List<*>)?.joinToString(",") { file ->
+        val map = file as? Map<*, *>
+        val exported = map?.get("exportedPath") != null
+        val shared = map?.get("publicUri") != null
+        "${map?.get("index")}:$exported:$shared:${map?.get("publishError") ?: ""}"
+      }
+      "${t["id"]}:${t["state"]}:${t["progress"]}:${t["downloadRate"]}:${t["peers"]}:${t["name"]}:${t["error"]}:$files"
     }
     if (!force && sig == lastSnapshot) return
     lastSnapshot = sig

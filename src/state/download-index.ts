@@ -14,6 +14,16 @@ export type DownloadEntry = {
   localUri: string;
   downloadedAt: number;
   size: number | null;
+  /** Shared-storage copy (content:// on Android 10+, file:// on Android 9), if published. */
+  publicUri?: string | null;
+  /** Latest shared-storage publishing error; cleared after a successful retry. */
+  publishError?: string | null;
+  /**
+   * `music` downloads are copied to shared Music by DownloadsProvider.
+   * `torrent` files are published by the torrent module and link to that copy.
+   * Older entries omit this field and are classified by their folder path.
+   */
+  origin?: 'music' | 'torrent';
 };
 
 export function safeDownloadFilename(trackId: string): string {
@@ -46,7 +56,10 @@ function isEntry(value: unknown): value is DownloadEntry {
   return (
     isTrack(e.track) &&
     typeof e.localUri === 'string' &&
-    typeof e.downloadedAt === 'number'
+    typeof e.downloadedAt === 'number' &&
+    (e.publicUri === undefined || e.publicUri === null || typeof e.publicUri === 'string') &&
+    (e.publishError === undefined || e.publishError === null || typeof e.publishError === 'string') &&
+    (e.origin === undefined || e.origin === 'music' || e.origin === 'torrent')
   );
 }
 

@@ -10,7 +10,12 @@ data class FileState(
   val size: Long,
   var selected: Boolean = true,
 ) {
-  fun toMap(exportedPath: String?, done: Boolean): Map<String, Any?> {
+  fun toMap(
+    exportedPath: String?,
+    publicUri: String?,
+    publishError: String?,
+    done: Boolean,
+  ): Map<String, Any?> {
     return mapOf(
       "index" to index,
       "name" to name,
@@ -19,6 +24,8 @@ data class FileState(
       "selected" to selected,
       "done" to done,
       "exportedPath" to exportedPath,
+      "publicUri" to publicUri,
+      "publishError" to publishError,
     )
   }
 }
@@ -40,10 +47,23 @@ data class TaskState(
   @Volatile var handle: TorrentHandle? = null,
   var files: List<FileState> = emptyList(),
   val fileExports: MutableMap<Int, String> = ConcurrentHashMap(),
+  val filePublicUris: MutableMap<Int, String> = ConcurrentHashMap(),
+  val filePublishErrors: MutableMap<Int, String> = ConcurrentHashMap(),
+  val filePublishAttempts: MutableMap<Int, Int> = ConcurrentHashMap(),
+  val filePublishRetryAt: MutableMap<Int, Long> = ConcurrentHashMap(),
 ) {
   fun toMap(): Map<String, Any?> {
     val exported = fileExports.toMap()
-    val fileMaps = files.map { it.toMap(exported[it.index], exported[it.index] != null) }
+    val publicUris = filePublicUris.toMap()
+    val publishErrors = filePublishErrors.toMap()
+    val fileMaps = files.map {
+      it.toMap(
+        exportedPath = exported[it.index],
+        publicUri = publicUris[it.index],
+        publishError = publishErrors[it.index],
+        done = exported[it.index] != null,
+      )
+    }
     val doneCount = files.count { exported[it.index] != null }
     return mapOf(
       "id" to id,

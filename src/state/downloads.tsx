@@ -10,6 +10,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { Platform } from 'react-native';
 
 import { resolveStreamUrl } from '@/api/stream';
 import type { Track } from '@/api/types';
@@ -22,9 +23,14 @@ import {
 } from '@/state/download-index';
 import { registerReset } from '@/state/reset';
 import { recordError } from '@/state/diagnostics';
-import { publishDownloadedMedia } from '@/state/torrents';
+import { deleteSharedMedia, publishToSharedStorage } from '@/state/shared-storage';
 
 export type DownloadStatus = 'none' | 'downloading' | 'done' | 'error';
+
+export type DownloadPublishIssue = {
+  track: Track;
+  error: string | null;
+};
 
 /** Sensible cap: 100 offline tracks (each ~3–10 MB → tens of MB on disk). */
 const MAX_DOWNLOADS = 100;
@@ -47,8 +53,17 @@ type DownloadsContextValue = {
   downloadedTracks: Track[];
   /** Local file URI for a downloaded track, or null. Extra for playback UI. */
   localUri: (id: string) => string | null;
+  /** Downloaded songs that still need their shared-storage copy, with the latest error. */
+  unsharedDownloads: DownloadPublishIssue[];
+  /** Retry copying one or all songs to shared storage immediately. */
+  retryDownloadPublishing: (trackId?: string) => void;
   /** Register a completed file already stored in the app's private directory. */
-  addLocalDownload: (track: Track, localUri: string, size?: number | null) => void;
+  addLocalDownload: (
+    track: Track,
+    localUri: string,
+    size?: number | null,
+    publicUri?: string | null,
+  ) => void;
 };
 
 const DownloadsContext = createContext<DownloadsContextValue | null>(null);
@@ -90,6 +105,32 @@ function deleteFileForTrack(trackId: string): void {
   }
 }
 
+function entryNeedsSharedCopy(entry: DownloadEntry): boolean {
+  if (Platform.OS !== 'android') return false;
+  if (entry.publicUri) return false;
+  if (entry.origin === 'torrent') return false;
+  if (entry.origin === 'music') return true;
+  // Entries saved before `origin` existed: torrent copies live under .../downloads/torrents/.
+  return !/[\\/]torrents[\\/]/.test(entry.localUri);
+}
+
+function deleteEntryFiles(entry: DownloadEntry): void {
+  try {
+    const file = new File(entry.localUri);
+    if (file.exists) file.delete();
+  } catch {
+    // File cleanup is best-effort; the index row is still removed.
+  }
+  if (entry.publicUri) {
+    void deleteSharedMedia(entry.publicUri).catch(() => {});
+  }
+}
+
+function publishErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return 'Could not copy this song to shared Music storage.';
+}
+
 export function DownloadsProvider({ children }: { children: ReactNode }) {
   const [entries, setEntries] = useState<DownloadEntry[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -103,6 +144,79 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     entriesRef.current = entries;
   }, [entries]);
+  const publishingIds = useRef(new Set<string>());
+  const publishAttempts = useRef(new Map<string, number>());
+  const publishTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const attemptPublishRef = useRef<(trackId: string) => Promise<boolean>>(async () => false);
+
+  const updateEntry = useCallback(
+    (trackId: string, updater: (entry: DownloadEntry) => DownloadEntry) => {
+      let changed = false;
+      const next = entriesRef.current.map((entry) => {
+        if (entry.track.id !== trackId) return entry;
+        const updated = updater(entry);
+        if (updated !== entry) changed = true;
+        return updated;
+      });
+      if (!changed) return;
+      entriesRef.current = next;
+      setEntries(next);
+    },
+    [],
+  );
+
+  const attemptPublish = useCallback(
+    async (trackId: string): Promise<boolean> => {
+      if (Platform.OS !== 'android') return false;
+      const entry = entriesRef.current.find((item) => item.track.id === trackId);
+      if (!entry) return false;
+      if (entry.publicUri) {
+        publishAttempts.current.delete(trackId);
+        return true;
+      }
+      if (entry.origin === 'torrent') return false;
+      if (publishingIds.current.has(trackId)) return false;
+
+      publishingIds.current.add(trackId);
+      try {
+        const displayName = `${entry.track.artist} - ${entry.track.title}.m4a`;
+        const publicUri = await publishToSharedStorage(entry.localUri, displayName);
+        if (!publicUri) return false;
+        if (!entriesRef.current.some((item) => item.track.id === trackId)) {
+          // The download was removed while its shared copy was being written.
+          void deleteSharedMedia(publicUri).catch(() => {});
+          return false;
+        }
+        publishAttempts.current.delete(trackId);
+        updateEntry(trackId, (current) => ({ ...current, publicUri, publishError: null }));
+        return true;
+      } catch (error) {
+        const message = publishErrorMessage(error);
+        void recordError('Publish downloaded media', error, 'warning', 'storage');
+        updateEntry(trackId, (current) => ({ ...current, publishError: message }));
+        if (!publishTimers.current.has(trackId)) {
+          const attempts = (publishAttempts.current.get(trackId) ?? 0) + 1;
+          publishAttempts.current.set(trackId, attempts);
+          const delay = Math.min(60_000, 2_000 * 2 ** Math.min(attempts - 1, 5));
+          const timer = setTimeout(() => {
+            publishTimers.current.delete(trackId);
+            const current = entriesRef.current.find((item) => item.track.id === trackId);
+            if (!current || current.publicUri || current.origin === 'torrent') return;
+            void attemptPublishRef.current(trackId);
+          }, delay);
+          publishTimers.current.set(trackId, timer);
+        }
+        return false;
+      } finally {
+        publishingIds.current.delete(trackId);
+      }
+    },
+    [updateEntry],
+  );
+
+  useEffect(() => {
+    attemptPublishRef.current = attemptPublish;
+  }, [attemptPublish]);
 
   // Hydrate the index, dropping rows whose files are gone so a track whose
   // audio was deleted (OS purge, reset) never reports a phantom `done`.
@@ -146,6 +260,27 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     });
   }, [entries, loaded]);
 
+  // Copy songs downloaded before shared publishing (or whose earlier copy failed)
+  // into shared Music storage once the index is loaded.
+  useEffect(() => {
+    if (!loaded || Platform.OS !== 'android') return;
+    for (const entry of entries) {
+      if (!entryNeedsSharedCopy(entry)) continue;
+      const id = entry.track.id;
+      if (publishingIds.current.has(id) || publishTimers.current.has(id)) continue;
+      void attemptPublish(id);
+    }
+  }, [entries, loaded, attemptPublish]);
+
+  // Cancel pending shared-copy retries when the provider unmounts.
+  useEffect(() => {
+    const timers = publishTimers.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
   // Abort in-flight downloads on unmount (fast refresh / tree teardown).
   useEffect(() => {
     const pending = controllers.current;
@@ -177,6 +312,13 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
             // abort is best-effort
           }
         }
+        for (const entry of entriesRef.current) {
+          if (entry.publicUri) void deleteSharedMedia(entry.publicUri).catch(() => {});
+        }
+        for (const timer of publishTimers.current.values()) clearTimeout(timer);
+        publishTimers.current.clear();
+        publishingIds.current.clear();
+        publishAttempts.current.clear();
         controllers.current.clear();
         lastEmitted.current = {};
         entriesRef.current = [];
@@ -191,15 +333,14 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
 
   const removeDownload = useCallback((trackId: string) => {
     const existing = entriesRef.current.find((entry) => entry.track.id === trackId);
-    if (existing) {
-      try {
-        const file = new File(existing.localUri);
-        if (file.exists) file.delete();
-      } catch {
-        // File cleanup is best-effort; the index row is still removed.
-      }
-    }
+    if (existing) deleteEntryFiles(existing);
     deleteFileForTrack(trackId);
+    const timer = publishTimers.current.get(trackId);
+    if (timer) {
+      clearTimeout(timer);
+      publishTimers.current.delete(trackId);
+    }
+    publishAttempts.current.delete(trackId);
     // Sync the ref source of truth immediately: the effect mirror lags a
     // render, so a rapid remove→re-download would otherwise see stale rows.
     const nextEntries = entriesRef.current.filter((entry) => entry.track.id !== trackId);
@@ -273,26 +414,33 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         });
         if (controller.signal.aborted) return false;
 
-        try {
-          await publishDownloadedMedia(file.uri, `${track.artist} - ${track.title}.m4a`);
-        } catch (error) {
-          // Keep the private offline copy playable even if shared publishing fails.
-          void recordError('Publish downloaded media', error, 'warning', 'storage');
-        }
-
         const size = typeof file.size === 'number' && file.size > 0 ? file.size : null;
         const entry: DownloadEntry = {
           track,
           localUri: file.uri,
           downloadedAt: Date.now(),
           size,
+          publicUri: null,
+          publishError: null,
+          origin: 'music',
         };
         const previous = entriesRef.current.filter((item) => item.track.id !== id);
         const next = [entry, ...previous].slice(0, MAX_DOWNLOADS);
         const evicted = previous.slice(Math.max(MAX_DOWNLOADS - 1, 0));
-        for (const item of evicted) deleteFileForTrack(item.track.id);
+        for (const item of evicted) {
+          const timer = publishTimers.current.get(item.track.id);
+          if (timer) {
+            clearTimeout(timer);
+            publishTimers.current.delete(item.track.id);
+          }
+          publishAttempts.current.delete(item.track.id);
+          deleteEntryFiles(item);
+        }
         entriesRef.current = next;
         setEntries(next);
+        // Publish in the background: the song is already playable offline, and
+        // failures stay visible on the entry with automatic retries.
+        void attemptPublish(id);
         return true;
       } catch (error) {
         if (controller.signal.aborted) {
@@ -326,7 +474,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         });
       }
     })();
-  }, []);
+  }, [attemptPublish]);
 
   const toggleDownload = useCallback(
     (track: Track) => {
@@ -407,30 +555,84 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     [runDownload],
   );
 
-  const addLocalDownload = useCallback((track: Track, localUri: string, size: number | null = null) => {
-    const existing = entriesRef.current.find((entry) => entry.track.id === track.id);
-    if (existing) {
-      if (existing.localUri === localUri && existing.size === size) return;
-      const updated = { ...existing, track, localUri, size };
-      const next = [updated, ...entriesRef.current.filter((entry) => entry.track.id !== track.id)];
+  const addLocalDownload = useCallback(
+    (
+      track: Track,
+      localUri: string,
+      size: number | null = null,
+      publicUri: string | null = null,
+    ) => {
+      const existing = entriesRef.current.find((entry) => entry.track.id === track.id);
+      if (existing) {
+        const nextPublicUri = publicUri ?? existing.publicUri ?? null;
+        if (
+          existing.localUri === localUri &&
+          existing.size === size &&
+          existing.origin === 'torrent' &&
+          (existing.publicUri ?? null) === nextPublicUri &&
+          !existing.publishError
+        ) {
+          return;
+        }
+        const updated: DownloadEntry = {
+          ...existing,
+          track,
+          localUri,
+          size,
+          origin: 'torrent',
+          publicUri: nextPublicUri,
+          publishError: null,
+        };
+        const next = [updated, ...entriesRef.current.filter((entry) => entry.track.id !== track.id)];
+        entriesRef.current = next;
+        setEntries(next);
+        return;
+      }
+      const entry: DownloadEntry = {
+        track,
+        localUri,
+        downloadedAt: Date.now(),
+        size,
+        origin: 'torrent',
+        publicUri,
+        publishError: null,
+      };
+      const next = [entry, ...entriesRef.current].slice(0, MAX_DOWNLOADS);
+      const retained = new Set(next.map((item) => item.track.id));
+      for (const item of entriesRef.current) {
+        if (retained.has(item.track.id)) continue;
+        const timer = publishTimers.current.get(item.track.id);
+        if (timer) {
+          clearTimeout(timer);
+          publishTimers.current.delete(item.track.id);
+        }
+        publishAttempts.current.delete(item.track.id);
+        deleteEntryFiles(item);
+      }
       entriesRef.current = next;
       setEntries(next);
-      return;
-    }
-    const next = [{ track, localUri, downloadedAt: Date.now(), size }, ...entriesRef.current].slice(0, MAX_DOWNLOADS);
-    const retained = new Set(next.map((entry) => entry.track.id));
-    for (const entry of entriesRef.current) {
-      if (retained.has(entry.track.id)) continue;
-      try {
-        const file = new File(entry.localUri);
-        if (file.exists) file.delete();
-      } catch {
-        // Eviction cleanup is best-effort.
+    },
+    [],
+  );
+
+  const retryDownloadPublishing = useCallback(
+    (trackId?: string) => {
+      const targets = entriesRef.current.filter(
+        (entry) => entryNeedsSharedCopy(entry) && (trackId ? entry.track.id === trackId : true),
+      );
+      for (const entry of targets) {
+        const id = entry.track.id;
+        const timer = publishTimers.current.get(id);
+        if (timer) {
+          clearTimeout(timer);
+          publishTimers.current.delete(id);
+        }
+        publishAttempts.current.delete(id);
+        void attemptPublish(id);
       }
-    }
-    entriesRef.current = next;
-    setEntries(next);
-  }, []);
+    },
+    [attemptPublish],
+  );
 
   const status = useCallback(
     (id: string): DownloadStatus => {
@@ -457,6 +659,13 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   );
 
   const downloadedTracks = useMemo(() => entries.map((entry) => entry.track), [entries]);
+  const unsharedDownloads = useMemo(
+    () =>
+      entries
+        .filter(entryNeedsSharedCopy)
+        .map((entry) => ({ track: entry.track, error: entry.publishError ?? null })),
+    [entries],
+  );
   // `setEntries` and the `finally` cleanup are separate state updates; filter
   // here so a just-finished track can never render as both active and stored.
   const activeTracks = useMemo(() => {
@@ -472,6 +681,8 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     activeTracks,
     downloadedTracks,
     localUri,
+    unsharedDownloads,
+    retryDownloadPublishing,
     addLocalDownload,
   };
   const shelfValue = useMemo<DownloadsShelfValue>(
