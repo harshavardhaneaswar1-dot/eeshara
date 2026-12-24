@@ -27,6 +27,8 @@ import {
   isMagnetLink,
   isTorrentReady,
   listTorrents,
+  pauseTorrent,
+  removeTorrent,
   resumeTorrent,
   setTorrentFilePriorities,
   startMagnet,
@@ -38,6 +40,7 @@ import {
 } from '@/state/torrents';
 import {
   getStoredTorrentFiles,
+  removeStoredTorrentFile,
   saveStoredTorrentFile,
   type StoredTorrentFile,
 } from '@/state/torrents/stored-files';
@@ -164,13 +167,15 @@ export default function DownloadsRoute() {
   const c = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const support = torrentSupport();
-  const { activeTracks, downloadedTracks, progress, addLocalDownload } = useDownloads();
+  const { activeTracks, downloadedTracks, progress, addLocalDownload, toggleDownload } =
+    useDownloads();
   const player = usePlayerActions();
   const [magnet, setMagnet] = useState('');
   const [busy, setBusy] = useState(false);
   const [pendingTask, setPendingTask] = useState<TorrentTask | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<Record<number, boolean>>({});
   const [nextBusy, setNextBusy] = useState(false);
+  const [taskActionId, setTaskActionId] = useState<string | null>(null);
   const [tasks, setTasks] = useState<TorrentTask[]>([]);
   const [storedFiles, setStoredFiles] = useState<StoredTorrentFile[]>([]);
   const storedSignaturesRef = useRef(new Map<string, string>());
@@ -426,6 +431,92 @@ export default function DownloadsRoute() {
     });
   }, []);
 
+  const onToggleTorrentPause = useCallback(async (task: TorrentTask) => {
+    setTaskActionId(task.id);
+    try {
+      if (task.state === 'paused') await resumeTorrent(task.id);
+      else await pauseTorrent(task.id);
+      const list = await listTorrents();
+      setTasks(list);
+      setPendingTask((previous) => {
+        if (!previous) return previous;
+        return list.find((item) => item.id === previous.id) ?? previous;
+      });
+    } catch (e) {
+      void recordError('Torrent pause or resume', e, 'error', 'torrent');
+      const msg = e instanceof Error ? e.message : 'Could not update download.';
+      Alert.alert('Download', msg);
+    } finally {
+      setTaskActionId(null);
+    }
+  }, []);
+
+  const cancelTorrentTask = useCallback(
+    async (task: TorrentTask, deleteFiles: boolean) => {
+      setTaskActionId(task.id);
+      try {
+        await removeTorrent(task.id, deleteFiles);
+        if (deleteFiles) {
+          const storedForTask = storedFiles.filter((file) => file.taskId === task.id);
+          const storedIds = new Set<string>(storedForTask.map((file) => file.id));
+          const audioTracks = new Map<string, Track>();
+          for (const file of task.files) {
+            if (!file.exportedPath) continue;
+            storedIds.add(`${task.id}-${file.index}`);
+            if (!AUDIO_FILE_RE.test(file.name)) continue;
+            const track = makeTorrentTrack(task, file);
+            audioTracks.set(track.id, track);
+          }
+          for (const file of storedForTask) {
+            if (!AUDIO_FILE_RE.test(file.name)) continue;
+            const track = makeStoredTorrentTrack(file);
+            if (!audioTracks.has(track.id)) audioTracks.set(track.id, track);
+          }
+          const downloadedIds = new Set(downloadedTracks.map((track) => track.id));
+          for (const track of audioTracks.values()) {
+            if (downloadedIds.has(track.id)) toggleDownload(track);
+          }
+          for (const id of storedIds) {
+            storedSignaturesRef.current.delete(id);
+            void removeStoredTorrentFile(id).catch((error) => {
+              void recordError('Remove torrent file index', error, 'error', 'torrent');
+            });
+          }
+          setStoredFiles((previous) => previous.filter((item) => item.taskId !== task.id));
+        }
+        setTasks((previous) => previous.filter((item) => item.id !== task.id));
+        setPendingTask((previous) => (previous?.id === task.id ? null : previous));
+      } catch (e) {
+        void recordError('Torrent remove', e, 'error', 'torrent');
+        const msg = e instanceof Error ? e.message : 'Could not cancel download.';
+        Alert.alert('Download', msg);
+      } finally {
+        setTaskActionId(null);
+      }
+    },
+    [downloadedTracks, storedFiles, toggleDownload],
+  );
+
+  const onCancelTorrent = useCallback(
+    (task: TorrentTask) => {
+      const name = task.name || 'this download';
+      Alert.alert('Cancel download?', `Do you want to stop "${name}"?`, [
+        { text: 'Keep downloading', style: 'cancel' },
+        {
+          text: 'Cancel download',
+          style: 'destructive',
+          onPress: () => void cancelTorrentTask(task, false),
+        },
+        {
+          text: 'Delete files too',
+          style: 'destructive',
+          onPress: () => void cancelTorrentTask(task, true),
+        },
+      ]);
+    },
+    [cancelTorrentTask],
+  );
+
   const activeTorrentTasks = useMemo(
     () => tasks.filter((task) => task.state !== 'finished'),
     [tasks],
@@ -583,28 +674,72 @@ export default function DownloadsRoute() {
                       <Text style={[styles.downloadStatus, styles.downloadStatusActive]}>
                         {pct >= 0 ? `${Math.round(pct * 100)}%` : 'Downloading'}
                       </Text>
+                      <PressableScale
+                        onPress={() => toggleDownload(track)}
+                        hitSlop={8}
+                        style={styles.taskActionBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Cancel download ${track.title}`}>
+                        <SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }} size={18} tintColor={c.textSecondary} />
+                      </PressableScale>
                     </View>
                   );
                 })}
-                {activeTorrentTasks.map((task) => (
-                  <View key={`torrent-active-${task.id}`} style={styles.downloadRow}>
-                    <View style={styles.downloadIcon}>
-                      <SymbolView name={{ ios: 'arrow.down.circle', android: 'download', web: 'download' }} size={16} tintColor={c.accent} />
+                {activeTorrentTasks.map((task) => {
+                  const actionBusy = taskActionId === task.id;
+                  const paused = task.state === 'paused';
+                  return (
+                    <View key={`torrent-active-${task.id}`} style={styles.downloadRow}>
+                      <View style={styles.downloadIcon}>
+                        <SymbolView name={{ ios: 'arrow.down.circle', android: 'download', web: 'download' }} size={16} tintColor={c.accent} />
+                      </View>
+                      <View style={styles.downloadText}>
+                        <Text style={styles.downloadTitle} numberOfLines={1}>{task.name || 'Torrent'}</Text>
+                        <Text style={styles.downloadMeta} numberOfLines={1}>{torrentTaskMeta(task)}</Text>
+                      </View>
+                      <Text
+                        style={[
+                          styles.downloadStatus,
+                          task.state === 'error' ? styles.downloadStatusError : styles.downloadStatusActive,
+                        ]}
+                        numberOfLines={1}>
+                        {torrentTaskStatus(task)}
+                      </Text>
+                      <View style={styles.taskActions}>
+                        {task.state !== 'error' ? (
+                          <PressableScale
+                            onPress={() => void onToggleTorrentPause(task)}
+                            disabled={actionBusy}
+                            hitSlop={6}
+                            style={[styles.taskActionBtn, actionBusy && styles.btnDisabled]}
+                            accessibilityRole="button"
+                            accessibilityLabel={
+                              paused
+                                ? `Resume ${task.name || 'download'}`
+                                : `Pause ${task.name || 'download'}`
+                            }>
+                            <SymbolView
+                              name={paused
+                                ? { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }
+                                : { ios: 'pause.fill', android: 'pause', web: 'pause' }}
+                              size={18}
+                              tintColor={c.text}
+                            />
+                          </PressableScale>
+                        ) : null}
+                        <PressableScale
+                          onPress={() => onCancelTorrent(task)}
+                          disabled={actionBusy}
+                          hitSlop={6}
+                          style={[styles.taskActionBtn, actionBusy && styles.btnDisabled]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Cancel ${task.name || 'download'}`}>
+                          <SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }} size={18} tintColor={c.textSecondary} />
+                        </PressableScale>
+                      </View>
                     </View>
-                    <View style={styles.downloadText}>
-                      <Text style={styles.downloadTitle} numberOfLines={1}>{task.name || 'Torrent'}</Text>
-                      <Text style={styles.downloadMeta} numberOfLines={1}>{torrentTaskMeta(task)}</Text>
-                    </View>
-                    <Text
-                      style={[
-                        styles.downloadStatus,
-                        task.state === 'error' ? styles.downloadStatusError : styles.downloadStatusActive,
-                      ]}
-                      numberOfLines={1}>
-                      {torrentTaskStatus(task)}
-                    </Text>
-                  </View>
-                ))}
+                  );
+                })}
                 {downloadedTracks.map((track, index) => (
                   <PressableScale
                     key={`done-${track.id}`}
@@ -870,5 +1005,17 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   downloadStatusError: {
     color: c.danger,
+  },
+  taskActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xxs,
+  },
+  taskActionBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
