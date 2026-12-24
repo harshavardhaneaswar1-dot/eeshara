@@ -9,11 +9,15 @@ let writeQueue: Promise<void> = Promise.resolve();
 export type StoredTorrentFile = {
   id: string;
   taskId: string;
+  /** Torrent name, used as the album label on restored audio rows. */
+  taskName?: string;
   name: string;
   uri: string;
   size: number;
   category: string;
   downloadedAt: number;
+  /** Shared-storage copy (content:// on Android 10+, file:// on Android 9), if published. */
+  publicUri?: string | null;
 };
 
 function isStoredTorrentFile(value: unknown): value is StoredTorrentFile {
@@ -26,7 +30,9 @@ function isStoredTorrentFile(value: unknown): value is StoredTorrentFile {
     typeof file.uri === 'string' &&
     typeof file.size === 'number' &&
     typeof file.category === 'string' &&
-    typeof file.downloadedAt === 'number'
+    typeof file.downloadedAt === 'number' &&
+    (file.taskName === undefined || typeof file.taskName === 'string') &&
+    (file.publicUri === undefined || file.publicUri === null || typeof file.publicUri === 'string')
   );
 }
 
@@ -54,8 +60,24 @@ export async function saveStoredTorrentFile(file: StoredTorrentFile): Promise<vo
   const operation = writeQueue.then(async () => {
     const current = await getStoredTorrentFiles();
     const existing = current.find((entry) => entry.id === file.id);
-    if (existing && existing.uri === file.uri && existing.size === file.size) return;
-    const next = [file, ...current.filter((entry) => entry.id !== file.id)].slice(0, MAX_STORED_FILES);
+    const nextFile: StoredTorrentFile = {
+      ...file,
+      downloadedAt: existing?.downloadedAt ?? file.downloadedAt,
+      taskName: file.taskName ?? existing?.taskName,
+      publicUri: file.publicUri !== undefined ? file.publicUri : existing?.publicUri ?? null,
+    };
+    if (
+      existing &&
+      existing.uri === nextFile.uri &&
+      existing.size === nextFile.size &&
+      existing.name === nextFile.name &&
+      existing.category === nextFile.category &&
+      (existing.taskName ?? null) === (nextFile.taskName ?? null) &&
+      (existing.publicUri ?? null) === (nextFile.publicUri ?? null)
+    ) {
+      return;
+    }
+    const next = [nextFile, ...current.filter((entry) => entry.id !== file.id)].slice(0, MAX_STORED_FILES);
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   });
   writeQueue = operation.catch(() => {});

@@ -1,6 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
+import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -11,12 +12,14 @@ import {
   View,
 } from 'react-native';
 
+import type { Track } from '@/api/types';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { PressableScale } from '@/components/pressable-scale';
 import { TabScreen } from '@/components/tabs/tab-screen';
 import { control, layout, opacity, radius, spacing, type } from '@/constants/tokens';
 import { recordError } from '@/state/diagnostics';
 import { useDownloads } from '@/state/downloads';
+import { usePlayerActions } from '@/state/player';
 import { ensureSharedStoragePermission, needsLegacyStoragePermission } from '@/state/shared-storage';
 import {
   formatBytes,
@@ -30,9 +33,17 @@ import {
   subscribeTorrentUpdates,
   torrentCategory,
   torrentSupport,
+  type TorrentFile,
   type TorrentTask,
 } from '@/state/torrents';
+import {
+  getStoredTorrentFiles,
+  saveStoredTorrentFile,
+  type StoredTorrentFile,
+} from '@/state/torrents/stored-files';
 import { useThemedColors, useThemedStyles, type ThemeColors } from '@/theme';
+
+const AUDIO_FILE_RE = /\.(mp3|m4a|flac|wav|ogg|aac|opus|wma|aiff)$/i;
 
 function categoryLabel(name: string): string {
   switch (torrentCategory(name)) {
@@ -47,16 +58,122 @@ function categoryLabel(name: string): string {
   }
 }
 
+function toLocalFileUri(path: string): string {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return path;
+  const normalized = path.replace(/\\/g, '/');
+  return `file://${normalized.startsWith('/') ? '' : '/'}${normalized}`;
+}
+
+function makeTorrentTrack(task: TorrentTask, file: TorrentFile): Track {
+  const id = `torrent-${task.id}-${file.index}`;
+  return {
+    id,
+    title: file.name.replace(/\.[^.]+$/, '') || file.name,
+    artist: 'Torrent download',
+    album: task.name || 'Torrent download',
+    artwork: '',
+    duration: 0,
+    source: 'youtube',
+    videoId: `local-${id}`,
+  };
+}
+
+function makeStoredTorrentTrack(file: StoredTorrentFile): Track {
+  const id = `torrent-${file.id}`;
+  return {
+    id,
+    title: file.name.replace(/\.[^.]+$/, '') || file.name,
+    artist: 'Torrent download',
+    album: file.taskName || 'Torrent download',
+    artwork: '',
+    duration: 0,
+    source: 'youtube',
+    videoId: `local-${id}`,
+  };
+}
+
+function guessMime(name: string): string {
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  const map: Record<string, string> = {
+    mp4: 'video/mp4',
+    mkv: 'video/x-matroska',
+    webm: 'video/webm',
+    mov: 'video/quicktime',
+    avi: 'video/x-msvideo',
+    m4v: 'video/mp4',
+    mp3: 'audio/mpeg',
+    m4a: 'audio/mp4',
+    flac: 'audio/flac',
+    wav: 'audio/wav',
+    ogg: 'audio/ogg',
+    aac: 'audio/aac',
+    opus: 'audio/ogg',
+    pdf: 'application/pdf',
+    txt: 'text/plain',
+    json: 'application/json',
+    csv: 'text/csv',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    zip: 'application/zip',
+    '7z': 'application/x-7z-compressed',
+    rar: 'application/vnd.rar',
+    apk: 'application/vnd.android.package-archive',
+    doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt: 'application/vnd.ms-powerpoint',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  };
+  return map[ext] ?? 'application/octet-stream';
+}
+
+function torrentTaskStatus(task: TorrentTask): string {
+  switch (task.state) {
+    case 'metadata':
+      return 'Fetching…';
+    case 'checking':
+      return 'Checking…';
+    case 'paused':
+      return 'Paused';
+    case 'error':
+      return 'Failed';
+    default: {
+      if (!task.hasMetadata) return 'Starting…';
+      const pct = Math.round(Math.max(0, Math.min(1, task.progress)) * 100);
+      return `${pct}%`;
+    }
+  }
+}
+
+function torrentTaskMeta(task: TorrentTask): string {
+  if (task.state === 'error') return task.error || 'Download failed';
+  if (task.totalWanted > 0) {
+    return `${formatBytes(task.totalDone)} / ${formatBytes(task.totalWanted)}`;
+  }
+  if (task.files.length > 0) {
+    return `${task.files.length} ${task.files.length === 1 ? 'file' : 'files'}`;
+  }
+  return 'Torrent download';
+}
+
 export default function DownloadsRoute() {
   const c = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const support = torrentSupport();
-  const { activeTracks, downloadedTracks, progress } = useDownloads();
+  const { activeTracks, downloadedTracks, progress, addLocalDownload } = useDownloads();
+  const player = usePlayerActions();
   const [magnet, setMagnet] = useState('');
   const [busy, setBusy] = useState(false);
   const [pendingTask, setPendingTask] = useState<TorrentTask | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<Record<number, boolean>>({});
   const [nextBusy, setNextBusy] = useState(false);
+  const [tasks, setTasks] = useState<TorrentTask[]>([]);
+  const [storedFiles, setStoredFiles] = useState<StoredTorrentFile[]>([]);
+  const storedSignaturesRef = useRef(new Map<string, string>());
 
   // Android 9 needs the legacy storage permission before torrents can copy
   // completed files into the shared Music, Movies, Pictures and Download folders.
@@ -65,11 +182,36 @@ export default function DownloadsRoute() {
     void ensureSharedStoragePermission();
   }, [support]);
 
-  // Keep the pending selection in sync with torrent metadata and file updates.
+  // Restore completed torrent files saved by earlier sessions.
+  useEffect(() => {
+    let cancelled = false;
+    getStoredTorrentFiles()
+      .then((files) => {
+        if (cancelled) return;
+        setStoredFiles((previous) => {
+          const merged = new Map<string, StoredTorrentFile>();
+          for (const file of files) merged.set(file.id, file);
+          for (const file of previous) {
+            const persisted = merged.get(file.id);
+            merged.set(file.id, persisted ? { ...file, downloadedAt: persisted.downloadedAt } : file);
+          }
+          return [...merged.values()].sort((a, b) => b.downloadedAt - a.downloadedAt);
+        });
+      })
+      .catch((error) => {
+        void recordError('Torrent stored-file index', error, 'warning', 'torrent');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Keep live torrent tasks and the pending selection in sync with metadata updates.
   useEffect(() => {
     if (!isTorrentReady()) return;
     let cancelled = false;
     const apply = (list: TorrentTask[]) => {
+      setTasks(list);
       setPendingTask((previous) => {
         if (!previous) return previous;
         return list.find((task) => task.id === previous.id) ?? previous;
@@ -88,6 +230,79 @@ export default function DownloadsRoute() {
       subscription?.remove();
     };
   }, []);
+
+  // Export completed torrent files into the persisted index and register audio
+  // with the offline music library so songs appear in the player and Library.
+  useEffect(() => {
+    for (const task of tasks) {
+      for (const file of task.files) {
+        if (!file.exportedPath) continue;
+        const uri = toLocalFileUri(file.exportedPath);
+        const stored: StoredTorrentFile = {
+          id: `${task.id}-${file.index}`,
+          taskId: task.id,
+          taskName: task.name || undefined,
+          name: file.name,
+          uri,
+          size: file.size,
+          category: torrentCategory(file.name),
+          downloadedAt: Date.now(),
+          publicUri: file.publicUri ?? null,
+        };
+        const signature = [
+          stored.uri,
+          stored.name,
+          stored.category,
+          stored.taskName ?? '',
+          stored.size,
+          stored.publicUri ?? '',
+        ].join('|');
+        if (storedSignaturesRef.current.get(stored.id) !== signature) {
+          storedSignaturesRef.current.set(stored.id, signature);
+          void saveStoredTorrentFile(stored)
+            .then(() => {
+              setStoredFiles((previous) => {
+                const existing = previous.find((item) => item.id === stored.id);
+                const merged: StoredTorrentFile = {
+                  ...stored,
+                  downloadedAt: existing?.downloadedAt ?? stored.downloadedAt,
+                };
+                if (
+                  existing &&
+                  existing.uri === merged.uri &&
+                  existing.size === merged.size &&
+                  existing.name === merged.name &&
+                  existing.category === merged.category &&
+                  (existing.taskName ?? undefined) === (merged.taskName ?? undefined) &&
+                  (existing.publicUri ?? null) === (merged.publicUri ?? null)
+                ) {
+                  return previous;
+                }
+                return [merged, ...previous.filter((item) => item.id !== stored.id)].sort(
+                  (a, b) => b.downloadedAt - a.downloadedAt,
+                );
+              });
+            })
+            .catch((error) => {
+              storedSignaturesRef.current.delete(stored.id);
+              void recordError('Save torrent file index', error, 'error', 'torrent');
+            });
+        }
+        if (AUDIO_FILE_RE.test(file.name)) {
+          addLocalDownload(makeTorrentTrack(task, file), uri, file.size, file.publicUri ?? null);
+        }
+      }
+    }
+  }, [tasks, addLocalDownload]);
+
+  // Stored audio stays playable after a restart even though native torrent
+  // tasks are in-memory only.
+  useEffect(() => {
+    for (const file of storedFiles) {
+      if (!AUDIO_FILE_RE.test(file.name)) continue;
+      addLocalDownload(makeStoredTorrentTrack(file), file.uri, file.size, file.publicUri ?? null);
+    }
+  }, [storedFiles, addLocalDownload]);
 
   const pendingTaskId = pendingTask?.id;
   const pendingHasMetadata = pendingTask?.hasMetadata ?? false;
@@ -140,6 +355,7 @@ export default function DownloadsRoute() {
     try {
       const task = await startMagnet(value);
       setMagnet('');
+      setTasks((previous) => [task, ...previous.filter((item) => item.id !== task.id)]);
       setPendingTask(task);
       setSelectedFiles({});
       setNextBusy(false);
@@ -188,7 +404,47 @@ export default function DownloadsRoute() {
     [],
   );
 
-  const hasNormalDownloads = downloadedTracks.length > 0 || activeTracks.length > 0;
+  const onPlayDownloaded = useCallback(
+    (index: number) => {
+      if (index < 0 || index >= downloadedTracks.length) return;
+      player.playFromList(downloadedTracks, index);
+      router.push('/player');
+    },
+    [downloadedTracks, player],
+  );
+
+  const onOpenStoredFile = useCallback((file: StoredTorrentFile) => {
+    router.push({
+      pathname: '/file-viewer',
+      params: {
+        uri: file.uri,
+        name: file.name,
+        mimeType: guessMime(file.name),
+        size: String(file.size),
+        modifiedAt: String(file.downloadedAt),
+      },
+    });
+  }, []);
+
+  const activeTorrentTasks = useMemo(
+    () => tasks.filter((task) => task.state !== 'finished'),
+    [tasks],
+  );
+  const savedViewerFiles = useMemo(
+    () => storedFiles.filter((file) => !AUDIO_FILE_RE.test(file.name)),
+    [storedFiles],
+  );
+
+  const hasNormalDownloads =
+    downloadedTracks.length > 0 ||
+    activeTracks.length > 0 ||
+    activeTorrentTasks.length > 0 ||
+    savedViewerFiles.length > 0;
+  const downloadCount =
+    downloadedTracks.length +
+    activeTracks.length +
+    activeTorrentTasks.length +
+    savedViewerFiles.length;
   const filesReady = pendingTask ? pendingTask.files.length > 0 : false;
   const nextDisabled = nextBusy || !filesReady || selectedCount === 0;
 
@@ -301,7 +557,7 @@ export default function DownloadsRoute() {
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Downloads</Text>
               {hasNormalDownloads ? (
-                <Text style={styles.countText}>{downloadedTracks.length + activeTracks.length}</Text>
+                <Text style={styles.countText}>{downloadCount}</Text>
               ) : null}
             </View>
             {!hasNormalDownloads ? (
@@ -330,8 +586,32 @@ export default function DownloadsRoute() {
                     </View>
                   );
                 })}
-                {downloadedTracks.map((track) => (
-                  <View key={`done-${track.id}`} style={styles.downloadRow}>
+                {activeTorrentTasks.map((task) => (
+                  <View key={`torrent-active-${task.id}`} style={styles.downloadRow}>
+                    <View style={styles.downloadIcon}>
+                      <SymbolView name={{ ios: 'arrow.down.circle', android: 'download', web: 'download' }} size={16} tintColor={c.accent} />
+                    </View>
+                    <View style={styles.downloadText}>
+                      <Text style={styles.downloadTitle} numberOfLines={1}>{task.name || 'Torrent'}</Text>
+                      <Text style={styles.downloadMeta} numberOfLines={1}>{torrentTaskMeta(task)}</Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.downloadStatus,
+                        task.state === 'error' ? styles.downloadStatusError : styles.downloadStatusActive,
+                      ]}
+                      numberOfLines={1}>
+                      {torrentTaskStatus(task)}
+                    </Text>
+                  </View>
+                ))}
+                {downloadedTracks.map((track, index) => (
+                  <PressableScale
+                    key={`done-${track.id}`}
+                    onPress={() => onPlayDownloaded(index)}
+                    style={styles.downloadRow}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Play ${track.title}`}>
                     <View style={styles.downloadIcon}>
                       <SymbolView name={{ ios: 'music.note', android: 'music_note', web: 'music_note' }} size={16} tintColor={c.accent} />
                     </View>
@@ -339,9 +619,47 @@ export default function DownloadsRoute() {
                       <Text style={styles.downloadTitle} numberOfLines={1}>{track.title}</Text>
                       <Text style={styles.downloadMeta} numberOfLines={1}>{track.artist}</Text>
                     </View>
-                    <Text style={[styles.downloadStatus, styles.downloadStatusDone]}>Downloaded</Text>
-                  </View>
+                    <SymbolView
+                      name={{ ios: 'play.circle.fill', android: 'play_circle', web: 'play_circle' }}
+                      size={22}
+                      tintColor={c.accent}
+                    />
+                  </PressableScale>
                 ))}
+                {savedViewerFiles.map((file) => {
+                  const isVideo = torrentCategory(file.name) === 'videos';
+                  return (
+                    <PressableScale
+                      key={`saved-${file.id}`}
+                      onPress={() => onOpenStoredFile(file)}
+                      style={styles.downloadRow}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open ${file.name}`}>
+                      <View style={styles.downloadIcon}>
+                        <SymbolView
+                          name={isVideo
+                            ? { ios: 'video.fill', android: 'movie', web: 'movie' }
+                            : { ios: 'doc.fill', android: 'description', web: 'description' }}
+                          size={16}
+                          tintColor={c.accent}
+                        />
+                      </View>
+                      <View style={styles.downloadText}>
+                        <Text style={styles.downloadTitle} numberOfLines={1}>{file.name}</Text>
+                        <Text style={styles.downloadMeta} numberOfLines={1}>
+                          {categoryLabel(file.name)} · {formatBytes(file.size)}
+                        </Text>
+                      </View>
+                      <SymbolView
+                        name={isVideo
+                          ? { ios: 'play.circle.fill', android: 'play_circle', web: 'play_circle' }
+                          : { ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                        size={isVideo ? 22 : 18}
+                        tintColor={isVideo ? c.accent : c.textSecondary}
+                      />
+                    </PressableScale>
+                  );
+                })}
               </View>
             )}
           </>
@@ -550,7 +868,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     color: c.amber,
     fontVariant: ['tabular-nums'],
   },
-  downloadStatusDone: {
-    color: c.success,
+  downloadStatusError: {
+    color: c.danger,
   },
 });

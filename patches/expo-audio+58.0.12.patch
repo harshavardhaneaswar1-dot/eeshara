@@ -1,4 +1,4 @@
-﻿diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
 index 6c81fce..e899c00 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
@@ -150,7 +150,7 @@ new file mode 100644
 index 0000000..6e4f49d
 --- /dev/null
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/BuiltInSoundEnhancer.kt
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,168 @@
 +package expo.modules.audio
 +
 +import android.media.audiofx.AudioEffect
@@ -299,23 +299,24 @@ index 0000000..6e4f49d
 +    const val EFFECT_PRIORITY = 0
 +
 +    /**
-+     * Target loudness gain in millibels (3.5 dB). LoudnessEnhancer compresses
++     * Target loudness gain in millibels (6 dB). LoudnessEnhancer compresses
 +     * peaks above full scale, so this is louder without hard clipping.
++     * Increase if the default feels too quiet.
 +     */
 +    const val LOUDNESS_GAIN_MB = 600
 +
-+    /** BassBoost strength on its 0-1000 scale: present, but not rattle-heavy. */
++    /** BassBoost strength on its 0-1000 scale: stronger low-end. */
 +    const val BASS_STRENGTH: Short = 500
 +
 +    /**
-+     * Phone-speaker curve. Small speakers cannot reproduce deep sub-bass, so the
-+     * biggest lift sits where speech and melody live (2-5 kHz); the low end gets
-+     * just enough warmth to feel fuller, and 400 Hz is trimmed where phone
-+     * speakers turn boxy. Gains are gentle on purpose: they sit on top of
-+     * LoudnessEnhancer and BassBoost, and Equalizer ranges vary by device.
++     * Voice‑friendly phone‑speaker curve. Small speakers cannot reproduce deep
++     * sub‑bass, so the biggest lift sits where speech lives (2‑5 kHz); the low
++     * end gets just enough warmth to feel fuller, and 400 Hz is trimmed where
++     * phone speakers turn boxy. Gains are set for clear voice, not maximum
++     * volume, and they sit on top of LoudnessEnhancer and BassBoost.
 +     */
 +    val CURVE_FREQUENCIES_HZ = doubleArrayOf(60.0, 200.0, 400.0, 900.0, 2400.0, 4800.0, 10000.0)
-    val CURVE_GAINS_DB = doubleArrayOf(2.0, 0.5, -0.3, 0.5, 3.5, 2.5, 1.5)
++    val CURVE_GAINS_DB = doubleArrayOf(2.0, 0.5, -0.3, 0.5, 3.5, 2.5, 1.5)
 +  }
 +}
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
