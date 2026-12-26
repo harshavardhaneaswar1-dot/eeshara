@@ -2755,6 +2755,18 @@ export type ChatRequestOptions = {
     to: number;
     reason: string;
   }) => void;
+  /** Optional conversation checkpoint injected as trusted app context. */
+  conversationSummary?: string;
+  /** User-controlled memory notes injected as trusted app context. */
+  memoryContext?: string;
+  /** Internal summarization calls can replace the normal chat instructions. */
+  systemInstruction?: string;
+  /** Disable tools for internal tasks such as summarization and extraction. */
+  disableTools?: boolean;
+  /** Provider output budget for internal tasks. */
+  maxOutputTokens?: number;
+  /** Provider temperature override for internal tasks. */
+  temperature?: number;
 };
 
 /**
@@ -2830,6 +2842,19 @@ function appContext(options: ChatRequestOptions): string {
     `Date: ${date}`,
     `Time: ${time}`,
   ];
+
+  if (options.conversationSummary?.trim()) {
+    lines.push(
+      '[Conversation checkpoint — context only; original messages remain authoritative]',
+      options.conversationSummary.trim().slice(0, 6000),
+    );
+  }
+  if (options.memoryContext?.trim()) {
+    lines.push(
+      '[User memory notes — use only when relevant; newer explicit corrections take priority]',
+      options.memoryContext.trim().slice(0, 4000),
+    );
+  }
 
   try {
     const state = options.getMusicState?.({ offset: 0, limit: PLAYER_QUEUE_LIMIT });
@@ -3126,7 +3151,7 @@ export async function requestChatReply(
     // Each provider gets its own tool budget - a failed turn must not leave
     // the fallback model with zero rounds.
     let toolRounds = 0;
-    let tools = attempt.supportsTools && !hasAttachments;
+    let tools = attempt.supportsTools && !hasAttachments && !options.disableTools;
     let wire: unknown[] = conversation;
     let forced = false;
     let toolArgumentRetry = false;
@@ -3166,7 +3191,9 @@ export async function requestChatReply(
             : REPLY_DEPTH;
           const systemMessage = {
             role: 'system' as const,
-            content: `${styleBlock}\n\n${depthBlock}\n\n${TOOL_RULES}`,
+            content:
+              options.systemInstruction?.trim() ||
+              `${styleBlock}\n\n${depthBlock}\n\n${TOOL_RULES}`,
           };
           const contextBlock = appContext(options);
           const messagesWithSystem = [
@@ -3186,6 +3213,8 @@ export async function requestChatReply(
               forcedTool,
               attachments,
               signal: options.signal,
+              maxOutputTokens: options.maxOutputTokens,
+              temperature: options.temperature,
             }),
           );
         } catch (error) {
