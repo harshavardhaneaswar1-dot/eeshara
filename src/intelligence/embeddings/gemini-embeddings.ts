@@ -128,13 +128,13 @@ async function postEmbedding(
 }
 
 /** Embeds one retrieval query using the same asymmetric-search space as documents. */
-export async function embedSearchQuery(query: string): Promise<number[]> {
+export async function embedSearchQuery(query: string, signal?: AbortSignal): Promise<number[]> {
   const result = await postEmbedding('embedContent', {
     content: {
       parts: [{ text: `task: question answering | query: ${query.slice(0, 8_000)}` }],
     },
     output_dimensionality: GEMINI_EMBEDDING_DIMENSIONS,
-  });
+  }, signal);
   return normalize(result.embedding?.values);
 }
 
