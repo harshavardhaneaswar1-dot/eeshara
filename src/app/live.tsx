@@ -48,13 +48,6 @@ import { normalizeText } from '@/utils/track-text';
 import { useThemedColors, useThemedStyles, type ThemeColors } from '@/theme';
 import { haptics } from '@/utils/haptics';
 
-function trackUrl(track: Track): string {
-  return (
-    track.permaUrl ||
-    (track.source === 'youtube' && track.videoId ? `https://www.youtube.com/watch?v=${track.videoId}` : '')
-  );
-}
-
 /** Live Talk reuses the same app stores and real player actions as text chat. */
 function useVoiceTools(): LiveToolHandlers {
   const player = usePlayerActions();
