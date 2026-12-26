@@ -97,8 +97,8 @@ Build in stages:
 1. Local lexical search over stored conversation messages and summaries.
 2. Retrieve matching original message windows for exact details.
 3. Document ingestion/chunking and source metadata.
-4. Embedding-based retrieval only after choosing a compatible, affordable embedding and local-storage strategy.
-5. Hybrid lexical + semantic ranking and optional reranking.
+4. Gemini Embedding 2 semantic retrieval for documents, memory notes, and older conversation context.
+5. Hybrid lexical + semantic ranking, compact local vector caching, and lexical fallback when Gemini is unavailable.
 
 Do not label live Tavily web search as private RAG. External web results remain a separate retrieval source with their own URLs and citations.
 
@@ -118,7 +118,7 @@ Do not label live Tavily web search as private RAG. External web results remain 
 2. Implement durable summary metadata and token-aware compression while preserving original messages.
 3. Connect existing manual memory to prompt construction; then add controlled automatic memory extraction.
 4. Add local conversation retrieval with original-message references.
-5. Add document ingestion and semantic/hybrid retrieval after dependency and storage validation.
+5. Add document ingestion and Gemini Embedding 2 semantic/hybrid retrieval. No new native dependency is required.
 6. Integrate one context builder with Gemini and NVIDIA, preserving attachment restrictions and tool behavior.
 7. Add regression tests/fixtures, typecheck/lint, performance checks, and a final implementation report.
 
