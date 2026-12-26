@@ -38,6 +38,9 @@ jobs:
       - name: Verify dependency patches
         run: npx patch-package
 
+      - name: AI intelligence regression tests
+        run: npm run test:ai
+
       - name: Generate Expo environment types
         run: printf '/// <reference types="expo/types" />\n' > expo-env.d.ts
 
