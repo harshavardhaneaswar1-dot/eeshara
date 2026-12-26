@@ -59,6 +59,7 @@ export async function retrieveConversationExcerpts(args: {
   activeMessages: ChatSessionMessage[];
   limit?: number;
   queryVector?: number[] | null;
+  signal?: AbortSignal;
 }): Promise<RetrievedConversationExcerpt[]> {
   if (!args.query.trim()) return [];
   const queryTerms = [...new Set(terms(args.query))];
@@ -130,7 +131,7 @@ export async function retrieveConversationExcerpts(args: {
 
   try {
     const queryVector = args.queryVector === undefined
-      ? compressEmbedding(await embedSearchQuery(args.query))
+      ? compressEmbedding(await embedSearchQuery(args.query, args.signal))
       : args.queryVector;
     if (!queryVector) throw new Error('Semantic query vector unavailable.');
     const vectors = await Promise.all(
@@ -147,6 +148,7 @@ export async function retrieveConversationExcerpts(args: {
           title: source.sourceKind === 'summary' ? 'Conversation summary' : source.title,
           text: source.text,
         })),
+        args.signal,
       );
       const cacheEntries = missing.map(({ source }, index) => ({
         key: source.key,
