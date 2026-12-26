@@ -26,11 +26,22 @@ export type ChatSessionMessage = {
   images?: ChatReplyImage[];
 };
 
+export type ChatConversationSummary = {
+  version: number;
+  text: string;
+  /** Number of leading messages represented by this checkpoint. */
+  coveredMessageCount: number;
+  createdAt: number;
+  tokenCount: number;
+};
+
 export type ChatSession = {
   id: string;
   /** First user line — the drawer label. */
   title: string;
   messages: ChatSessionMessage[];
+  /** Compacted checkpoint; original messages remain stored unchanged. */
+  summary?: ChatConversationSummary;
   updatedAt: number;
   /** Pinned conversations stay in their own drawer section above the date groups. */
   pinned?: boolean;
@@ -96,6 +107,18 @@ function isMessage(value: unknown): value is ChatSessionMessage {
   );
 }
 
+function isConversationSummary(value: unknown): value is ChatConversationSummary {
+  if (!value || typeof value !== 'object') return false;
+  const summary = value as Partial<ChatConversationSummary>;
+  return (
+    typeof summary.version === 'number' &&
+    typeof summary.text === 'string' &&
+    typeof summary.coveredMessageCount === 'number' &&
+    typeof summary.createdAt === 'number' &&
+    typeof summary.tokenCount === 'number'
+  );
+}
+
 function isSession(value: unknown): value is ChatSession {
   if (!value || typeof value !== 'object') return false;
   const session = value as Partial<ChatSession>;
@@ -103,6 +126,7 @@ function isSession(value: unknown): value is ChatSession {
     typeof session.id === 'string' &&
     typeof session.title === 'string' &&
     typeof session.updatedAt === 'number' &&
+    (session.summary === undefined || isConversationSummary(session.summary)) &&
     (session.pinned === undefined || typeof session.pinned === 'boolean') &&
     Array.isArray(session.messages) &&
     session.messages.every(isMessage)
