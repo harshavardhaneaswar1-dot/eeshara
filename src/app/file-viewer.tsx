@@ -171,15 +171,18 @@ export default function FileViewerScreen() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [currentMatch, setCurrentMatch] = useState(0);
-  const [indexedInAi, setIndexedInAi] = useState(false);
+  const [indexedDocumentState, setIndexedDocumentState] = useState<{
+    uri: string;
+    indexed: boolean;
+  }>({ uri: '', indexed: false });
+  const indexedInAi = indexedDocumentState.uri === uri && indexedDocumentState.indexed;
   const [indexingInAi, setIndexingInAi] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    setIndexedInAi(false);
     if (uri) {
       void isDocumentIndexed(uri).then((indexed) => {
-        if (!cancelled) setIndexedInAi(indexed);
+        if (!cancelled) setIndexedDocumentState({ uri, indexed });
       });
     }
     return () => { cancelled = true; };
@@ -274,7 +277,7 @@ export default function FileViewerScreen() {
       try {
         if (indexedInAi) {
           await removeIndexedDocument(uri);
-          setIndexedInAi(false);
+          setIndexedDocumentState({ uri, indexed: false });
           Alert.alert('Removed from AI knowledge', 'This file will no longer be used as a document source.');
         } else {
           const count = await indexDocumentText({
@@ -282,7 +285,7 @@ export default function FileViewerScreen() {
             sourceUri: uri,
             text: searchText,
           });
-          setIndexedInAi(true);
+          setIndexedDocumentState({ uri, indexed: true });
           Alert.alert('Added to AI knowledge', `Eeshara indexed ${count} text sections from this file.`);
         }
       } catch (error) {
