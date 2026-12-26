@@ -1,4 +1,3 @@
-import { File } from 'expo-file-system';
 import {
   requireNativeModule,
   type EventSubscription,
@@ -204,50 +203,18 @@ export function openFileAccessSettings(): void {
   }
 }
 
-/** Device root the MediaStore feed and the folder label are derived from. */
-const DEVICE_ROOT = '/storage/emulated/0/';
-
 /**
- * Best-effort storage path for a listed file. `file://` entries carry their
- * own path; MediaStore rows only expose a `content://` URI, so the path is
- * reconstructed from the folder label plus the display name.
- */
-function deviceFilePathFor(file: RecentFile): string | null {
-  if (file.uri.startsWith('file://')) return file.uri;
-  if (!file.uri.startsWith('content://')) return null;
-  const folder =
-    file.folder && file.folder !== 'Internal storage'
-      ? `${file.folder.replace(/\/+$/, '')}/`
-      : '';
-  return `${DEVICE_ROOT}${folder}${file.name}`;
-}
-
-/**
- * Permanently removes a listed file from the phone's storage.
+ * Permanently removes a file surfaced by the native Files scanner.
  *
- * A newer binary deletes through the native module — MediaStore rows go via
- * ContentResolver so the index updates immediately. Without it, the file is
- * deleted through the reconstructed storage path, verified against the
- * recorded size first so a folder-label mismatch can never remove the wrong
- * file. MediaStore may keep the deleted row visible until Android rescans.
+ * Deletion must stay native: reconstructing a path from a display name and
+ * folder label can target the wrong file, and Expo's JS filesystem layer
+ * cannot safely delete arbitrary content:// MediaStore items.
  */
 export async function deleteDeviceFile(file: RecentFile): Promise<boolean> {
   const nativeDelete = nativeModule?.deleteFile;
-  if (nativeDelete) {
-    try {
-      return await nativeDelete(file.uri);
-    } catch {
-      // Fall through to the filesystem path below.
-    }
-  }
-  const path = deviceFilePathFor(file);
-  if (!path) return false;
+  if (!nativeDelete) return false;
   try {
-    const target = new File(path);
-    if (!target.exists) return false;
-    if (file.size > 0 && target.size !== file.size) return false;
-    target.delete();
-    return true;
+    return await nativeDelete(file.uri);
   } catch {
     return false;
   }
