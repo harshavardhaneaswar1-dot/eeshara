@@ -76,6 +76,7 @@ import {
   loadChatSessions,
   saveChatSession,
   setChatSessionPinned,
+  type ChatConversationSummary,
   type ChatSession,
   type ChatSessionMessage,
 } from '@/state/chat-sessions';
@@ -95,7 +96,6 @@ import { haptics } from '@/utils/haptics';
 import { normalizeText } from '@/utils/track-text';
 import { confirm } from '@/utils/confirm';
 import { loadMemory } from '@/state/memory';
-import type { ChatConversationSummary } from '@/state/chat-sessions';
 import {
   assessCompression,
   buildFallbackHistory,
@@ -104,27 +104,6 @@ import {
 import { generateConversationSummary } from '@/intelligence/compression/summary-generator';
 
 type ChatMessage = ChatSessionMessage;
-
-/** Approximate 2,000-token history budget, using four characters per token. */
-const MAX_CHAT_HISTORY_CHARS = 2000 * 4;
-
-/**
- * Trim visible history from the oldest side. The newest message is always
- * kept, even when it alone exceeds the budget.
- */
-function trimChatHistory(messages: ChatMessage[]): ChatMessage[] {
-  const kept: ChatMessage[] = [];
-  let chars = 0;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (!message) break;
-    const cost = message.text.length;
-    if (kept.length > 0 && chars + cost > MAX_CHAT_HISTORY_CHARS) break;
-    kept.unshift(message);
-    chars += cost;
-  }
-  return kept;
-}
 
 /** One pick can carry up to seven attachments. */
 const MAX_UPLOAD_FILES = 7;
