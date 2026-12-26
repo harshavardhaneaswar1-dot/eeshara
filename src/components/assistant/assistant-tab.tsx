@@ -113,6 +113,7 @@ import {
   formatConversationExcerpts,
   retrieveConversationExcerpts,
 } from '@/intelligence/retrieval/conversation-retriever';
+import { searchIndexedDocuments } from '@/intelligence/rag/document-store';
 
 type ChatMessage = ChatSessionMessage;
 
@@ -1628,11 +1629,13 @@ export function AssistantTab() {
         limit: 4,
       });
       const retrievedContext = formatConversationExcerpts(conversationExcerpts);
+      const documentContext = await searchIndexedDocuments(lastUserText, 4);
       let activeSummary = summary;
       let contextParts = optimizeContextParts({
         summary: activeSummary?.text,
         memory: memoryContext,
         retrieved: retrievedContext,
+        documents: documentContext,
       });
 
       // Compression runs only when the complete Eeshara context budget reaches
@@ -1670,6 +1673,7 @@ export function AssistantTab() {
             summary: activeSummary.text,
             memory: memoryContext,
             retrieved: retrievedContext,
+            documents: documentContext,
           });
         } catch {
           // A failed checkpoint must not fail the user's chat turn. Keep the
@@ -1693,6 +1697,7 @@ export function AssistantTab() {
         conversationSummary: contextParts.summary,
         memoryContext: contextParts.memory,
         retrievedContext: contextParts.retrieved,
+        documentContext: contextParts.documents,
         playMusic: playMusicFromChat,
         searchMusic: searchMusicFromChat,
         searchYouTube: searchYouTubeFromChat,
