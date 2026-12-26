@@ -174,11 +174,6 @@ function buildVoiceToolDeclarations() {
       parameters: { type: 'OBJECT', properties: { offset: { type: 'INTEGER', description: 'Queue offset, default 0.' }, limit: { type: 'INTEGER', description: 'Rows to return, 1 to 200; default 120.' } } },
     },
     {
-      name: 'get_lyrics',
-      description: 'Fetch lyrics for the current song, or for a song from a direct JioSaavn/YouTube URL. Omit url for the current song. Returns lyric text and source.',
-      parameters: { type: 'OBJECT', properties: { url: { type: 'STRING', description: 'Optional direct song URL.' } } },
-    },
-    {
       name: 'get_library',
       description: 'Read the user’s real saved library: playlists, favorites, downloads, listening history, most-played tracks and listening stats. Sections: overview, playlists, favorites, downloads, history, top, stats.',
       parameters: { type: 'OBJECT', properties: { section: { type: 'STRING', enum: ['overview','playlists','favorites','downloads','history','top','stats'] }, limit: { type: 'INTEGER', description: 'Maximum rows, 1 to 50.' } } },
