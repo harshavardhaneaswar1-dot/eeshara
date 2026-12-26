@@ -1,3 +1,4 @@
+import { removeCachedEmbeddingsByPrefix } from '@/intelligence/embeddings/embedding-cache';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import type { ChatReplyImage, ChatSource, ChatToolTrace } from '@/api/chat-ai';
@@ -168,6 +169,10 @@ export async function saveChatSession(session: ChatSession): Promise<ChatSession
   } catch {
     // Best effort — the caller keeps the returned list in memory.
   }
+  await Promise.all([
+    removeCachedEmbeddingsByPrefix(`conversation-message:${id}:`),
+    removeCachedEmbeddingsByPrefix(`conversation-summary:${id}`),
+  ]).catch(() => undefined);
   return next;
 }
 
