@@ -65,13 +65,13 @@ function useVoiceTools(): LiveToolHandlers {
   const stats = usePlayStats();
   const playlists = useSavedPlaylists();
 
-  const resolveTrack = async (url: string): Promise<Track> => {
+  const resolveTrack = useCallback(async (url: string): Promise<Track> => {
     const resolved = await resolveMusicLink(url);
     if (resolved.kind !== 'track') throw new Error('Please provide one song link, not an album or playlist.');
     return resolved.track;
-  };
+  }, []);
 
-  const findPlaylist = (query: string) => {
+  const findPlaylist = useCallback((query: string) => {
     const all = playlists.getPlaylists();
     const raw = query.trim();
     const exactId = all.find((item) => item.id === raw);
@@ -82,15 +82,15 @@ function useVoiceTools(): LiveToolHandlers {
     const matches = all.filter((item) => normalizeText(item.title).includes(needle));
     if (matches.length > 1) throw new Error(`Several playlists match: ${matches.slice(0,5).map(x=>x.title).join(', ')}. Please specify one.`);
     return matches[0] ?? null;
-  };
+  }, [playlists]);
 
-  const libraryTracks = (source: string): Track[] => {
+  const libraryTracks = useCallback((source: string): Track[] => {
     if (source === 'favorites') return favorites.favorites;
     if (source === 'downloads') return downloads.downloadedTracks;
     if (source === 'history') return stats.recentTracks;
     if (source === 'top') return stats.topTracks;
     return [];
-  };
+  }, [favorites, downloads, stats]);
 
   return useMemo(() => ({
     searchYouTube: async (query, limit) => {
@@ -294,7 +294,7 @@ function useVoiceTools(): LiveToolHandlers {
       if (action === 'end_of_track') { player.setSleepEndOfTrack(); return { ok:true, detail:'Playback will stop at the end of this song.' }; }
       player.clearSleepTimer(); return { ok:true, detail:'Sleep timer cleared.' };
     },
-  }), [player, toast, favorites, downloads, downloadActions, stats, playlists]);
+  }), [player, toast, favorites, downloads, downloadActions, stats, playlists, resolveTrack, findPlaylist, libraryTracks]);
 }
 
 /** Slow opacity pulse for the orb while the session is live. */
