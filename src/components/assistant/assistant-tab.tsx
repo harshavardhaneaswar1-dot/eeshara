@@ -1638,7 +1638,7 @@ export function AssistantTab() {
       // One query embedding is shared by memory, conversation and document
       // retrieval; if Gemini is unavailable, each retriever uses lexical search.
       const queryVector = hasSemanticSources
-        ? await embedSearchQuery(lastUserText)
+        ? await embedSearchQuery(lastUserText, controller.signal)
             .then(compressEmbedding)
             .catch(() => null)
         : null;
@@ -1647,6 +1647,7 @@ export function AssistantTab() {
         lastUserText,
         5,
         queryVector,
+        controller.signal,
       );
       const conversationExcerpts = await retrieveConversationExcerpts({
         query: lastUserText,
@@ -1655,6 +1656,7 @@ export function AssistantTab() {
         activeMessages: history,
         limit: 4,
         queryVector,
+        signal: controller.signal,
       });
       const retrievedContext = formatConversationExcerpts(conversationExcerpts);
       const documentContext = await searchIndexedDocuments(lastUserText, 4, queryVector);
