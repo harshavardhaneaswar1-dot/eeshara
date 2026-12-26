@@ -65,7 +65,7 @@ export async function retrieveConversationExcerpts(args: {
   const candidates: RetrievedConversationExcerpt[] = [];
   const activeCutoff = Math.max(0, args.activeMessages.length - 20);
 
-  const sources: Array<{
+  const sources: {
     key: string;
     sessionId: string;
     title: string;
@@ -74,7 +74,7 @@ export async function retrieveConversationExcerpts(args: {
     messageIndex: number;
     sourceKind: 'message' | 'summary';
     text: string;
-  }> = [];
+  }[] = [];
 
   for (const session of args.sessions) {
     if (session.id !== args.activeSessionId && session.summary?.text.trim()) {
