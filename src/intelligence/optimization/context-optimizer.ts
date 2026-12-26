@@ -4,6 +4,7 @@ export type ContextParts = {
   summary: string;
   memory: string;
   retrieved: string;
+  documents: string;
   estimatedTokens: number;
 };
 
@@ -24,17 +25,21 @@ export function optimizeContextParts(input: {
   summary?: string;
   memory?: string;
   retrieved?: string;
+  documents?: string;
 }): ContextParts {
   const summary = fitText(input.summary ?? '', 650);
   const memory = fitText(input.memory ?? '', 200);
-  const retrieved = fitText(input.retrieved ?? '', 400);
+  const retrieved = fitText(input.retrieved ?? '', 350);
+  const documents = fitText(input.documents ?? '', 350);
   return {
     summary,
     memory,
     retrieved,
+    documents,
     estimatedTokens:
       estimateTextTokens(summary) +
       estimateTextTokens(memory) +
-      estimateTextTokens(retrieved),
+      estimateTextTokens(retrieved) +
+      estimateTextTokens(documents),
   };
 }
