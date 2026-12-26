@@ -170,7 +170,7 @@ export async function removeMemory(id: string): Promise<void> {
     automaticCache = nextAutomatic;
     await persistAutomatic();
   }
-  await removeCachedEmbedding(`memory:${id}`);
+  await removeCachedEmbedding(`memory:${id}`).catch(() => undefined);
   refreshCombinedCache();
 }
 
