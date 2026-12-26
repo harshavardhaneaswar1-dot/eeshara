@@ -12,18 +12,18 @@ const MEMORY_SYSTEM_INSTRUCTION = [
   'Do not extract sensitive personal information, health details, precise contact/location details, credentials, or secrets.',
   'If there is no useful durable information, return an empty array.',
   'Return ONLY a valid JSON array of short strings. No Markdown and no explanation.',
-].join('\\n');
+].join('\n');
 
 const SENSITIVE_PATTERN =
-  /\\b(password|passcode|secret|api key|credential|medical|diagnosis|health condition|religion|political party|sexual orientation|race|ethnicity|precise address|phone number|email address)\\b/i;
+  /\b(password|passcode|secret|api key|credential|medical|diagnosis|health condition|religion|political party|sexual orientation|race|ethnicity|precise address|phone number|email address)\b/i;
 
 let extractionInFlight = false;
 
 function parseCandidates(raw: string): string[] {
   const cleaned = raw
     .trim()
-    .replace(/^\\s*```(?:json)?\\s*/i, '')
-    .replace(/\\s*```\\s*$/i, '');
+    .replace(/^\s*```(?:json)?\s*/i, '')
+    .replace(/\s*```\s*$/i, '');
   let parsed: unknown;
   try {
     parsed = JSON.parse(cleaned);
@@ -35,7 +35,7 @@ function parseCandidates(raw: string): string[] {
   const result: string[] = [];
   for (const item of parsed) {
     if (typeof item !== 'string') continue;
-    const text = item.replace(/\\s+/g, ' ').trim().slice(0, 500);
+    const text = item.replace(/\s+/g, ' ').trim().slice(0, 500);
     const key = text.toLocaleLowerCase();
     if (text.length < 12 || SENSITIVE_PATTERN.test(text) || seen.has(key)) continue;
     seen.add(key);
@@ -60,11 +60,11 @@ export async function extractMemoryCandidates(args: {
   extractionInFlight = true;
   try {
     const prompt = userMessages
-      .map((message, index) => `[USER MESSAGE ${index + 1}]\\n${message.text.slice(0, 1200)}`)
-      .join('\\n\\n');
+      .map((message, index) => `[USER MESSAGE ${index + 1}]\n${message.text.slice(0, 1200)}`)
+      .join('\n\n');
 
     const reply = await requestChatReply(
-      [{ role: 'user', content: `Review these recent user messages and extract durable memories:\\n\\n${prompt}` }],
+      [{ role: 'user', content: `Review these recent user messages and extract durable memories:\n\n${prompt}` }],
       args.keys,
       [],
       {
