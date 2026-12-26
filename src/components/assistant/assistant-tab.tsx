@@ -95,7 +95,11 @@ import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 import { normalizeText } from '@/utils/track-text';
 import { confirm } from '@/utils/confirm';
-import { loadMemory } from '@/state/memory';
+import {
+  addAutomaticMemories,
+  loadAutoMemoryEnabled,
+  loadMemory,
+} from '@/state/memory';
 import {
   assessCompression,
   buildFallbackHistory,
@@ -104,6 +108,7 @@ import {
 import { generateConversationSummary } from '@/intelligence/compression/summary-generator';
 import { optimizeContextParts } from '@/intelligence/optimization/context-optimizer';
 import { retrieveRelevantMemories } from '@/intelligence/memory/retriever';
+import { extractMemoryCandidates } from '@/intelligence/memory/memory-extractor';
 import {
   formatConversationExcerpts,
   retrieveConversationExcerpts,
@@ -1727,6 +1732,26 @@ export function AssistantTab() {
         },
       ]);
       setLastModel(reply.model);
+
+      // Automatic memory is opt-in and runs in the background every three
+      // user turns. It never delays the current answer.
+      const userTurnCount = nextMessages.filter((message) => message.role === 'user').length;
+      if (userTurnCount >= 3 && userTurnCount % 3 === 0) {
+        void (async () => {
+          if (!(await loadAutoMemoryEnabled())) return;
+          const candidates = await extractMemoryCandidates({
+            messages: nextMessages,
+            keys,
+            model: modelChoice,
+          });
+          if (candidates.length > 0) {
+            await addAutomaticMemories(candidates, activeSessionId);
+          }
+        })().catch(() => {
+          // Memory extraction is best-effort and must never affect chat replies.
+        });
+      }
+
       const spoken = reply.kind === 'notes' ? plainNotesReply(reply.text) : reply.text;
       AccessibilityInfo.announceForAccessibility(`Assistant: ${spoken.slice(0, 300)}`);
     } catch (error) {
