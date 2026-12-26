@@ -102,6 +102,11 @@ import {
   estimateTextTokens,
 } from '@/intelligence/compression/context-budget';
 import { generateConversationSummary } from '@/intelligence/compression/summary-generator';
+import { retrieveRelevantMemories } from '@/intelligence/memory/retriever';
+import {
+  formatConversationExcerpts,
+  retrieveConversationExcerpts,
+} from '@/intelligence/retrieval/conversation-retriever';
 
 type ChatMessage = ChatSessionMessage;
 
@@ -1654,12 +1659,23 @@ export function AssistantTab() {
         role: message.role === 'user' ? ('user' as const) : ('assistant' as const),
         content: message.text,
       }));
+      const lastUserText =
+        [...history].reverse().find((message) => message.role === 'user')?.text ?? '';
       const memoryNotes = await loadMemory();
-      const memoryContext = memoryNotes.map((note) => `- ${note.text}`).join('\n');
+      const memoryContext = retrieveRelevantMemories(memoryNotes, lastUserText);
+      const conversationExcerpts = retrieveConversationExcerpts({
+        query: lastUserText,
+        sessions: recentSessions,
+        activeSessionId,
+        activeMessages: history,
+        limit: 4,
+      });
+      const retrievedContext = formatConversationExcerpts(conversationExcerpts);
       const reply = await requestChatReply(turns, keys, prepared, {
         model: modelChoice,
         conversationSummary: activeSummary?.text,
         memoryContext,
+        retrievedContext,
         playMusic: playMusicFromChat,
         searchMusic: searchMusicFromChat,
         searchYouTube: searchYouTubeFromChat,
