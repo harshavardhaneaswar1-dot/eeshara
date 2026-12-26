@@ -128,7 +128,7 @@ export async function addAutomaticMemories(
 ): Promise<MemoryNote[]> {
   await loadMemory();
   const added: MemoryNote[] = [];
-  const normalize = (value: string) => value.toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
+  const normalize = (value: string) => value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
   for (const candidate of candidates) {
     const text = candidate.trim().slice(0, MAX_NOTE_CHARS);
