@@ -26,6 +26,8 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { getLyrics, LYRICS_SOURCE_LABELS } from '@/api/lyrics';
+import { getMovieSongs } from '@/api/movie-songs';
+import { searchYouTube } from '@/api/youtube';
 import { resolveMusicLink } from '@/api/music-link';
 import type { Track } from '@/api/types';
 import { EmptyBlock } from '@/components/home/empty-block';
@@ -92,6 +94,11 @@ function useVoiceTools(): LiveToolHandlers {
   };
 
   return useMemo(() => ({
+    searchYouTube: async (query, limit) => {
+      const tracks = await searchYouTube(query, limit);
+      return tracks.filter(track => track.source === 'youtube').map(track => ({ title:track.title, artist:track.artist, source:'youtube', duration:track.duration, url:`https://www.youtube.com/watch?v=${track.videoId}` }));
+    },
+    movieSongs: async (movie, limit) => getMovieSongs(movie, limit),
     searchMusic: async (query, limit) => {
       const outcome = await runSearch(query, 'combine');
       return outcome.tracks.map((track) => ({
