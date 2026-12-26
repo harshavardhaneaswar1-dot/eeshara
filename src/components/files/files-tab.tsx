@@ -36,7 +36,7 @@ import {
 
 type LoadMode = 'initial' | 'refresh' | 'silent';
 
-type FilterKind = 'all' | 'docs' | 'xls' | 'pdf' | 'ppt';
+type FilterKind = 'all' | 'docs' | 'xls' | 'pdf' | 'ppt' | 'images' | 'videos';
 
 /** Order applied to the recent-files list. */
 export type FileSort = 'newest' | 'oldest' | 'az' | 'za';
@@ -90,6 +90,16 @@ const FILTERS: FilterOption[] = [
     id: 'ppt',
     label: 'PPT',
     icon: { ios: 'rectangle.stack.fill', android: 'slideshow', web: 'slideshow' },
+  },
+  {
+    id: 'images',
+    label: 'Images',
+    icon: { ios: 'photo.fill', android: 'image', web: 'image' },
+  },
+  {
+    id: 'videos',
+    label: 'Videos',
+    icon: { ios: 'play.rectangle.fill', android: 'movie', web: 'movie' },
   },
 ];
 
@@ -334,9 +344,8 @@ export function FilesTab({
     onFilesChange?.(files);
   }, [files, onFilesChange]);
 
-  // Per-kind counts for the filter badges.
-  // The app previews Docs/Xls/PDF/PPT; media, archives and unknown kinds
-  // can't render in-app, so they never reach the list — not even under All.
+  // Keep documents plus supported image/video media in the Files browser.
+  // Audio, archives and unknown binary files remain excluded.
   const supportedFiles = useMemo(
     () =>
       files.filter((file) => {
@@ -346,7 +355,9 @@ export function FilesTab({
           kind === 'text' ||
           kind === 'sheet' ||
           kind === 'pdf' ||
-          kind === 'slides'
+          kind === 'slides' ||
+          kind === 'image' ||
+          kind === 'video'
         );
       }),
     [files],
@@ -359,13 +370,17 @@ export function FilesTab({
       xls: 0,
       pdf: 0,
       ppt: 0,
+      images: 0,
+      videos: 0,
     };
     for (const file of supportedFiles) {
       const kind = fileKind(file.name, file.mimeType);
       if (kind === 'word' || kind === 'text') counts.docs += 1;
       else if (kind === 'sheet') counts.xls += 1;
       else if (kind === 'pdf') counts.pdf += 1;
-      else counts.ppt += 1;
+      else if (kind === 'slides') counts.ppt += 1;
+      else if (kind === 'image') counts.images += 1;
+      else if (kind === 'video') counts.videos += 1;
     }
     return counts;
   }, [supportedFiles]);
@@ -378,7 +393,9 @@ export function FilesTab({
       if (activeFilter === 'docs') return kind === 'word' || kind === 'text';
       if (activeFilter === 'xls') return kind === 'sheet';
       if (activeFilter === 'pdf') return kind === 'pdf';
-      return kind === 'slides';
+      if (activeFilter === 'ppt') return kind === 'slides';
+      if (activeFilter === 'images') return kind === 'image';
+      return kind === 'video';
     });
   }, [supportedFiles, activeFilter]);
 
