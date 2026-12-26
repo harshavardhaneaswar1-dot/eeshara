@@ -113,7 +113,11 @@ import {
   formatConversationExcerpts,
   retrieveConversationExcerpts,
 } from '@/intelligence/retrieval/conversation-retriever';
-import { searchIndexedDocuments } from '@/intelligence/rag/document-store';
+import { loadIndexedDocuments, searchIndexedDocuments } from '@/intelligence/rag/document-store';
+import {
+  compressEmbedding,
+  embedSearchQuery,
+} from '@/intelligence/embeddings/gemini-embeddings';
 
 type ChatMessage = ChatSessionMessage;
 
@@ -1620,16 +1624,39 @@ export function AssistantTab() {
       const lastUserText =
         [...history].reverse().find((message) => message.role === 'user')?.text ?? '';
       const memoryNotes = await loadMemory();
-      const memoryContext = await retrieveRelevantMemories(memoryNotes, lastUserText);
+      const indexedDocuments = await loadIndexedDocuments();
+      const hasOlderConversation =
+        history.length > 20 ||
+        recentSessions.some(
+          (session) =>
+            session.id !== activeSessionId &&
+            (session.messages.length > 0 || Boolean(session.summary?.text)),
+        );
+      const hasSemanticSources =
+        memoryNotes.length > 0 || indexedDocuments.length > 0 || hasOlderConversation;
+      // One query embedding is shared by memory, conversation and document
+      // retrieval; if Gemini is unavailable, each retriever uses lexical search.
+      const queryVector = hasSemanticSources
+        ? await embedSearchQuery(lastUserText)
+            .then(compressEmbedding)
+            .catch(() => null)
+        : null;
+      const memoryContext = await retrieveRelevantMemories(
+        memoryNotes,
+        lastUserText,
+        5,
+        queryVector,
+      );
       const conversationExcerpts = await retrieveConversationExcerpts({
         query: lastUserText,
         sessions: recentSessions,
         activeSessionId,
         activeMessages: history,
         limit: 4,
+        queryVector,
       });
       const retrievedContext = formatConversationExcerpts(conversationExcerpts);
-      const documentContext = await searchIndexedDocuments(lastUserText, 4);
+      const documentContext = await searchIndexedDocuments(lastUserText, 4, queryVector);
       let activeSummary = summary;
       let contextParts = optimizeContextParts({
         summary: activeSummary?.text,
