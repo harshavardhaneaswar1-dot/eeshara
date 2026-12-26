@@ -219,7 +219,7 @@ export default function LiveScreen() {
 
         // Rotate only when the server rejected the credential. Network,
         // microphone, timeout and model errors should be shown immediately.
-        const keyRejected = /api key|invalid.{0,12}key|key.{0,12}invalid|unauthori[sz]ed|forbidden|\\b401\\b|\\b403\\b/i.test(lastError);
+        const keyRejected = /api key|invalid.{0,12}key|key.{0,12}invalid|unauthori[sz]ed|forbidden|\b401\b|\b403\b/i.test(lastError);
         if (!keyRejected) break;
       }
       haptics.error();
