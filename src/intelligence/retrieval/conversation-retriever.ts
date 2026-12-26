@@ -96,8 +96,6 @@ export async function retrieveConversationExcerpts(args: {
     for (let index = 0; index < endIndex; index += 1) {
       const message = messages[index];
       if (!message?.text.trim()) continue;
-      const score = lexicalScore(queryTerms, message.text);
-      if (score <= 0) continue;
       sources.push({
         key: `conversation-message:${session.id}:${index}`,
         sessionId: session.id,
@@ -117,11 +115,18 @@ export async function retrieveConversationExcerpts(args: {
     .sort((a, b) => b.lexical - a.lexical || b.source.updatedAt - a.source.updatedAt)
     .slice(0, 30)
     .map((item) => item.source);
+  // Include a bounded recent-message pool as well as lexical matches. This
+  // lets vectors recover paraphrases that share no exact query terms.
+  const recentMessageSources = sources
+    .filter((source) => source.sourceKind === 'message')
+    .sort((a, b) => b.updatedAt - a.updatedAt || b.messageIndex - a.messageIndex)
+    .slice(0, 40);
   const semanticSources = [
     ...sources.filter((source) => source.sourceKind === 'summary'),
     ...lexicalCandidates,
+    ...recentMessageSources,
   ].filter((source, index, all) => all.findIndex((item) => item.key === source.key) === index)
-   .slice(0, 50);
+   .slice(0, 80);
 
   try {
     const queryVector = args.queryVector === undefined
