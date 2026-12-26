@@ -339,7 +339,7 @@ export function useLiveSession(options: UseLiveSessionOptions) {
       playCtxRef.current = ctx;
       nextPlayTimeRef.current = 0;
 
-      const session = await connectLiveSession({
+      const sessionOptions = {
         apiKey: apiKey.trim(),
         model: options.model ?? LIVE_MODELS[0],
         voice: options.voice ?? null,
@@ -380,7 +380,18 @@ export function useLiveSession(options: UseLiveSessionOptions) {
           setStatus('error');
           setStatusNote(message);
         },
-      });
+      };
+      let session: LiveSessionHandle;
+      try {
+        session = await connectLiveSession(sessionOptions);
+      } catch (primaryError) {
+        const message = primaryError instanceof Error ? primaryError.message : String(primaryError);
+        const fallbackModel = LIVE_MODELS.find((model) => model !== sessionOptions.model);
+        const modelUnavailable = /model.{0,40}(not found|unsupported|not supported|invalid)|unknown model|model.*404/i.test(message);
+        if (!fallbackModel || !modelUnavailable) throw primaryError;
+        pushEvent(`model ${sessionOptions.model} unavailable; trying ${fallbackModel}`);
+        session = await connectLiveSession({ ...sessionOptions, model: fallbackModel });
+      }
       sessionRef.current = session;
 
       await stream.start();
