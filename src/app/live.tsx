@@ -34,7 +34,7 @@ import { useToast } from '@/components/toast';
 import { control, radius, spacing, type } from '@/constants/tokens';
 import { runSearch } from '@/hooks/use-track-search';
 import { useLiveSession, type LiveToolHandlers } from '@/hooks/use-live-session';
-import { getAllApiKeys } from '@/state/api-keys';
+import { getKeyRing, saveActiveSlot } from '@/state/api-keys';
 import { usePlayerActions } from '@/state/player';
 import { useThemedColors, useThemedStyles, type ThemeColors } from '@/theme';
 import { haptics } from '@/utils/haptics';
@@ -194,8 +194,36 @@ export default function LiveScreen() {
   const handleStart = useCallback(async () => {
     haptics.light();
     try {
-      const keys = await getAllApiKeys();
-      await live.start(keys.gemini ?? '');
+      const ring = await getKeyRing('gemini');
+      const attempts = ring.keys
+        .map((key, index) => ({
+          key,
+          slot: index + 1,
+          distance: (index - (ring.activeSlot - 1) + ring.keys.length) % ring.keys.length,
+        }))
+        .filter((item): item is { key: string; slot: number; distance: number } => Boolean(item.key?.trim()))
+        .sort((a, b) => a.distance - b.distance);
+
+      if (attempts.length === 0) {
+        await live.start('');
+        return;
+      }
+
+      let lastError: string | null = null;
+      for (const attempt of attempts) {
+        lastError = await live.start(attempt.key);
+        if (lastError === null) {
+          await saveActiveSlot('gemini', attempt.slot);
+          return;
+        }
+
+        // Rotate only when the server rejected the credential. Network,
+        // microphone, timeout and model errors should be shown immediately.
+        const keyRejected = /api key|invalid.{0,12}key|key.{0,12}invalid|unauthori[sz]ed|forbidden|\b401\b|\b403\b/i.test(lastError);
+        if (!keyRejected) break;
+      }
+      haptics.error();
+      console.log('[live] all eligible Gemini keys failed', lastError);
     } catch (error) {
       haptics.error();
       console.log('[live] start failed', error);

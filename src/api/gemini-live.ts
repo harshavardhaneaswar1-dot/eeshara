@@ -227,7 +227,9 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 /** Opens the WebSocket, performs the setup handshake, returns a live handle. */
 export function connectLiveSession(options: LiveSessionOptions): Promise<LiveSessionHandle> {
   return new Promise<LiveSessionHandle>((resolve, reject) => {
-    let settled = false;
+    let promiseSettled = false;
+    let setupComplete = false;
+    let setupTimer: ReturnType<typeof setTimeout> | null = null;
     const url = `${LIVE_WS_URL}?key=${encodeURIComponent(options.apiKey)}`;
     let ws: WebSocket;
     try {
@@ -237,9 +239,28 @@ export function connectLiveSession(options: LiveSessionOptions): Promise<LiveSes
       return;
     }
 
+    const clearSetupTimer = () => {
+      if (setupTimer !== null) {
+        clearTimeout(setupTimer);
+        setupTimer = null;
+      }
+    };
+
+    const closeSocket = (code: number, reason: string) => {
+      try {
+        if (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN) {
+          ws.close(code, reason);
+        }
+      } catch {
+        // The native socket may already be closing.
+      }
+    };
+
     const fail = (message: string) => {
-      if (settled) return;
-      settled = true;
+      if (promiseSettled) return;
+      promiseSettled = true;
+      clearSetupTimer();
+      closeSocket(1011, 'Live setup failed');
       reject(new Error(message));
     };
 
@@ -263,11 +284,19 @@ export function connectLiveSession(options: LiveSessionOptions): Promise<LiveSes
       },
     };
 
+    // A socket can open successfully but never receive setupComplete. Bound
+    // both the WebSocket handshake and the Gemini setup phase.
+    setupTimer = setTimeout(() => {
+      fail('Gemini Live connection timed out during setup. Check your network, API key, and model access, then retry.');
+    }, 20000);
+
     ws.onopen = () => {
-      // Setup must be the first message; the session is usable once the
-      // server acknowledges it (surfaced as a 'setup-complete' event).
-      ws.send(JSON.stringify(setupMessage));
-      options.onOpen();
+      try {
+        ws.send(JSON.stringify(setupMessage));
+        options.onOpen();
+      } catch (error) {
+        fail(error instanceof Error ? `Could not send Gemini setup: ${error.message}` : 'Could not send Gemini setup.');
+      }
     };
 
     ws.onmessage = (raw: WebSocketMessageEvent) => {
@@ -275,20 +304,29 @@ export function connectLiveSession(options: LiveSessionOptions): Promise<LiveSes
       try {
         msg = JSON.parse(String(raw.data)) as WireMessage;
       } catch {
-        return; // keep-alives or frames we do not understand — ignore
+        return;
       }
 
       if (msg.setupComplete !== undefined) {
-        if (!settled) {
-          settled = true;
+        if (!promiseSettled) {
+          promiseSettled = true;
+          setupComplete = true;
+          clearSetupTimer();
           resolve(handle);
+          options.onEvent({ type: 'setup-complete' });
         }
-        options.onEvent({ type: 'setup-complete' });
         return;
       }
 
       if (msg.error) {
-        options.onError(msg.error.message || `Server error ${msg.error.code ?? ''}`);
+        const detail = msg.error.message || 'Unknown Gemini Live API error';
+        const message = `Gemini Live API error${msg.error.code ? ` (${msg.error.code})` : ''}: ${detail}`;
+        if (!promiseSettled) {
+          fail(message);
+        } else {
+          options.onError(message);
+          closeSocket(1011, 'Gemini Live server error');
+        }
         return;
       }
 
@@ -330,28 +368,31 @@ export function connectLiveSession(options: LiveSessionOptions): Promise<LiveSes
     };
 
     ws.onerror = () => {
-      fail('Live socket error — check the API key and network.');
-      options.onError('Live socket error');
+      const message = 'Live socket error — check the API key, model access, and network.';
+      if (!promiseSettled) fail(message);
+      else {
+        options.onError(message);
+        closeSocket(1011, 'Live socket error');
+      }
     };
 
     ws.onclose = (event: WebSocketCloseEvent) => {
-      if (!settled) {
-        fail(event.reason || `Socket closed (${event.code})`);
+      clearSetupTimer();
+      if (!promiseSettled) {
+        fail(event.reason || `Gemini Live socket closed before setup (code ${event.code}).`);
         return;
       }
-      options.onClose({ code: event.code ?? 1006, reason: event.reason ?? '' });
+      if (setupComplete) {
+        options.onClose({ code: event.code ?? 1006, reason: event.reason ?? '' });
+      }
     };
 
     const handle: LiveSessionHandle = {
       sendAudioChunk(base64, sampleRate) {
         if (ws.readyState !== WebSocket.OPEN) return;
-        ws.send(
-          JSON.stringify({
-            realtimeInput: {
-              audio: { data: base64, mimeType: `audio/pcm;rate=${sampleRate}` },
-            },
-          }),
-        );
+        ws.send(JSON.stringify({
+          realtimeInput: { audio: { data: base64, mimeType: `audio/pcm;rate=${sampleRate}` } },
+        }));
       },
       sendAudioStreamEnd() {
         if (ws.readyState !== WebSocket.OPEN) return;
@@ -359,35 +400,23 @@ export function connectLiveSession(options: LiveSessionOptions): Promise<LiveSes
       },
       sendText(text) {
         if (ws.readyState !== WebSocket.OPEN) return;
-        ws.send(
-          JSON.stringify({
-            clientContent: {
-              turns: [{ role: 'user', parts: [{ text }] }],
-              turnComplete: true,
-            },
-          }),
-        );
+        ws.send(JSON.stringify({
+          clientContent: { turns: [{ role: 'user', parts: [{ text }] }], turnComplete: true },
+        }));
       },
       sendToolResponses(responses) {
         if (ws.readyState !== WebSocket.OPEN || responses.length === 0) return;
-        ws.send(
-          JSON.stringify({
-            toolResponse: {
-              functionResponses: responses.map((item) => ({
-                id: item.id,
-                name: item.name,
-                response: item.response,
-              })),
-            },
-          }),
-        );
+        ws.send(JSON.stringify({
+          toolResponse: {
+            functionResponses: responses.map((item) => ({
+              id: item.id, name: item.name, response: item.response,
+            })),
+          },
+        }));
       },
       close() {
-        try {
-          ws.close(1000, 'client stop');
-        } catch {
-          // already closing
-        }
+        clearSetupTimer();
+        closeSocket(1000, 'client stop');
       },
     };
   });
