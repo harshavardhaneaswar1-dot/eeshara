@@ -33,6 +33,7 @@ export function assessCompression(
   messages: ChatSessionMessage[],
   summaryText = '',
   coveredMessageCount = 0,
+  additionalContextText = '',
 ): CompressionAssessment {
   const protectedStart = Math.max(0, messages.length - PRESERVED_RECENT_MESSAGES);
   const covered = Math.min(Math.max(0, coveredMessageCount), protectedStart);
@@ -40,6 +41,7 @@ export function assessCompression(
   const recentMessages = messages.slice(protectedStart);
   const estimatedContextTokens =
     estimateTextTokens(summaryText) +
+    estimateTextTokens(additionalContextText) +
     estimateMessageTokens(uncoveredMessages) +
     estimateMessageTokens(recentMessages);
   const thresholdTokens = Math.floor(
@@ -60,8 +62,15 @@ export function assessCompression(
  * If compression is unavailable, keep the protected 20 messages no matter
  * what. Add older raw turns only while they fit the soft budget.
  */
-export function buildFallbackHistory(messages: ChatSessionMessage[]): ChatSessionMessage[] {
+export function buildFallbackHistory(
+  messages: ChatSessionMessage[],
+  reservedContextTokens = 0,
+): ChatSessionMessage[] {
   const recent = messages.slice(-PRESERVED_RECENT_MESSAGES);
+  const availableTokens = Math.max(
+    0,
+    CONVERSATION_CONTEXT_BUDGET_TOKENS - Math.max(0, reservedContextTokens),
+  );
   let used = estimateMessageTokens(recent);
   const older: ChatSessionMessage[] = [];
 
@@ -69,7 +78,7 @@ export function buildFallbackHistory(messages: ChatSessionMessage[]): ChatSessio
     const message = messages[index];
     if (!message) continue;
     const cost = estimateMessageTokens([message]);
-    if (used + cost > CONVERSATION_CONTEXT_BUDGET_TOKENS) break;
+    if (used + cost > availableTokens) break;
     older.unshift(message);
     used += cost;
   }
