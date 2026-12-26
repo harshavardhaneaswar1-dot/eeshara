@@ -34,13 +34,16 @@ export type LiveTurnLine = { speaker: 'you' | 'gemini'; text: string };
 export type LiveToolHandlers = {
   searchMusic?: (query: string, limit: number) => Promise<Record<string, unknown>[]>;
   playMusic?: (url: string) => Promise<Record<string, unknown>>;
-  queueMusic?: (url: string) => Promise<Record<string, unknown>>;
-  controlPlayback?: (
-    action: string,
-    seconds?: number,
-    level?: number,
-  ) => Promise<Record<string, unknown>>;
-  getMusicState?: () => Promise<Record<string, unknown>>;
+  playPlaylist?: (playlist: string) => Promise<Record<string, unknown>>;
+  queueMusic?: (url: string, position?: string) => Promise<Record<string, unknown>>;
+  controlPlayback?: (action: string, seconds?: number, level?: number, title?: string) => Promise<Record<string, unknown>>;
+  getMusicState?: (offset?: number, limit?: number) => Promise<Record<string, unknown>>;
+  getLyrics?: (url?: string) => Promise<Record<string, unknown>>;
+  getLibrary?: (section?: string, limit?: number) => Promise<Record<string, unknown>>;
+  updateLibrary?: (action: string, url?: string) => Promise<Record<string, unknown>>;
+  managePlaylist?: (action: string, playlist?: string, title?: string, urls?: string[], source?: string) => Promise<Record<string, unknown>>;
+  mergePlaylists?: (playlists: string[], title?: string) => Promise<Record<string, unknown>>;
+  setSleepTimer?: (action: string, minutes?: number) => Promise<Record<string, unknown>>;
 };
 
 export type UseLiveSessionOptions = {
@@ -175,12 +178,44 @@ export function useLiveSession(options: UseLiveSessionOptions) {
               String(call.args.action ?? ''),
               Number(call.args.seconds),
               Number(call.args.level),
+              String(call.args.title ?? ''),
             )) ?? { error: 'Playback control is not wired up.' };
             break;
           case 'get_music_state':
-            response = (await handlers.getMusicState?.()) ?? {
-              error: 'Player state is not wired up.',
-            };
+            response = (await handlers.getMusicState?.(
+              Number(call.args.offset) || 0,
+              Number(call.args.limit) || 120,
+            )) ?? { error: 'Player state is not wired up.' };
+            break;
+          case 'play_playlist':
+            response = (await handlers.playPlaylist?.(String(call.args.playlist ?? ''))) ?? { error: 'Saved playlist playback is not wired up.' };
+            break;
+          case 'get_lyrics':
+            response = (await handlers.getLyrics?.(typeof call.args.url === 'string' ? call.args.url : undefined)) ?? { error: 'Lyrics lookup is not wired up.' };
+            break;
+          case 'get_library':
+            response = (await handlers.getLibrary?.(String(call.args.section ?? 'overview'), Number(call.args.limit) || 15)) ?? { error: 'Library access is not wired up.' };
+            break;
+          case 'update_library':
+            response = (await handlers.updateLibrary?.(String(call.args.action ?? ''), typeof call.args.url === 'string' ? call.args.url : undefined)) ?? { error: 'Library updates are not wired up.' };
+            break;
+          case 'manage_playlist':
+            response = (await handlers.managePlaylist?.(
+              String(call.args.action ?? ''),
+              typeof call.args.playlist === 'string' ? call.args.playlist : undefined,
+              typeof call.args.title === 'string' ? call.args.title : undefined,
+              Array.isArray(call.args.urls) ? call.args.urls.filter((v): v is string => typeof v === 'string') : undefined,
+              typeof call.args.source === 'string' ? call.args.source : undefined,
+            )) ?? { error: 'Playlist management is not wired up.' };
+            break;
+          case 'merge_playlists':
+            response = (await handlers.mergePlaylists?.(
+              Array.isArray(call.args.playlists) ? call.args.playlists.filter((v): v is string => typeof v === 'string') : [],
+              typeof call.args.title === 'string' ? call.args.title : undefined,
+            )) ?? { error: 'Playlist merging is not wired up.' };
+            break;
+          case 'set_sleep_timer':
+            response = (await handlers.setSleepTimer?.(String(call.args.action ?? ''), Number(call.args.minutes))) ?? { error: 'Sleep timer is not wired up.' };
             break;
           default:
             response = { error: `Unknown tool ${call.name}` };
