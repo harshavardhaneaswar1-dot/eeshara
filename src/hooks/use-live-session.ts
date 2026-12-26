@@ -21,6 +21,7 @@ import {
   VOICE_SYSTEM_PROMPT,
   type LiveServerEvent,
   type LiveSessionHandle,
+  type LiveSessionOptions,
   type LiveToolCall,
   type LiveToolResponse,
 } from '@/api/gemini-live';
@@ -339,7 +340,7 @@ export function useLiveSession(options: UseLiveSessionOptions) {
       playCtxRef.current = ctx;
       nextPlayTimeRef.current = 0;
 
-      const sessionOptions = {
+      const sessionOptions: LiveSessionOptions = {
         apiKey: apiKey.trim(),
         model: options.model ?? LIVE_MODELS[0],
         voice: options.voice ?? null,
