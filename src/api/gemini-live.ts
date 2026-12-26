@@ -21,9 +21,10 @@ const LIVE_WS_URL =
 
 /** Models known to work with the Live endpoint; the list is overridable per call. */
 export const LIVE_MODELS = [
+  // Current GA conversational voice model (primary).
   'gemini-3.8-live',
-  'gemini-3.1-flash-live-preview',
-  'gemini-2.5-flash-native-audio-preview-12-2025',
+  // GA compatibility fallback; Google lists retirement no earlier than 2027-03-31.
+  'gemini-live-2.5-flash-native-audio',
 ] as const;
 
 /** Prebuilt voice names the API accepts (null/empty → server picks). */
