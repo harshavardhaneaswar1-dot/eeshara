@@ -1,4 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  compressEmbedding,
+  cosineSimilarityCompressed,
+  embedDocumentChunks,
+  embedSearchQuery,
+  GEMINI_EMBEDDING_DIMENSIONS,
+  GEMINI_EMBEDDING_MODEL,
+} from '@/intelligence/embeddings/gemini-embeddings';
 
 const STORAGE_KEY = '@music:ai-document-index-v1';
 const CHUNK_SIZE = 1_000;
@@ -21,6 +29,10 @@ export type IndexedDocumentChunk = {
   totalChunks: number;
   createdAt: number;
   text: string;
+  /** Quantized Gemini Embedding 2 vector; raw source text remains authoritative. */
+  embedding?: number[];
+  embeddingModel?: string;
+  embeddingDimensions?: number;
 };
 
 let cache: IndexedDocumentChunk[] | null = null;
@@ -37,7 +49,12 @@ function isChunk(value: unknown): value is IndexedDocumentChunk {
     typeof item.chunkIndex === 'number' &&
     typeof item.totalChunks === 'number' &&
     typeof item.createdAt === 'number' &&
-    typeof item.text === 'string'
+    typeof item.text === 'string' &&
+    (item.embedding === undefined ||
+      (Array.isArray(item.embedding) &&
+        item.embedding.every((value) => Number.isInteger(value) && value >= -127 && value <= 127))) &&
+    (item.embeddingModel === undefined || typeof item.embeddingModel === 'string') &&
+    (item.embeddingDimensions === undefined || typeof item.embeddingDimensions === 'number')
   );
 }
 
@@ -89,6 +106,15 @@ export async function indexDocumentText(args: {
   if (pieces.length === 0) throw new Error('No readable text was found in this file.');
 
   const current = await loadIndexedDocuments();
+  // Build every vector before replacing the previous index. If Gemini fails,
+  // the old working index remains intact.
+  const vectors = await embedDocumentChunks(
+    pieces.map((text) => ({ title: args.name, text })),
+  );
+  if (vectors.length !== pieces.length) {
+    throw new Error('Gemini did not return an embedding for every document section.');
+  }
+
   const documentId = `doc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   const createdAt = Date.now();
   const nextDocument = pieces.map((text, chunkIndex): IndexedDocumentChunk => ({
@@ -100,11 +126,15 @@ export async function indexDocumentText(args: {
     totalChunks: pieces.length,
     createdAt,
     text,
+    embedding: compressEmbedding(vectors[chunkIndex] ?? []),
+    embeddingModel: GEMINI_EMBEDDING_MODEL,
+    embeddingDimensions: GEMINI_EMBEDDING_DIMENSIONS,
   }));
 
   const retained = current.filter((chunk) => chunk.sourceUri !== args.sourceUri);
-  cache = [...retained, ...nextDocument].slice(-MAX_STORED_CHUNKS);
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(cache));
+  const nextCache = [...retained, ...nextDocument].slice(-MAX_STORED_CHUNKS);
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(nextCache));
+  cache = nextCache;
   return nextDocument.length;
 }
 
@@ -132,18 +162,41 @@ export async function searchIndexedDocuments(
   query: string,
   limit = 4,
 ): Promise<string> {
-  const queryTerms = [...new Set(terms(query))];
-  if (queryTerms.length === 0) return '';
+  if (!query.trim()) return '';
   const documents = await loadIndexedDocuments();
+  if (documents.length === 0) return '';
+
+  const queryTerms = [...new Set(terms(query))];
+  let queryVector: number[] | null = null;
+  if (documents.some((chunk) => chunk.embedding?.length === GEMINI_EMBEDDING_DIMENSIONS)) {
+    try {
+      queryVector = compressEmbedding(await embedSearchQuery(query));
+    } catch {
+      // Offline, quota, or key errors fall back to lexical retrieval.
+    }
+  }
+
   const ranked = documents
     .map((chunk) => {
       const content = chunk.text.toLocaleLowerCase();
       const chunkTerms = new Set(terms(chunk.text));
       const matches = queryTerms.filter((term) => chunkTerms.has(term)).length;
-      const phraseBonus = queryTerms.length > 1 && content.includes(queryTerms.join(' ')) ? 0.3 : 0;
-      return { chunk, score: matches / queryTerms.length + phraseBonus, matches };
+      const lexicalScore =
+        queryTerms.length > 0
+          ? matches / queryTerms.length +
+            (queryTerms.length > 1 && content.includes(queryTerms.join(' ')) ? 0.3 : 0)
+          : 0;
+      const semanticScore =
+        queryVector && chunk.embedding?.length === queryVector.length
+          ? cosineSimilarityCompressed(queryVector, chunk.embedding)
+          : -1;
+      const score =
+        semanticScore >= 0
+          ? semanticScore * 0.8 + Math.min(1, lexicalScore) * 0.2
+          : lexicalScore;
+      return { chunk, score, matches };
     })
-    .filter((item) => item.matches > 0)
+    .filter((item) => item.score > 0 || item.matches > 0)
     .sort((a, b) => b.score - a.score || b.chunk.createdAt - a.chunk.createdAt)
     .slice(0, limit);
 
