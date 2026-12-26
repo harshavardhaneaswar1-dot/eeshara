@@ -58,6 +58,7 @@ export async function retrieveConversationExcerpts(args: {
   activeSessionId: string;
   activeMessages: ChatSessionMessage[];
   limit?: number;
+  queryVector?: number[] | null;
 }): Promise<RetrievedConversationExcerpt[]> {
   if (!args.query.trim()) return [];
   const queryTerms = [...new Set(terms(args.query))];
@@ -114,15 +115,23 @@ export async function retrieveConversationExcerpts(args: {
     .map((source) => ({ source, lexical: lexicalScore(queryTerms, source.text) }))
     .filter((item) => item.lexical > 0)
     .sort((a, b) => b.lexical - a.lexical || b.source.updatedAt - a.source.updatedAt)
-    .slice(0, 50)
+    .slice(0, 30)
     .map((item) => item.source);
+  const semanticSources = [
+    ...sources.filter((source) => source.sourceKind === 'summary'),
+    ...lexicalCandidates,
+  ].filter((source, index, all) => all.findIndex((item) => item.key === source.key) === index)
+   .slice(0, 50);
 
   try {
-    const queryVector = compressEmbedding(await embedSearchQuery(args.query));
+    const queryVector = args.queryVector === undefined
+      ? compressEmbedding(await embedSearchQuery(args.query))
+      : args.queryVector;
+    if (!queryVector) throw new Error('Semantic query vector unavailable.');
     const vectors = await Promise.all(
-      sources.map((source) => getCachedEmbedding(source.key, source.text)),
+      semanticSources.map((source) => getCachedEmbedding(source.key, source.text)),
     );
-    const missing = sources
+    const missing = semanticSources
       .map((source, index) => ({ source, index }))
       .filter(({ index }) => !vectors[index])
       .slice(0, 50);
@@ -145,7 +154,7 @@ export async function retrieveConversationExcerpts(args: {
       });
     }
 
-    sources.forEach((source, index) => {
+    semanticSources.forEach((source, index) => {
       const vector = vectors[index];
       if (!vector) return;
       const semantic = cosineSimilarityCompressed(queryVector, vector);
