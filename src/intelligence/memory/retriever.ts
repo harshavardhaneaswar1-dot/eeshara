@@ -10,7 +10,7 @@ const STOP_WORDS = new Set([
 function terms(value: string): string[] {
   return value
     .toLocaleLowerCase()
-    .split(/\\s+/)
+    .split(/\s+/)
     .map((part) => part.replace(/^[.,!?;:()[\\]{}"']+|[.,!?;:()[\\]{}"']+$/g, ''))
     .filter((part) => part.length > 1 && !STOP_WORDS.has(part));
 }
@@ -35,5 +35,5 @@ export function retrieveRelevantMemories(
     .sort((a, b) => b.score - a.score || b.note.createdAt - a.note.createdAt)
     .slice(0, limit);
 
-  return ranked.map(({ note }) => `- ${note.text}`).join('\\n');
+  return ranked.map(({ note }) => `- ${note.text}`).join('\n');
 }
