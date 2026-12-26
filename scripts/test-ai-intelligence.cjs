@@ -50,6 +50,7 @@ function makeStorage() {
     async setItem(key, value) { values.set(key, value); },
     async removeItem(key) { values.delete(key); },
     async multiRemove(keys) { keys.forEach((key) => values.delete(key)); },
+    async multiGet(keys) { return keys.map((key) => [key, values.has(key) ? values.get(key) : null]); },
   };
 }
 
@@ -219,7 +220,7 @@ async function main() {
     cosineSimilarityCompressed: embeddingModule.cosineSimilarityCompressed,
     embedSearchQuery: async () => makeVector(1),
     embedDocumentChunks: async (chunks) =>
-      chunks.map((chunk) => chunk.text.includes('orchid') ? makeVector(1) : makeVector(0, 1)),
+      chunks.map((chunk) => chunk.text.toLowerCase().includes('orchid') ? makeVector(1) : makeVector(0, 1)),
   };
   const conversationRetriever = loadTsModule(
     'src/intelligence/retrieval/conversation-retriever.ts',
@@ -244,7 +245,56 @@ async function main() {
     'semantic conversation retrieval must find paraphrases without shared keywords');
   assert.match(semanticConversation[0].text, /Orchid flowers/);
 
-  console.log('AI intelligence regression tests passed: compression, context limits, Gemini embedding contract, vector cache, document RAG, and semantic conversation retrieval.');
+  const memoryStorage = makeStorage();
+  const memoryStore = loadTsModule(
+    'src/state/memory.ts',
+    {
+      '@react-native-async-storage/async-storage': memoryStorage,
+      '@/intelligence/embeddings/embedding-cache': {
+        removeCachedEmbedding: async () => undefined,
+        removeCachedEmbeddingsByPrefix: async () => undefined,
+      },
+    },
+  );
+  await memoryStore.loadMemory();
+  await memoryStore.setAutoMemoryEnabled(true);
+  const revisionBeforeClear = memoryStore.getMemoryRevision();
+  await memoryStore.clearMemory();
+  const lateMemories = await memoryStore.addAutomaticMemories(
+    ['The user prefers concise technical explanations for ongoing projects.'],
+    'session-before-clear',
+    revisionBeforeClear,
+  );
+  assert.equal(lateMemories.length, 0,
+    'an extraction started before Clear all must not restore deleted memories');
+  assert.equal((await memoryStore.loadMemory()).length, 0);
+
+  let summaryRequestOptions = null;
+  let summaryPrompt = '';
+  const summaryGenerator = loadTsModule(
+    'src/intelligence/compression/summary-generator.ts',
+    {
+      '@/api/chat-ai': {
+        requestChatReply: async (turns, keys, attachments, options) => {
+          summaryPrompt = turns[0].content;
+          summaryRequestOptions = options;
+          return { text: '## Topics and goals\\nThe user is planning an app.\\n## Pending work\\nTest retrieval.' };
+        },
+      },
+    },
+  );
+  const generatedSummary = await summaryGenerator.generateConversationSummary({
+    messages: [{ role: 'user', text: 'I am planning an app and need to test retrieval.' }],
+    startIndex: 0,
+    keys: {},
+    model: 'auto',
+  });
+  assert.match(generatedSummary, /planning an app/);
+  assert.match(summaryPrompt, /message 1 · USER/);
+  assert.equal(summaryRequestOptions.disableTools, true);
+  assert.equal(summaryRequestOptions.maxOutputTokens, 700);
+
+  console.log('AI intelligence regression tests passed: compression, context limits, Gemini embedding contract, vector cache, document RAG, semantic conversation retrieval, memory-clear safety, and summary generation.');
 }
 
 main().catch((error) => {
