@@ -102,6 +102,7 @@ import {
   estimateTextTokens,
 } from '@/intelligence/compression/context-budget';
 import { generateConversationSummary } from '@/intelligence/compression/summary-generator';
+import { optimizeContextParts } from '@/intelligence/optimization/context-optimizer';
 import { retrieveRelevantMemories } from '@/intelligence/memory/retriever';
 import {
   formatConversationExcerpts,
@@ -1610,14 +1611,32 @@ export function AssistantTab() {
       // kept only when a saved conversation genuinely begins with one.
       const firstUser = nextMessages.findIndex((message) => message.role === 'user');
       const history = firstUser > 0 ? nextMessages.slice(firstUser) : nextMessages;
+      const lastUserText =
+        [...history].reverse().find((message) => message.role === 'user')?.text ?? '';
+      const memoryNotes = await loadMemory();
+      const memoryContext = retrieveRelevantMemories(memoryNotes, lastUserText);
+      const conversationExcerpts = retrieveConversationExcerpts({
+        query: lastUserText,
+        sessions: recentSessions,
+        activeSessionId,
+        activeMessages: history,
+        limit: 4,
+      });
+      const retrievedContext = formatConversationExcerpts(conversationExcerpts);
       let activeSummary = summary;
+      let contextParts = optimizeContextParts({
+        summary: activeSummary?.text,
+        memory: memoryContext,
+        retrieved: retrievedContext,
+      });
 
-      // Compression runs only when the configured history budget reaches 70%.
-      // The latest 20 messages are never included in a summary.
+      // Compression runs only when the complete Eeshara context budget reaches
+      // 70%. The latest 20 messages are never included in a summary.
       const assessment = assessCompression(
         history,
-        activeSummary?.text ?? '',
+        contextParts.summary,
         activeSummary?.coveredMessageCount ?? 0,
+        [contextParts.memory, contextParts.retrieved].filter(Boolean).join('\\n'),
       );
       if (assessment.shouldCompress) {
         try {
@@ -1642,6 +1661,11 @@ export function AssistantTab() {
             tokenCount: estimateTextTokens(text),
           };
           setSummary(activeSummary);
+          contextParts = optimizeContextParts({
+            summary: activeSummary.text,
+            memory: memoryContext,
+            retrieved: retrievedContext,
+          });
         } catch {
           // A failed checkpoint must not fail the user's chat turn. Keep the
           // previous valid summary and fall back to recent original messages.
@@ -1654,28 +1678,16 @@ export function AssistantTab() {
       const unsummarized = activeSummary
         ? history.slice(Math.min(activeSummary.coveredMessageCount, history.length))
         : history;
-      const promptHistory = buildFallbackHistory(unsummarized);
+      const promptHistory = buildFallbackHistory(unsummarized, contextParts.estimatedTokens);
       const turns = promptHistory.map((message) => ({
         role: message.role === 'user' ? ('user' as const) : ('assistant' as const),
         content: message.text,
       }));
-      const lastUserText =
-        [...history].reverse().find((message) => message.role === 'user')?.text ?? '';
-      const memoryNotes = await loadMemory();
-      const memoryContext = retrieveRelevantMemories(memoryNotes, lastUserText);
-      const conversationExcerpts = retrieveConversationExcerpts({
-        query: lastUserText,
-        sessions: recentSessions,
-        activeSessionId,
-        activeMessages: history,
-        limit: 4,
-      });
-      const retrievedContext = formatConversationExcerpts(conversationExcerpts);
       const reply = await requestChatReply(turns, keys, prepared, {
         model: modelChoice,
-        conversationSummary: activeSummary?.text,
-        memoryContext,
-        retrievedContext,
+        conversationSummary: contextParts.summary,
+        memoryContext: contextParts.memory,
+        retrievedContext: contextParts.retrieved,
         playMusic: playMusicFromChat,
         searchMusic: searchMusicFromChat,
         searchYouTube: searchYouTubeFromChat,
