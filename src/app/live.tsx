@@ -171,6 +171,7 @@ function useVoiceTools(): LiveToolHandlers {
         }
         case 'remove': {
           const needle = normalizeText(title ?? '');
+          if (!needle) return result(false, 'A song title is required to remove an upcoming track.');
           const target = snapshot.queue.slice(snapshot.currentIndex + 1).find(t => normalizeText(t.title) === needle)
             ?? snapshot.queue.slice(snapshot.currentIndex + 1).find(t => normalizeText(t.title).includes(needle));
           if (!needle || !target) return result(false, 'No matching upcoming song was found.');
