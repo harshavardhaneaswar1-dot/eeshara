@@ -1,4 +1,14 @@
 import type { MemoryNote } from '@/state/memory';
+import {
+  compressEmbedding,
+  cosineSimilarityCompressed,
+  embedDocumentChunks,
+  embedSearchQuery,
+} from '@/intelligence/embeddings/gemini-embeddings';
+import {
+  getCachedEmbedding,
+  setCachedEmbeddings,
+} from '@/intelligence/embeddings/embedding-cache';
 
 const STOP_WORDS = new Set([
   'the','and','for','that','this','with','from','what','when','where','which',
@@ -11,29 +21,73 @@ function terms(value: string): string[] {
   return value
     .toLocaleLowerCase()
     .split(/\s+/)
-    .map((part) => part.replace(/^[.,!?;:()[\\]{}"']+|[.,!?;:()[\\]{}"']+$/g, ''))
+    .map((part) => part.replace(/^[.,!?;:()[\]{}"']+|[.,!?;:()[\]{}"']+$/g, ''))
     .filter((part) => part.length > 1 && !STOP_WORDS.has(part));
 }
 
-/** Select only notes that match the current request; never inject the whole vault. */
-export function retrieveRelevantMemories(
+/** Semantic memory retrieval with a lexical fallback when Gemini is unavailable. */
+export async function retrieveRelevantMemories(
   notes: MemoryNote[],
   query: string,
   limit = 5,
-): string {
+): Promise<string> {
+  if (!query.trim() || notes.length === 0) return '';
   const queryTerms = [...new Set(terms(query))];
-  if (queryTerms.length === 0 || notes.length === 0) return '';
+  const lexical = notes.map((note) => {
+    const noteTerms = new Set(terms(note.text));
+    const matches = queryTerms.filter((term) => noteTerms.has(term)).length;
+    return { note, matches, lexicalScore: queryTerms.length ? matches / queryTerms.length : 0 };
+  });
 
-  const ranked = notes
-    .map((note) => {
-      const noteTerms = new Set(terms(note.text));
-      const matches = queryTerms.filter((term) => noteTerms.has(term)).length;
-      const score = matches / queryTerms.length;
-      return { note, score, matches };
-    })
-    .filter((item) => item.matches > 0)
-    .sort((a, b) => b.score - a.score || b.note.createdAt - a.note.createdAt)
-    .slice(0, limit);
+  try {
+    const queryVector = compressEmbedding(await embedSearchQuery(query));
+    const vectors = await Promise.all(
+      notes.map((note) => getCachedEmbedding(`memory:${note.id}`, note.text)),
+    );
+    const missing = notes
+      .map((note, index) => ({ note, index }))
+      .filter(({ index }) => !vectors[index]);
 
-  return ranked.map(({ note }) => `- ${note.text}`).join('\n');
+    if (missing.length > 0) {
+      const generated = await embedDocumentChunks(
+        missing.map(({ note }) => ({ title: 'User memory', text: note.text })),
+      );
+      const cacheEntries = missing.map(({ note }, index) => ({
+        key: `memory:${note.id}`,
+        text: note.text,
+        vector: compressEmbedding(generated[index] ?? []),
+      }));
+      await setCachedEmbeddings(cacheEntries);
+      missing.forEach(({ index }, offset) => {
+        vectors[index] = cacheEntries[offset]?.vector ?? null;
+      });
+    }
+
+    return notes
+      .map((note, index) => {
+        const vector = vectors[index];
+        const lexicalScore = lexical[index]?.lexicalScore ?? 0;
+        const semanticScore = vector
+          ? cosineSimilarityCompressed(queryVector, vector)
+          : -1;
+        return {
+          note,
+          score: semanticScore >= 0
+            ? semanticScore * 0.8 + lexicalScore * 0.2
+            : lexicalScore,
+        };
+      })
+      .filter((item) => item.score > 0.15)
+      .sort((a, b) => b.score - a.score || b.note.createdAt - a.note.createdAt)
+      .slice(0, limit)
+      .map(({ note }) => `- ${note.text}`)
+      .join('\n');
+  } catch {
+    return lexical
+      .filter((item) => item.matches > 0)
+      .sort((a, b) => b.lexicalScore - a.lexicalScore || b.note.createdAt - a.note.createdAt)
+      .slice(0, limit)
+      .map(({ note }) => `- ${note.text}`)
+      .join('\n');
+  }
 }
