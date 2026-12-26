@@ -94,6 +94,14 @@ import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 import { normalizeText } from '@/utils/track-text';
 import { confirm } from '@/utils/confirm';
+import { loadMemory } from '@/state/memory';
+import type { ChatConversationSummary } from '@/state/chat-sessions';
+import {
+  assessCompression,
+  buildFallbackHistory,
+  estimateTextTokens,
+} from '@/intelligence/compression/context-budget';
+import { generateConversationSummary } from '@/intelligence/compression/summary-generator';
 
 type ChatMessage = ChatSessionMessage;
 
@@ -497,6 +505,7 @@ export function AssistantTab() {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [summary, setSummary] = useState<ChatConversationSummary | null>(null);
   // True while a provider request is in flight — drives the typing row and
   // blocks a second send until the reply lands.
   const [busy, setBusy] = useState(false);
@@ -648,6 +657,7 @@ export function AssistantTab() {
         id: activeSessionId,
         title,
         messages,
+        summary: summary ?? undefined,
         updatedAt: Date.now(),
       }).then((sessions) => {
         setRecentSessions(sessions);
@@ -655,7 +665,7 @@ export function AssistantTab() {
     }, 1000);
 
     return () => clearTimeout(timer);
-  }, [activeSessionId, messages]);
+  }, [activeSessionId, messages, summary]);
 
   // Reload keys whenever the tab regains focus (returning from API keys), so
   // the model picker reflects a key that was just added or removed.
@@ -690,6 +700,7 @@ export function AssistantTab() {
     lastAttachmentsRef.current = [];
     setActiveSessionId(createChatSessionId());
     setMessages([]);
+    setSummary(null);
     setDraft('');
     setPendingAttachments([]);
     setLastModel(null);
@@ -725,6 +736,7 @@ export function AssistantTab() {
     renamedTitlesRef.current.set(session.id, session.title);
     setActiveSessionId(session.id);
     setMessages(session.messages);
+    setSummary(session.summary ?? null);
     setDraft('');
     setPendingAttachments([]);
     setLastModel(null);
@@ -1541,6 +1553,7 @@ export function AssistantTab() {
       id: activeSessionId,
       title,
       messages,
+      summary: summary ?? undefined,
       updatedAt: Date.now(),
     });
     renamedTitlesRef.current.set(activeSessionId, title);
@@ -1613,13 +1626,61 @@ export function AssistantTab() {
       // kept only when a saved conversation genuinely begins with one.
       const firstUser = nextMessages.findIndex((message) => message.role === 'user');
       const history = firstUser > 0 ? nextMessages.slice(firstUser) : nextMessages;
-      // Keep the newest turns inside the 2,000-token prompt budget.
-      const turns = trimChatHistory(history).map((message) => ({
+      let activeSummary = summary;
+
+      // Compression runs only when the configured history budget reaches 70%.
+      // The latest 20 messages are never included in a summary.
+      const assessment = assessCompression(
+        history,
+        activeSummary?.text ?? '',
+        activeSummary?.coveredMessageCount ?? 0,
+      );
+      if (assessment.shouldCompress) {
+        try {
+          const startIndex = Math.min(
+            activeSummary?.coveredMessageCount ?? 0,
+            assessment.protectedStart,
+          );
+          const olderMessages = history.slice(startIndex, assessment.protectedStart);
+          const text = await generateConversationSummary({
+            previousSummary: activeSummary?.text,
+            messages: olderMessages,
+            startIndex,
+            keys,
+            model: modelChoice,
+            signal: controller.signal,
+          });
+          activeSummary = {
+            version: (activeSummary?.version ?? 0) + 1,
+            text,
+            coveredMessageCount: assessment.protectedStart,
+            createdAt: Date.now(),
+            tokenCount: estimateTextTokens(text),
+          };
+          setSummary(activeSummary);
+        } catch {
+          // A failed checkpoint must not fail the user's chat turn. Keep the
+          // previous valid summary and fall back to recent original messages.
+          toast('Could not compact chat history; continuing with saved messages.', 'warning');
+        }
+      }
+
+      // Summarized source messages stay in storage. Only the checkpoint and
+      // messages not yet covered by it are sent to the model.
+      const unsummarized = activeSummary
+        ? history.slice(Math.min(activeSummary.coveredMessageCount, history.length))
+        : history;
+      const promptHistory = buildFallbackHistory(unsummarized);
+      const turns = promptHistory.map((message) => ({
         role: message.role === 'user' ? ('user' as const) : ('assistant' as const),
         content: message.text,
       }));
+      const memoryNotes = await loadMemory();
+      const memoryContext = memoryNotes.map((note) => `- ${note.text}`).join('\n');
       const reply = await requestChatReply(turns, keys, prepared, {
         model: modelChoice,
+        conversationSummary: activeSummary?.text,
+        memoryContext,
         playMusic: playMusicFromChat,
         searchMusic: searchMusicFromChat,
         searchYouTube: searchYouTubeFromChat,
