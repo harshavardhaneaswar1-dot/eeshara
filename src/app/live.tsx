@@ -25,7 +25,6 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { getLyrics, LYRICS_SOURCE_LABELS } from '@/api/lyrics';
 import { getMovieSongs } from '@/api/movie-songs';
 import { searchYouTube } from '@/api/youtube';
 import { resolveMusicLink } from '@/api/music-link';
@@ -96,9 +95,9 @@ function useVoiceTools(): LiveToolHandlers {
   return useMemo(() => ({
     searchYouTube: async (query, limit) => {
       const tracks = await searchYouTube(query, limit);
-      return tracks.filter(track => track.source === 'youtube').map(track => ({ title:track.title, artist:track.artist, source:'youtube', duration:track.duration, url:`https://www.youtube.com/watch?v=${track.videoId}` }));
+      return tracks.flatMap(track => track.source === 'youtube' ? [{ title:track.title, artist:track.artist, source:'youtube', duration:track.duration, url:`https://www.youtube.com/watch?v=${track.videoId}` }] : []);
     },
-    movieSongs: async (movie, limit) => getMovieSongs(movie, limit),
+    movieSongs: async (movie, limit) => ({ ...(await getMovieSongs(movie, limit)) }),
     searchMusic: async (query, limit) => {
       const outcome = await runSearch(query, 'combine');
       return outcome.tracks.map((track) => ({
@@ -199,13 +198,6 @@ function useVoiceTools(): LiveToolHandlers {
         queueTotal: snapshot.queue.length, queueOffset: safeOffset, currentIndex: snapshot.currentIndex,
         shuffle: snapshot.shuffle, repeat: snapshot.repeat,
       };
-    },
-    getLyrics: async (url) => {
-      const track = url ? await resolveTrack(url) : player.getState().current;
-      if (!track) throw new Error('Nothing is playing. Give me a song link or start a song first.');
-      const result = await getLyrics(track);
-      if (!result.text) return { found: false, title: track.title, source: 'none', detail: 'No lyrics were found.' };
-      return { found: true, title: track.title, artist: track.artist, source: LYRICS_SOURCE_LABELS[result.source as keyof typeof LYRICS_SOURCE_LABELS] ?? result.source, lyrics: result.text.slice(0, 12000) };
     },
     getLibrary: async (section = 'overview', limit = 15) => {
       const all = playlists.getPlaylists();
