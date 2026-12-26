@@ -20,7 +20,7 @@ export type RetrievedConversationExcerpt = {
 function terms(value: string): string[] {
   return value
     .toLocaleLowerCase()
-    .split(/\\s+/)
+    .split(/\s+/)
     .map((part) => part.replace(/^[.,!?;:()[\\]{}"']+|[.,!?;:()[\\]{}"']+$/g, ''))
     .filter((part) => part.length > 1 && !STOP_WORDS.has(part));
 }
@@ -70,7 +70,7 @@ export function retrieveConversationExcerpts(args: {
         role: message.role === 'user' ? 'user' : 'assistant',
         messageIndex: index,
         updatedAt,
-        text: message.text.replace(/\\s+/g, ' ').trim().slice(0, 900),
+        text: message.text.replace(/\s+/g, ' ').trim().slice(0, 900),
         score,
       });
     }
@@ -104,7 +104,7 @@ export function formatConversationExcerpts(
   return excerpts
     .map(
       (item) =>
-        `[Saved conversation: ${item.title} · message ${item.messageIndex + 1} · ${item.role}]\\n${item.text}`,
+        `[Saved conversation: ${item.title} · message ${item.messageIndex + 1} · ${item.role}]\n${item.text}`,
     )
-    .join('\\n\\n');
+    .join('\n\n');
 }
