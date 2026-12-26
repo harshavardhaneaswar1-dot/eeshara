@@ -8,7 +8,7 @@ const MAX_BATCH_SIZE = 24;
 
 type EmbeddingResponse = {
   embedding?: { values?: number[] };
-  embeddings?: Array<{ values?: number[] }>;
+  embeddings?: { values?: number[] }[];
 };
 
 export class EmbeddingRequestError extends Error {
@@ -140,7 +140,7 @@ export async function embedSearchQuery(query: string): Promise<number[]> {
 
 /** Embeds independent document chunks in batches and returns normalized, compact vectors. */
 export async function embedDocumentChunks(
-  chunks: Array<{ title: string; text: string }>,
+  chunks: { title: string; text: string }[],
   signal?: AbortSignal,
 ): Promise<number[][]> {
   const result: number[][] = [];
