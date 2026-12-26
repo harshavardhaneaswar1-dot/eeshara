@@ -1621,7 +1621,7 @@ export function AssistantTab() {
         [...history].reverse().find((message) => message.role === 'user')?.text ?? '';
       const memoryNotes = await loadMemory();
       const memoryContext = await retrieveRelevantMemories(memoryNotes, lastUserText);
-      const conversationExcerpts = retrieveConversationExcerpts({
+      const conversationExcerpts = await retrieveConversationExcerpts({
         query: lastUserText,
         sessions: recentSessions,
         activeSessionId,
