@@ -161,14 +161,18 @@ function terms(value: string): string[] {
 export async function searchIndexedDocuments(
   query: string,
   limit = 4,
+  suppliedQueryVector?: number[] | null,
 ): Promise<string> {
   if (!query.trim()) return '';
   const documents = await loadIndexedDocuments();
   if (documents.length === 0) return '';
 
   const queryTerms = [...new Set(terms(query))];
-  let queryVector: number[] | null = null;
-  if (documents.some((chunk) => chunk.embedding?.length === GEMINI_EMBEDDING_DIMENSIONS)) {
+  let queryVector: number[] | null = suppliedQueryVector ?? null;
+  if (
+    suppliedQueryVector === undefined &&
+    documents.some((chunk) => chunk.embedding?.length === GEMINI_EMBEDDING_DIMENSIONS)
+  ) {
     try {
       queryVector = compressEmbedding(await embedSearchQuery(query));
     } catch {
