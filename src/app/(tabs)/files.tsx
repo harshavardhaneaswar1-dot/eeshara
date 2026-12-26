@@ -22,6 +22,8 @@ import { useFileGroups, type FileGroup } from '@/state/file-groups';
 import {
   deleteDeviceFile,
   fileKind,
+  isFileAccessGranted,
+  openFileAccessSettings,
   type RecentFile,
 } from '@/state/recent-files';
 import { confirm } from '@/utils/confirm';
@@ -451,11 +453,17 @@ export default function FilesRoute() {
       message: `${file.name} will be permanently removed from this phone. This cannot be undone.`,
       confirmLabel: 'Delete',
       destructive: true,
-    }).then((approved) => {
+    }).then(async (approved) => {
       if (!approved) return;
-      void deleteDeviceFile(file).then((deleted) => {
+      if (!isFileAccessGranted()) {
+        toast('Allow Eeshara “All files access” to delete device files.', 'warning');
+        openFileAccessSettings();
+        return;
+      }
+      try {
+        const deleted = await deleteDeviceFile(file);
         if (!deleted) {
-          toast('Could not delete this file', 'warning');
+          toast('Android could not delete this file. Check file access or whether another app is using it.', 'warning');
           return;
         }
         for (const group of groups) {
@@ -466,7 +474,9 @@ export default function FilesRoute() {
         closeSheet();
         setReloadToken((value) => value + 1);
         toast('Deleted from device');
-      });
+      } catch {
+        toast('Could not delete this file', 'warning');
+      }
     });
   };
 
