@@ -27,6 +27,11 @@ import { Button } from '@/components/ui';
 import { radius, spacing, type } from '@/constants/tokens';
 import { fileKind, fileExtension } from '@/state/recent-files';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
+import {
+  indexDocumentText,
+  isDocumentIndexed,
+  removeIndexedDocument,
+} from '@/intelligence/rag/document-store';
 
 type SearchMatch = { index: number; length: number };
 type SheetData = { name: string; rows: string[][] };
@@ -166,6 +171,19 @@ export default function FileViewerScreen() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [currentMatch, setCurrentMatch] = useState(0);
+  const [indexedInAi, setIndexedInAi] = useState(false);
+  const [indexingInAi, setIndexingInAi] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setIndexedInAi(false);
+    if (uri) {
+      void isDocumentIndexed(uri).then((indexed) => {
+        if (!cancelled) setIndexedInAi(indexed);
+      });
+    }
+    return () => { cancelled = true; };
+  }, [uri]);
 
   useEffect(() => {
     let cancelled = false;
@@ -247,6 +265,46 @@ export default function FileViewerScreen() {
   };
 
   const showSearch = !!searchText && (textLike || csvLike || xlsxLike || docxLike);
+  const canIndexInAi = !!uri && !!searchText.trim() && (textLike || csvLike || xlsxLike || docxLike);
+
+  const toggleAiIndex = () => {
+    if (!uri || indexingInAi) return;
+    const action = async () => {
+      setIndexingInAi(true);
+      try {
+        if (indexedInAi) {
+          await removeIndexedDocument(uri);
+          setIndexedInAi(false);
+          Alert.alert('Removed from AI knowledge', 'This file will no longer be used as a document source.');
+        } else {
+          const count = await indexDocumentText({
+            name,
+            sourceUri: uri,
+            text: searchText,
+          });
+          setIndexedInAi(true);
+          Alert.alert('Added to AI knowledge', `Eeshara indexed ${count} text sections from this file.`);
+        }
+      } catch (error) {
+        Alert.alert(
+          'Could not update AI knowledge',
+          error instanceof Error ? error.message : 'Please try again.',
+        );
+      } finally {
+        setIndexingInAi(false);
+      }
+    };
+    Alert.alert(
+      indexedInAi ? 'Remove from AI knowledge?' : 'Add to AI knowledge?',
+      indexedInAi
+        ? 'Eeshara will stop retrieving information from this document. The original file will not be deleted.'
+        : 'Eeshara will store extracted text from this document locally so the assistant can search it in future chats.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: indexedInAi ? 'Remove' : 'Add', onPress: () => void action() },
+      ],
+    );
+  };
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
@@ -256,6 +314,14 @@ export default function FileViewerScreen() {
           <Text numberOfLines={1} style={styles.title}>{name}</Text>
           <Text numberOfLines={1} style={styles.subtitle}>{extOf(name).toUpperCase() || kind}</Text>
         </View>
+        {canIndexInAi ? (
+          <Button
+            label={indexingInAi ? 'Saving…' : indexedInAi ? 'In AI' : 'Add to AI'}
+            variant={indexedInAi ? 'secondary' : 'primary'}
+            onPress={toggleAiIndex}
+            disabled={indexingInAi}
+          />
+        ) : null}
         {showSearch ? (
           <PressableScale onPress={() => setSearchOpen((v) => !v)} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Search in file">
             <SymbolView name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }} size={20} tintColor={tc.text} />
