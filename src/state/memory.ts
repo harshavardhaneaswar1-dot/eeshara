@@ -22,6 +22,7 @@ let cache: MemoryNote[] = [];
 let loaded = false;
 let loadFailed = false;
 let loadPromise: Promise<MemoryNote[]> | null = null;
+let memoryRevision = 0;
 
 function isMemoryNote(value: unknown): value is MemoryNote {
   if (!value || typeof value !== 'object') return false;
@@ -104,6 +105,11 @@ export async function loadAutoMemoryEnabled(): Promise<boolean> {
 
 export async function setAutoMemoryEnabled(enabled: boolean): Promise<void> {
   await AsyncStorage.setItem(AUTO_ENABLED_KEY, enabled ? '1' : '0');
+  memoryRevision += 1;
+}
+
+export function getMemoryRevision(): number {
+  return memoryRevision;
 }
 
 export async function addMemory(text: string): Promise<MemoryNote | null> {
@@ -126,8 +132,10 @@ export async function addMemory(text: string): Promise<MemoryNote | null> {
 export async function addAutomaticMemories(
   candidates: string[],
   sourceSessionId: string,
+  expectedRevision?: number,
 ): Promise<MemoryNote[]> {
   await loadMemory();
+  if (expectedRevision !== undefined && expectedRevision !== memoryRevision) return [];
   const added: MemoryNote[] = [];
   const normalize = (value: string) => value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
@@ -175,6 +183,7 @@ export async function removeMemory(id: string): Promise<void> {
 }
 
 export async function clearMemory(): Promise<void> {
+  memoryRevision += 1;
   manualCache = [];
   automaticCache = [];
   refreshCombinedCache();
