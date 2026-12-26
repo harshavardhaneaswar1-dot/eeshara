@@ -139,6 +139,16 @@ function buildVoiceToolDeclarations() {
       parameters: { type: 'OBJECT', properties: { query: { type: 'STRING', description: 'Song, artist, album or mood.' }, limit: { type: 'INTEGER', description: '1 to 8 results.' } }, required: ['query'] },
     },
     {
+      name: 'search_youtube',
+      description: 'Search YouTube specifically when the app catalog does not find the requested song or the user explicitly asks for YouTube. Returns playable watch URLs. Never invent URLs.',
+      parameters: { type: 'OBJECT', properties: { query: { type: 'STRING' }, limit: { type: 'INTEGER' } }, required: ['query'] },
+    },
+    {
+      name: 'movie_songs',
+      description: 'Find a movie soundtrack album and its songs in the user’s configured language. Use for film soundtrack requests before a general song search. Returns song titles and playable URLs.',
+      parameters: { type: 'OBJECT', properties: { movie: { type: 'STRING' }, limit: { type: 'INTEGER' } }, required: ['movie'] },
+    },
+    {
       name: 'play_music',
       description: 'Play one song or a remote album/playlist from a direct JioSaavn or YouTube URL. Search first if the user has not provided a link.',
       parameters: { type: 'OBJECT', properties: { url: { type: 'STRING', description: 'Direct song, album or playlist URL.' } }, required: ['url'] },
