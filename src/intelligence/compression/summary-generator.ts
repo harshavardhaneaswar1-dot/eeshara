@@ -1,7 +1,4 @@
-import {
-  requestChatReply,
-  type ChatTurn,
-} from '@/api/chat-ai';
+import { requestChatReply } from '@/api/chat-ai';
 import type { ProviderKeys } from '@/state/api-keys';
 import type { ChatModelId } from '@/state/model-choice';
 import type { ChatSessionMessage } from '@/state/chat-sessions';
@@ -26,7 +23,7 @@ const SUMMARY_SYSTEM_INSTRUCTION = [
 ].join('\n');
 
 const MAX_BATCH_TOKENS = 5_000;
-const MAX_SUMMARY_CHARS = 6_000;
+const MAX_SUMMARY_CHARS = 3_600;
 
 function splitIntoBatches(
   messages: ChatSessionMessage[],
@@ -92,7 +89,7 @@ async function summarizeBatch(args: {
       signal: args.signal,
       disableTools: true,
       systemInstruction: SUMMARY_SYSTEM_INSTRUCTION,
-      maxOutputTokens: 1_200,
+      maxOutputTokens: 700,
       temperature: 0.2,
     },
   );
