@@ -40,7 +40,6 @@ export type LiveToolHandlers = {
   queueMusic?: (url: string, position?: string) => Promise<Record<string, unknown>>;
   controlPlayback?: (action: string, seconds?: number, level?: number, title?: string) => Promise<Record<string, unknown>>;
   getMusicState?: (offset?: number, limit?: number) => Promise<Record<string, unknown>>;
-  getLyrics?: (url?: string) => Promise<Record<string, unknown>>;
   getLibrary?: (section?: string, limit?: number) => Promise<Record<string, unknown>>;
   updateLibrary?: (action: string, url?: string) => Promise<Record<string, unknown>>;
   managePlaylist?: (action: string, playlist?: string, title?: string, urls?: string[], source?: string) => Promise<Record<string, unknown>>;
@@ -184,8 +183,8 @@ export function useLiveSession(options: UseLiveSessionOptions) {
           case 'control_playback':
             response = (await handlers.controlPlayback?.(
               String(call.args.action ?? ''),
-              Number(call.args.seconds),
-              Number(call.args.level),
+              typeof call.args.seconds === 'number' ? call.args.seconds : undefined,
+              typeof call.args.level === 'number' ? call.args.level : undefined,
               String(call.args.title ?? ''),
             )) ?? { error: 'Playback control is not wired up.' };
             break;
@@ -197,9 +196,6 @@ export function useLiveSession(options: UseLiveSessionOptions) {
             break;
           case 'play_playlist':
             response = (await handlers.playPlaylist?.(String(call.args.playlist ?? ''))) ?? { error: 'Saved playlist playback is not wired up.' };
-            break;
-          case 'get_lyrics':
-            response = (await handlers.getLyrics?.(typeof call.args.url === 'string' ? call.args.url : undefined)) ?? { error: 'Lyrics lookup is not wired up.' };
             break;
           case 'get_library':
             response = (await handlers.getLibrary?.(String(call.args.section ?? 'overview'), Number(call.args.limit) || 15)) ?? { error: 'Library access is not wired up.' };
