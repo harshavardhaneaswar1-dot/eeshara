@@ -30,6 +30,7 @@ export async function retrieveRelevantMemories(
   notes: MemoryNote[],
   query: string,
   limit = 5,
+  suppliedQueryVector?: number[] | null,
 ): Promise<string> {
   if (!query.trim() || notes.length === 0) return '';
   const queryTerms = [...new Set(terms(query))];
@@ -40,7 +41,10 @@ export async function retrieveRelevantMemories(
   });
 
   try {
-    const queryVector = compressEmbedding(await embedSearchQuery(query));
+    const queryVector = suppliedQueryVector === undefined
+      ? compressEmbedding(await embedSearchQuery(query))
+      : suppliedQueryVector;
+    if (!queryVector) throw new Error('Semantic query vector unavailable.');
     const vectors = await Promise.all(
       notes.map((note) => getCachedEmbedding(`memory:${note.id}`, note.text)),
     );
