@@ -74,7 +74,7 @@ export async function getCachedEmbedding(
 }
 
 export async function setCachedEmbeddings(
-  entries: Array<{ key: string; text: string; vector: number[] }>,
+  entries: { key: string; text: string; vector: number[] }[],
 ): Promise<void> {
   await load();
   const next = [...(cache ?? [])];
