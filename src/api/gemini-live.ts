@@ -130,73 +130,68 @@ function byteAt(words: number[], sigBytes: number, index: number): number {
   return (word >>> shift) & 0xff;
 }
 
-/** The five voice-scoped tools, in Gemini functionDeclarations wire format. */
+/** Music tools exposed to Gemini Live; each maps to a real app-store action. */
 function buildVoiceToolDeclarations() {
-  const today = new Date().toISOString().slice(0, 10);
   return [
     {
       name: 'search_music',
-      description:
-        'Search the app catalog (JioSaavn + YouTube) for songs the user asks for. ' +
-        'Returns playable titles with URLs. Call play_music with one of the URLs to play. ' +
-        `Today is ${today}.`,
-      parameters: {
-        type: 'OBJECT',
-        properties: {
-          query: { type: 'STRING', description: 'Song, artist, album, mood or playlist to search for.' },
-          limit: { type: 'INTEGER', description: 'How many results, 1-8. Defaults to 5.' },
-        },
-        required: ['query'],
-      },
+      description: 'Search the app catalog (JioSaavn and YouTube) for playable songs. Returns titles, artists and direct URLs. Use a returned URL with play_music or queue_music. Never invent URLs.',
+      parameters: { type: 'OBJECT', properties: { query: { type: 'STRING', description: 'Song, artist, album or mood.' }, limit: { type: 'INTEGER', description: '1 to 8 results.' } }, required: ['query'] },
     },
     {
       name: 'play_music',
-      description:
-        'Play a song or playlist right now, interrupting whatever is playing. Pass a URL ' +
-        'from search_music results, or any JioSaavn/YouTube link the user spelled out.',
-      parameters: {
-        type: 'OBJECT',
-        properties: {
-          url: { type: 'STRING', description: 'Direct song or playlist URL to play.' },
-        },
-        required: ['url'],
-      },
+      description: 'Play one song or a remote album/playlist from a direct JioSaavn or YouTube URL. Search first if the user has not provided a link.',
+      parameters: { type: 'OBJECT', properties: { url: { type: 'STRING', description: 'Direct song, album or playlist URL.' } }, required: ['url'] },
+    },
+    {
+      name: 'play_playlist',
+      description: 'Play a playlist saved in the user library. First use get_library with section playlists if you need to discover its name. Pass its exact or partial title or id.',
+      parameters: { type: 'OBJECT', properties: { playlist: { type: 'STRING', description: 'Saved playlist title or id.' } }, required: ['playlist'] },
     },
     {
       name: 'queue_music',
-      description:
-        'Add a song to the play-next queue without interrupting the current track. ' +
-        'Pass a URL from search_music results.',
-      parameters: {
-        type: 'OBJECT',
-        properties: {
-          url: { type: 'STRING', description: 'Direct song URL to append to the queue.' },
-        },
-        required: ['url'],
-      },
+      description: 'Add a song, album or playlist from a direct JioSaavn/YouTube URL to the current queue without replacing the current song. position next inserts after current; end appends.',
+      parameters: { type: 'OBJECT', properties: { url: { type: 'STRING', description: 'Direct song, album or playlist URL.' }, position: { type: 'STRING', enum: ['next', 'end'] } }, required: ['url'] },
     },
     {
       name: 'control_playback',
-      description: 'Transport controls for the app player.',
-      parameters: {
-        type: 'OBJECT',
-        properties: {
-          action: {
-            type: 'STRING',
-            description: 'One of: pause, resume, next, previous, seek, volume.',
-          },
-          seconds: { type: 'NUMBER', description: 'For seek: absolute position in seconds.' },
-          level: { type: 'NUMBER', description: 'For volume: 0 to 1.' },
-        },
-        required: ['action'],
-      },
+      description: 'Control playback. Actions: pause, resume, next, previous, seek (absolute seconds), volume (0 to 1), remove (upcoming song title), clear_queue. Clearing queue requires user confirmation.',
+      parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', enum: ['pause','resume','next','previous','seek','volume','remove','clear_queue'] }, seconds: { type: 'NUMBER' }, level: { type: 'NUMBER' }, title: { type: 'STRING', description: 'Upcoming song title for remove.' } }, required: ['action'] },
     },
     {
       name: 'get_music_state',
-      description:
-        'Read what is playing and queued: current track, play state, position, next few tracks. ' +
-        'Use before saying anything about the music, so you describe reality.',
-      parameters: { type: 'OBJECT', properties: {} },
+      description: 'Read the actual current song, playback status, position, full queue in pages, shuffle and repeat. Use this before answering questions about what is playing or queued.',
+      parameters: { type: 'OBJECT', properties: { offset: { type: 'INTEGER', description: 'Queue offset, default 0.' }, limit: { type: 'INTEGER', description: 'Rows to return, 1 to 200; default 120.' } } },
+    },
+    {
+      name: 'get_lyrics',
+      description: 'Fetch lyrics for the current song, or for a song from a direct JioSaavn/YouTube URL. Omit url for the current song. Returns lyric text and source.',
+      parameters: { type: 'OBJECT', properties: { url: { type: 'STRING', description: 'Optional direct song URL.' } } },
+    },
+    {
+      name: 'get_library',
+      description: 'Read the user’s real saved library: playlists, favorites, downloads, listening history, most-played tracks and listening stats. Sections: overview, playlists, favorites, downloads, history, top, stats.',
+      parameters: { type: 'OBJECT', properties: { section: { type: 'STRING', enum: ['overview','playlists','favorites','downloads','history','top','stats'] }, limit: { type: 'INTEGER', description: 'Maximum rows, 1 to 50.' } } },
+    },
+    {
+      name: 'update_library',
+      description: 'Favorite or unfavorite the current song or a song URL, download it for offline listening, or remove its existing download. Removing a download asks for confirmation. Actions: favorite, unfavorite, download, remove_download.',
+      parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', enum: ['favorite','unfavorite','download','remove_download'] }, url: { type: 'STRING', description: 'Optional direct song URL; omit for current song.' } }, required: ['action'] },
+    },
+    {
+      name: 'manage_playlist',
+      description: 'Create, rename, delete, or edit saved playlists. Actions: create (title, optional urls/source), rename (playlist and title), delete (playlist), add_tracks (playlist and urls/source), remove_track (playlist and one song URL). Delete requires user confirmation. sources: favorites, downloads, history, top.',
+      parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', enum: ['create','rename','delete','add_tracks','remove_track'] }, playlist: { type: 'STRING' }, title: { type: 'STRING' }, urls: { type: 'ARRAY', items: { type: 'STRING' } }, source: { type: 'STRING', enum: ['favorites','downloads','history','top'] } }, required: ['action'] },
+    },
+    {
+      name: 'merge_playlists',
+      description: 'Combine two or more saved playlists into a new custom playlist. Originals are kept. Provide playlist titles or ids and an optional new title.',
+      parameters: { type: 'OBJECT', properties: { playlists: { type: 'ARRAY', items: { type: 'STRING' } }, title: { type: 'STRING' } }, required: ['playlists'] },
+    },
+    {
+      name: 'set_sleep_timer',
+      description: 'Set a sleep timer, stop at end of current song, or clear the timer. Actions: set (minutes 1 to 480), end_of_track, off.',
+      parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', enum: ['set','end_of_track','off'] }, minutes: { type: 'INTEGER' } }, required: ['action'] },
     },
   ];
 }
