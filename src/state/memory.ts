@@ -1,3 +1,4 @@
+import { removeCachedEmbedding, removeCachedEmbeddingsByPrefix } from '@/intelligence/embeddings/embedding-cache';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const MANUAL_KEY = '@music/memory-v1';
@@ -169,6 +170,7 @@ export async function removeMemory(id: string): Promise<void> {
     automaticCache = nextAutomatic;
     await persistAutomatic();
   }
+  await removeCachedEmbedding(`memory:${id}`);
   refreshCombinedCache();
 }
 
@@ -179,6 +181,7 @@ export async function clearMemory(): Promise<void> {
   loaded = true;
   try {
     await AsyncStorage.multiRemove([MANUAL_KEY, AUTOMATIC_KEY]);
+    await removeCachedEmbeddingsByPrefix('memory:');
   } catch {
     // The in-memory cache is already empty.
   }
