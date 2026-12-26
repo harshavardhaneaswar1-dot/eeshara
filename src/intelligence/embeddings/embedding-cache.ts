@@ -97,6 +97,18 @@ export async function setCachedEmbeddings(
   await persist();
 }
 
+export async function removeCachedEmbedding(key: string): Promise<void> {
+  const entries = await load();
+  cache = entries.filter((entry) => entry.key !== key);
+  await persist();
+}
+
+export async function removeCachedEmbeddingsByPrefix(prefix: string): Promise<void> {
+  const entries = await load();
+  cache = entries.filter((entry) => !entry.key.startsWith(prefix));
+  await persist();
+}
+
 export async function clearEmbeddingCache(): Promise<void> {
   cache = [];
   await AsyncStorage.removeItem(STORAGE_KEY);
