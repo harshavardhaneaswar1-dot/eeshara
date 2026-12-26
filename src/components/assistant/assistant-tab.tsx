@@ -1644,7 +1644,11 @@ export function AssistantTab() {
         history,
         contextParts.summary,
         activeSummary?.coveredMessageCount ?? 0,
-        [contextParts.memory, contextParts.retrieved].filter(Boolean).join('\\n'),
+        [
+          contextParts.memory,
+          contextParts.retrieved,
+          contextParts.documents,
+        ].filter(Boolean).join('\\n'),
       );
       if (assessment.shouldCompress) {
         try {
