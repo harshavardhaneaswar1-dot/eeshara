@@ -281,6 +281,7 @@ async function main() {
           return { text: '## Topics and goals\\nThe user is planning an app.\\n## Pending work\\nTest retrieval.' };
         },
       },
+      './context-budget': budget,
     },
   );
   const generatedSummary = await summaryGenerator.generateConversationSummary({
