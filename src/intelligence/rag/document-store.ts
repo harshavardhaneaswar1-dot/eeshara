@@ -1,0 +1,155 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+const STORAGE_KEY = '@music:ai-document-index-v1';
+const CHUNK_SIZE = 1_000;
+const CHUNK_OVERLAP = 140;
+const MAX_DOCUMENT_CHARS = 280_000;
+const MAX_STORED_CHUNKS = 500;
+const STOP_WORDS = new Set([
+  'the','and','for','that','this','with','from','what','when','where','which',
+  'who','how','why','are','was','were','you','your','our','their','have','has',
+  'had','can','could','would','should','about','into','onto','then','than',
+  'there','here','also','just','please','tell','show','give','make','does',
+]);
+
+export type IndexedDocumentChunk = {
+  id: string;
+  documentId: string;
+  name: string;
+  sourceUri: string;
+  chunkIndex: number;
+  totalChunks: number;
+  createdAt: number;
+  text: string;
+};
+
+let cache: IndexedDocumentChunk[] | null = null;
+let loadPromise: Promise<IndexedDocumentChunk[]> | null = null;
+
+function isChunk(value: unknown): value is IndexedDocumentChunk {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Partial<IndexedDocumentChunk>;
+  return (
+    typeof item.id === 'string' &&
+    typeof item.documentId === 'string' &&
+    typeof item.name === 'string' &&
+    typeof item.sourceUri === 'string' &&
+    typeof item.chunkIndex === 'number' &&
+    typeof item.totalChunks === 'number' &&
+    typeof item.createdAt === 'number' &&
+    typeof item.text === 'string'
+  );
+}
+
+export async function loadIndexedDocuments(): Promise<IndexedDocumentChunk[]> {
+  if (cache) return cache;
+  if (loadPromise) return loadPromise;
+  loadPromise = (async () => {
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      cache = Array.isArray(parsed) ? parsed.filter(isChunk).slice(-MAX_STORED_CHUNKS) : [];
+    } catch {
+      cache = [];
+    } finally {
+      loadPromise = null;
+    }
+    return cache;
+  })();
+  return loadPromise;
+}
+
+function splitText(text: string): string[] {
+  const clean = text.replace(/\r\n?/g, '\n').replace(/[ \t]+/g, ' ').trim().slice(0, MAX_DOCUMENT_CHARS);
+  if (!clean) return [];
+  const chunks: string[] = [];
+  let start = 0;
+  while (start < clean.length) {
+    const end = Math.min(clean.length, start + CHUNK_SIZE);
+    const candidate = clean.slice(start, end);
+    const boundary = end < clean.length ? candidate.lastIndexOf('\n') : -1;
+    const safeEnd = boundary > CHUNK_SIZE * 0.55 ? start + boundary : end;
+    const chunk = clean.slice(start, safeEnd).trim();
+    if (chunk) chunks.push(chunk);
+    if (safeEnd >= clean.length) break;
+    start = Math.max(start + 1, safeEnd - CHUNK_OVERLAP);
+  }
+  return chunks;
+}
+
+/** Index only after the user explicitly chooses "Add to AI knowledge". */
+export async function indexDocumentText(args: {
+  name: string;
+  sourceUri: string;
+  text: string;
+}): Promise<number> {
+  const cleanText = args.text.trim();
+  if (!cleanText) throw new Error('This file does not contain extractable text.');
+  const pieces = splitText(cleanText);
+  if (pieces.length === 0) throw new Error('No readable text was found in this file.');
+
+  const current = await loadIndexedDocuments();
+  const documentId = `doc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const createdAt = Date.now();
+  const nextDocument = pieces.map((text, chunkIndex): IndexedDocumentChunk => ({
+    id: `${documentId}_${chunkIndex}`,
+    documentId,
+    name: args.name.slice(0, 180),
+    sourceUri: args.sourceUri,
+    chunkIndex,
+    totalChunks: pieces.length,
+    createdAt,
+    text,
+  }));
+
+  const retained = current.filter((chunk) => chunk.sourceUri !== args.sourceUri);
+  cache = [...retained, ...nextDocument].slice(-MAX_STORED_CHUNKS);
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(cache));
+  return nextDocument.length;
+}
+
+export async function isDocumentIndexed(sourceUri: string): Promise<boolean> {
+  const documents = await loadIndexedDocuments();
+  return documents.some((chunk) => chunk.sourceUri === sourceUri);
+}
+
+export async function removeIndexedDocument(sourceUri: string): Promise<void> {
+  const documents = await loadIndexedDocuments();
+  cache = documents.filter((chunk) => chunk.sourceUri !== sourceUri);
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(cache));
+}
+
+function terms(value: string): string[] {
+  return value
+    .toLocaleLowerCase()
+    .split(/\s+/)
+    .map((part) => part.replace(/^[.,!?;:()[\]{}"']+|[.,!?;:()[\]{}"']+$/g, ''))
+    .filter((part) => part.length > 1 && !STOP_WORDS.has(part));
+}
+
+/** Local lexical document retrieval v1; semantic embeddings can replace ranking later. */
+export async function searchIndexedDocuments(
+  query: string,
+  limit = 4,
+): Promise<string> {
+  const queryTerms = [...new Set(terms(query))];
+  if (queryTerms.length === 0) return '';
+  const documents = await loadIndexedDocuments();
+  const ranked = documents
+    .map((chunk) => {
+      const content = chunk.text.toLocaleLowerCase();
+      const chunkTerms = new Set(terms(chunk.text));
+      const matches = queryTerms.filter((term) => chunkTerms.has(term)).length;
+      const phraseBonus = queryTerms.length > 1 && content.includes(queryTerms.join(' ')) ? 0.3 : 0;
+      return { chunk, score: matches / queryTerms.length + phraseBonus, matches };
+    })
+    .filter((item) => item.matches > 0)
+    .sort((a, b) => b.score - a.score || b.chunk.createdAt - a.chunk.createdAt)
+    .slice(0, limit);
+
+  return ranked
+    .map(({ chunk }) =>
+      `[Indexed document: ${chunk.name} · section ${chunk.chunkIndex + 1}/${chunk.totalChunks}]\n${chunk.text}`,
+    )
+    .join('\n\n');
+}
