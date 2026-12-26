@@ -97,6 +97,7 @@ import { normalizeText } from '@/utils/track-text';
 import { confirm } from '@/utils/confirm';
 import {
   addAutomaticMemories,
+  getMemoryRevision,
   loadAutoMemoryEnabled,
   loadMemory,
 } from '@/state/memory';
@@ -1775,13 +1776,16 @@ export function AssistantTab() {
       if (userTurnCount >= 3 && userTurnCount % 3 === 0) {
         void (async () => {
           if (!(await loadAutoMemoryEnabled())) return;
+          const memoryRevision = getMemoryRevision();
           const candidates = await extractMemoryCandidates({
             messages: nextMessages,
             keys,
             model: modelChoice,
           });
-          if (candidates.length > 0) {
-            await addAutomaticMemories(candidates, activeSessionId);
+          // Recheck both the opt-in switch and revision after the network call:
+          // disabling or clearing memory must win over an in-flight extraction.
+          if (candidates.length > 0 && await loadAutoMemoryEnabled()) {
+            await addAutomaticMemories(candidates, activeSessionId, memoryRevision);
           }
         })().catch(() => {
           // Memory extraction is best-effort and must never affect chat replies.
