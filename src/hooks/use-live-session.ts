@@ -15,6 +15,7 @@ import type { AudioContext } from 'react-native-audio-api';
 
 import {
   connectLiveSession,
+  LIVE_MODELS,
   decodePcm16ToFloat32,
   encodePcm16Base64,
   VOICE_SYSTEM_PROMPT,
@@ -340,7 +341,7 @@ export function useLiveSession(options: UseLiveSessionOptions) {
 
       const session = await connectLiveSession({
         apiKey: apiKey.trim(),
-        model: options.model ?? 'gemini-3.8-live',
+        model: options.model ?? LIVE_MODELS[0],
         voice: options.voice ?? null,
         systemInstruction: options.systemInstruction ?? VOICE_SYSTEM_PROMPT,
         onOpen: () => pushEvent('socket open'),
