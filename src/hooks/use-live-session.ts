@@ -289,8 +289,8 @@ export function useLiveSession(options: UseLiveSessionOptions) {
     setStatusNote((prev) => (prev.startsWith('Live') ? 'Stopped' : prev));
   }, [stopPlayback, stream]);
 
-  const start = useCallback(async (apiKey: string) => {
-    if (startedRef.current) return;
+  const start = useCallback(async (apiKey: string): Promise<string | null> => {
+    if (startedRef.current) return 'A Live Talk session is already starting or active.';
     setStatus('connecting');
     setStatusNote('Connecting to the Live API…');
     setLines([]);
@@ -350,12 +350,33 @@ export function useLiveSession(options: UseLiveSessionOptions) {
           pushEvent(`socket closed (${code}${reason ? `: ${reason}` : ''})`);
           if (startedRef.current) {
             startedRef.current = false;
+            micHeldRef.current = false;
+            micAccRef.current = new Uint8Array(0);
             stream.stop();
+            stopPlayback();
+            if (playCtxRef.current) {
+              void playCtxRef.current.close().catch(() => undefined);
+              playCtxRef.current = null;
+            }
+            sessionRef.current = null;
             setStatus('idle');
             setStatusNote(`Disconnected (${reason || `code ${code}`})`);
           }
         },
         onError: (message) => {
+          // Server-side errors can arrive after setupComplete. Tear down every
+          // resource and release the start guard so Retry can create a new socket.
+          startedRef.current = false;
+          micHeldRef.current = false;
+          micAccRef.current = new Uint8Array(0);
+          sessionRef.current?.close();
+          sessionRef.current = null;
+          stream.stop();
+          stopPlayback();
+          if (playCtxRef.current) {
+            void playCtxRef.current.close().catch(() => undefined);
+            playCtxRef.current = null;
+          }
           setStatus('error');
           setStatusNote(message);
         },
@@ -365,10 +386,15 @@ export function useLiveSession(options: UseLiveSessionOptions) {
       await stream.start();
       setStatus('live');
       setStatusNote('Live — start talking (headphones avoid echo)');
+      return null;
     } catch (error) {
       startedRef.current = false;
+      micHeldRef.current = false;
+      micAccRef.current = new Uint8Array(0);
+      stopPlayback();
+      const message = error instanceof Error ? error.message : String(error);
       setStatus('error');
-      setStatusNote(error instanceof Error ? error.message : String(error));
+      setStatusNote(message);
       sessionRef.current?.close();
       sessionRef.current = null;
       if (playCtxRef.current) {
@@ -376,8 +402,9 @@ export function useLiveSession(options: UseLiveSessionOptions) {
         playCtxRef.current = null;
       }
       stream.stop();
+      return message;
     }
-  }, [handleServerEvent, options.model, options.systemInstruction, options.voice, pushEvent, stream]);
+  }, [handleServerEvent, options.model, options.systemInstruction, options.voice, pushEvent, stopPlayback, stream]);
 
   const sendText = useCallback((text: string) => {
     const trimmed = text.trim();
