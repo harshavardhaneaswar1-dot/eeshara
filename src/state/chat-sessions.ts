@@ -169,8 +169,6 @@ export async function saveChatSession(session: ChatSession): Promise<ChatSession
   } catch {
     // Best effort — the caller keeps the returned list in memory.
   }
-  await removeCachedEmbeddingsByPrefix(`conversation-message:${id}:`).catch(() => undefined);
-  await removeCachedEmbeddingsByPrefix(`conversation-summary:${id}`).catch(() => undefined);
   return next;
 }
 
@@ -204,5 +202,7 @@ export async function deleteChatSession(id: string): Promise<ChatSession[]> {
   } catch {
     // Best effort — the caller keeps the returned list in memory.
   }
+  await removeCachedEmbeddingsByPrefix(`conversation-message:${id}:`).catch(() => undefined);
+  await removeCachedEmbeddingsByPrefix(`conversation-summary:${id}`).catch(() => undefined);
   return next;
 }
