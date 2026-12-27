@@ -127,7 +127,7 @@ export async function retrieveConversationExcerpts(args: {
     ...lexicalCandidates,
     ...recentMessageSources,
   ].filter((source, index, all) => all.findIndex((item) => item.key === source.key) === index)
-   .slice(0, 80);
+   .slice(0, 50);
 
   try {
     const queryVector = args.queryVector === undefined
@@ -139,8 +139,7 @@ export async function retrieveConversationExcerpts(args: {
     );
     const missing = semanticSources
       .map((source, index) => ({ source, index }))
-      .filter(({ index }) => !vectors[index])
-      .slice(0, 50);
+      .filter(({ index }) => !vectors[index]);
 
     if (missing.length > 0) {
       const generated = await embedDocumentChunks(
