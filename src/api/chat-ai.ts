@@ -68,7 +68,7 @@ const SESSION_TITLE_RULE =
   'Use the same language as the user when practical. Describe the actual topic, not a generic label. ' +
   'Do not include dates, emojis, quotes, or labels such as “Chat”. Do not rename for every new message, ' +
   'a brief tangent, or a playlist operation. If the user explicitly asks to rename the chat, follow that request. ' +
-  'Do not announce the automatic title change unless the user asks.\\n';
+  'Do not announce the automatic title change unless the user asks.\n';
 
 const TOOL_RULES =
   '[Tool rules — not the user’s words]\n' +
