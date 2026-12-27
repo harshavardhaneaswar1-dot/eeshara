@@ -7,7 +7,7 @@
 [![React Native](https://img.shields.io/badge/React%20Native-0.88-61DAFB.svg?logo=react&logoColor=white)](https://reactnative.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 
-An Expo (SDK 58) Android-first music and file app. Streams from two catalogues — JioSaavn and YouTube Music — with combined search, an up-next queue, favorites, saved playlists, a sleep timer, document viewing, and an AI assistant.
+An Expo (SDK 58) Android-first music and file app. Streams from two catalogues - JioSaavn and YouTube Music - with combined search, an up-next queue, favorites, saved playlists, downloads, an in-app video player, a sleep timer, document viewing, Gemini Live voice chat, and an AI assistant with persistent memory, document RAG, semantic search and conversation intelligence.
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="240" alt="Home feed with history, downloads and top songs" />
@@ -61,9 +61,10 @@ Copy `.env.example` to `.env` for local overrides (`.env` is gitignored):
 | `npm run android` / `ios` / `web` | Start on a specific platform |
 | `npm run lint` | ESLint via `expo lint` |
 | `npm run typecheck` | TypeScript, no emit |
+| `npm run test:ai` | Offline AI intelligence regression tests |
 
-CI runs `npm ci`, `npx patch-package`, `npx tsc --noEmit`, then publishes an EAS
-update or builds the release APK (`.github/workflows/`).
+CI runs `npm ci`, `npx patch-package`, `npm run test:ai`, `npx tsc --noEmit`,
+then publishes an EAS update or builds the release APK (`.github/workflows/`).
 
 ## Project structure
 
@@ -80,9 +81,12 @@ src/
   components/   Shared UI — track rows, mini-player, home/library blocks,
                 assistant chat, file viewer, settings primitives
   hooks/        Search pipeline, home feed, picks, trending, now clock
+  intelligence/ AI memory, embeddings, RAG, conversation retrieval,
+                compression and context optimization
   utils/        Search ranking, dedupe/merge, artwork cache/colors,
                 lock-screen controls, stats summaries
   constants/    tokens.ts — the design system (colors, spacing, type)
+docs/           Architecture notes, including AI_INTELLIGENCE_ENGINE.md
 modules/        recent-files — local Expo module (Android MediaStore)
 scripts/        Offline API checks and search harnesses (`npx tsx`)
 ```
