@@ -37,6 +37,7 @@ export type IndexedDocumentChunk = {
 
 let cache: IndexedDocumentChunk[] | null = null;
 let loadPromise: Promise<IndexedDocumentChunk[]> | null = null;
+let loadRevision = 0;
 
 function isChunk(value: unknown): value is IndexedDocumentChunk {
   if (!value || typeof value !== 'object') return false;
@@ -61,19 +62,26 @@ function isChunk(value: unknown): value is IndexedDocumentChunk {
 export async function loadIndexedDocuments(): Promise<IndexedDocumentChunk[]> {
   if (cache) return cache;
   if (loadPromise) return loadPromise;
-  loadPromise = (async () => {
+  const revision = loadRevision;
+  const pending = (async () => {
+    let loaded: IndexedDocumentChunk[] = [];
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
       const parsed: unknown = raw ? JSON.parse(raw) : [];
-      cache = Array.isArray(parsed) ? parsed.filter(isChunk).slice(-MAX_STORED_CHUNKS) : [];
+      loaded = Array.isArray(parsed) ? parsed.filter(isChunk).slice(-MAX_STORED_CHUNKS) : [];
     } catch {
-      cache = [];
-    } finally {
-      loadPromise = null;
+      loaded = [];
     }
-    return cache;
+    // A reset that happened during the read wins over this stale result.
+    if (revision === loadRevision) cache = loaded;
+    return cache ?? [];
   })();
-  return loadPromise;
+  loadPromise = pending;
+  try {
+    return await pending;
+  } finally {
+    if (loadPromise === pending) loadPromise = null;
+  }
 }
 
 function splitText(text: string): string[] {
@@ -100,6 +108,7 @@ export async function indexDocumentText(args: {
   sourceUri: string;
   text: string;
 }): Promise<number> {
+  const revision = loadRevision;
   const cleanText = args.text.trim();
   if (!cleanText) throw new Error('This file does not contain extractable text.');
   const pieces = splitText(cleanText);
@@ -113,6 +122,9 @@ export async function indexDocumentText(args: {
   );
   if (vectors.length !== pieces.length) {
     throw new Error('Gemini did not return an embedding for every document section.');
+  }
+  if (revision !== loadRevision) {
+    throw new Error('Document indexing was cancelled because the app data was reset.');
   }
 
   const documentId = `doc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -151,6 +163,7 @@ export async function removeIndexedDocument(sourceUri: string): Promise<void> {
 
 /** Clears both persisted and in-memory document knowledge during app reset. */
 export async function clearIndexedDocuments(): Promise<void> {
+  loadRevision += 1;
   cache = [];
   loadPromise = null;
   await AsyncStorage.removeItem(STORAGE_KEY);
