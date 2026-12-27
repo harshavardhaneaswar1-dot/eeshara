@@ -14,6 +14,7 @@ type CachedVector = {
 
 let cache: CachedVector[] | null = null;
 let loading: Promise<CachedVector[]> | null = null;
+let cacheRevision = 0;
 
 function hashText(text: string): string {
   // FNV-1a 32-bit hash; source text itself is not duplicated in this cache.
@@ -42,19 +43,26 @@ function isCachedVector(value: unknown): value is CachedVector {
 async function load(): Promise<CachedVector[]> {
   if (cache) return cache;
   if (loading) return loading;
-  loading = (async () => {
+  const revision = cacheRevision;
+  const pending = (async () => {
+    let loaded: CachedVector[] = [];
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
       const parsed: unknown = raw ? JSON.parse(raw) : [];
-      cache = Array.isArray(parsed) ? parsed.filter(isCachedVector).slice(-MAX_ENTRIES) : [];
+      loaded = Array.isArray(parsed) ? parsed.filter(isCachedVector).slice(-MAX_ENTRIES) : [];
     } catch {
-      cache = [];
-    } finally {
-      loading = null;
+      loaded = [];
     }
-    return cache;
+    // Do not let a read already in flight resurrect vectors after a full reset.
+    if (revision === cacheRevision) cache = loaded;
+    return cache ?? [];
   })();
-  return loading;
+  loading = pending;
+  try {
+    return await pending;
+  } finally {
+    if (loading === pending) loading = null;
+  }
 }
 
 async function persist(): Promise<void> {
@@ -76,7 +84,9 @@ export async function getCachedEmbedding(
 export async function setCachedEmbeddings(
   entries: { key: string; text: string; vector: number[] }[],
 ): Promise<void> {
+  const revision = cacheRevision;
   await load();
+  if (revision !== cacheRevision) return;
   const next = [...(cache ?? [])];
   for (const entry of entries) {
     const textHash = hashText(entry.text);
@@ -98,18 +108,24 @@ export async function setCachedEmbeddings(
 }
 
 export async function removeCachedEmbedding(key: string): Promise<void> {
+  const revision = cacheRevision;
   const entries = await load();
+  if (revision !== cacheRevision) return;
   cache = entries.filter((entry) => entry.key !== key);
   await persist();
 }
 
 export async function removeCachedEmbeddingsByPrefix(prefix: string): Promise<void> {
+  const revision = cacheRevision;
   const entries = await load();
+  if (revision !== cacheRevision) return;
   cache = entries.filter((entry) => !entry.key.startsWith(prefix));
   await persist();
 }
 
 export async function clearEmbeddingCache(): Promise<void> {
+  cacheRevision += 1;
   cache = [];
+  loading = null;
   await AsyncStorage.removeItem(STORAGE_KEY);
 }
