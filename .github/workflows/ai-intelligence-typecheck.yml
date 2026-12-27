@@ -1,0 +1,77 @@
+name: AI Intelligence Typecheck
+
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ai-intelligence-typecheck-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Typecheck and lint (no APK build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Enable Corepack and pin npm
+        run: |
+          corepack enable
+          corepack prepare npm@11.16.0 --activate
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Dependency security audit (report-only)
+        shell: bash
+        run: |
+          npm audit --json > "$RUNNER_TEMP/npm-audit.json" || true
+          node - "$RUNNER_TEMP/npm-audit.json" <<'NODE'
+          const fs = require('node:fs');
+          const reportPath = process.argv[2];
+          let report;
+          try {
+            report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+          } catch (error) {
+            console.error('Could not parse npm audit output:', error.message);
+            process.exit(0);
+          }
+          const counts = report.metadata?.vulnerabilities || {};
+          console.log('Dependency audit totals:', JSON.stringify(counts));
+          for (const [name, item] of Object.entries(report.vulnerabilities || {})) {
+            console.log(`\\n${name}@${item.range} | severity=${item.severity} | direct=${item.isDirect}`);
+            for (const advisory of item.via || []) {
+              if (typeof advisory === 'string') console.log(`  via dependency: ${advisory}`);
+              else console.log(`  advisory: ${advisory.title} | ${advisory.url} | range=${advisory.range}`);
+            }
+            console.log('  fixAvailable:', JSON.stringify(item.fixAvailable));
+          }
+          NODE
+
+      - name: Verify dependency patches
+        run: npx patch-package
+
+      - name: AI intelligence regression tests
+        run: npm run test:ai
+
+      - name: Generate Expo environment types
+        run: printf '/// <reference types="expo/types" />\n' > expo-env.d.ts
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint

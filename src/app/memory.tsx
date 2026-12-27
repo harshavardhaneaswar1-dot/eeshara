@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -22,8 +23,10 @@ import {
   addMemory,
   clearMemory,
   isMemoryLoadFailed,
+  loadAutoMemoryEnabled,
   loadMemory,
   removeMemory,
+  setAutoMemoryEnabled,
   type MemoryNote,
 } from '@/state/memory';
 import { confirm } from '@/utils/confirm';
@@ -48,6 +51,7 @@ const styles = useThemedStyles(stylesFactory);
   const toast = useToast();
   const bottomInset = useMiniPlayerInset();
   const [notes, setNotes] = useState<MemoryNote[]>([]);
+  const [automaticEnabled, setAutomaticEnabled] = useState(false);
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -59,10 +63,11 @@ const styles = useThemedStyles(stylesFactory);
 
   useEffect(() => {
     let cancelled = false;
-    loadMemory()
-      .then((items) => {
+    Promise.all([loadMemory(), loadAutoMemoryEnabled()])
+      .then(([items, enabled]) => {
         if (cancelled) return;
         setNotes(items);
+        setAutomaticEnabled(enabled);
         // `loadMemory` resolves even on failure; check the store flag so a read
         // error is not shown as "no notes".
         setLoadError(isMemoryLoadFailed());
@@ -74,6 +79,20 @@ const styles = useThemedStyles(stylesFactory);
       cancelled = true;
     };
   }, [retryToken]);
+
+  const toggleAutomaticMemory = useCallback(
+    async (enabled: boolean) => {
+      setAutomaticEnabled(enabled);
+      try {
+        await setAutoMemoryEnabled(enabled);
+        toast(enabled ? 'Automatic memory enabled' : 'Automatic memory paused');
+      } catch {
+        setAutomaticEnabled(!enabled);
+        toast('Could not update automatic memory');
+      }
+    },
+    [toast],
+  );
 
   const save = useCallback(async () => {
     const text = draft.trim();
@@ -160,7 +179,7 @@ const styles = useThemedStyles(stylesFactory);
     if (notes.length === 0) return;
     const ok = await confirm({
       title: 'Clear all memory?',
-      message: 'The assistant will stop seeing these notes.',
+      message: 'The assistant will stop seeing these notes and automatic memories.',
       confirmLabel: 'Clear all',
       destructive: true,
     });
@@ -188,9 +207,28 @@ const styles = useThemedStyles(stylesFactory);
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}>
           <Text style={styles.note}>
-            Notes here are sent with your chat messages so the assistant can remember preferences,
-            people, or plans. They are user notes — not a hidden persona.
+            Relevant notes are added to chat context when useful. You can write notes yourself
+            or enable automatic memory to save durable preferences and project decisions.
           </Text>
+
+          <View style={styles.automaticRow}>
+            <View style={styles.automaticCopy}>
+              <Text style={styles.automaticTitle}>Automatic memory</Text>
+              <Text style={styles.automaticDescription}>
+                When enabled, Eeshara can save a few useful preferences and ongoing project decisions
+                from your chats. Review or delete them below.
+              </Text>
+            </View>
+            <Switch
+              value={automaticEnabled}
+              onValueChange={(enabled) => {
+                void toggleAutomaticMemory(enabled);
+              }}
+              trackColor={{ false: tc.hairline, true: tc.accent }}
+              thumbColor={tc.onAccent}
+              accessibilityLabel="Enable automatic memory"
+            />
+          </View>
 
           <View style={styles.composer}>
             <TextInput
@@ -311,7 +349,12 @@ const styles = useThemedStyles(stylesFactory);
                   </>
                 ) : (
                   <>
-                    <Text style={styles.cardText}>{note.text}</Text>
+                    <View style={styles.cardCopy}>
+                      {note.source === 'automatic' && (
+                        <Text style={styles.automaticTag}>AI-saved</Text>
+                      )}
+                      <Text style={styles.cardText}>{note.text}</Text>
+                    </View>
                     <View style={styles.cardActions}>
                       <PressableScale
                         onPress={() => startEdit(note)}
@@ -387,6 +430,37 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     ...type.body,
     color: c.textSecondary,
     marginBottom: spacing.lg,
+  },
+  automaticRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: c.surface1,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+  },
+  automaticCopy: {
+    flex: 1,
+    gap: spacing.xs,
+  },
+  automaticTitle: {
+    ...type.bodySemiBold,
+    color: c.text,
+  },
+  automaticDescription: {
+    ...type.bodySm,
+    color: c.textSecondary,
+  },
+  automaticTag: {
+    ...type.caption,
+    color: c.accent,
+    marginBottom: spacing.xs,
+  },
+  cardCopy: {
+    flex: 1,
   },
   composer: {
     gap: spacing.sm,

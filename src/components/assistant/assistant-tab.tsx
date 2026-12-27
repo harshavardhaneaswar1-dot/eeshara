@@ -77,6 +77,7 @@ import {
   loadChatSessions,
   saveChatSession,
   setChatSessionPinned,
+  type ChatConversationSummary,
   type ChatSession,
   type ChatSessionMessage,
 } from '@/state/chat-sessions';
@@ -95,32 +96,35 @@ import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 import { normalizeText } from '@/utils/track-text';
 import { confirm } from '@/utils/confirm';
+import {
+  addAutomaticMemories,
+  getMemoryRevision,
+  loadAutoMemoryEnabled,
+  loadMemory,
+} from '@/state/memory';
+import {
+  assessCompression,
+  buildFallbackHistory,
+  estimateTextTokens,
+} from '@/intelligence/compression/context-budget';
+import { generateConversationSummary } from '@/intelligence/compression/summary-generator';
+import { optimizeContextParts } from '@/intelligence/optimization/context-optimizer';
+import { retrieveRelevantMemories } from '@/intelligence/memory/retriever';
+import { extractMemoryCandidates } from '@/intelligence/memory/memory-extractor';
+import {
+  formatConversationExcerpts,
+  retrieveConversationExcerpts,
+} from '@/intelligence/retrieval/conversation-retriever';
+import { loadIndexedDocuments, searchIndexedDocuments } from '@/intelligence/rag/document-store';
+import {
+  compressEmbedding,
+  embedSearchQuery,
+} from '@/intelligence/embeddings/gemini-embeddings';
 
 type ChatMessage = ChatSessionMessage & {
   /** Transient UI flag: this reply should reveal letter by letter. */
   reveal?: boolean;
 };
-
-/** Approximate 2,000-token history budget, using four characters per token. */
-const MAX_CHAT_HISTORY_CHARS = 2000 * 4;
-
-/**
- * Trim visible history from the oldest side. The newest message is always
- * kept, even when it alone exceeds the budget.
- */
-function trimChatHistory(messages: ChatMessage[]): ChatMessage[] {
-  const kept: ChatMessage[] = [];
-  let chars = 0;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (!message) break;
-    const cost = message.text.length;
-    if (kept.length > 0 && chars + cost > MAX_CHAT_HISTORY_CHARS) break;
-    kept.unshift(message);
-    chars += cost;
-  }
-  return kept;
-}
 
 /** One pick can carry up to seven attachments. */
 const MAX_UPLOAD_FILES = 7;
@@ -372,6 +376,7 @@ export function AssistantTab() {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [summary, setSummary] = useState<ChatConversationSummary | null>(null);
   // True while a provider request is in flight — drives the typing row and
   // blocks a second send until the reply lands.
   const [busy, setBusy] = useState(false);
@@ -549,6 +554,7 @@ export function AssistantTab() {
         id: activeSessionId,
         title,
         messages: persistedMessages,
+        summary: summary ?? undefined,
         updatedAt: Date.now(),
       }).then((sessions) => {
         setRecentSessions(sessions);
@@ -556,7 +562,7 @@ export function AssistantTab() {
     }, 1000);
 
     return () => clearTimeout(timer);
-  }, [activeSessionId, messages]);
+  }, [activeSessionId, messages, summary]);
 
   // Reload keys whenever the tab regains focus (returning from API keys), so
   // the model picker reflects a key that was just added or removed.
@@ -591,6 +597,7 @@ export function AssistantTab() {
     lastAttachmentsRef.current = [];
     setActiveSessionId(createChatSessionId());
     setMessages([]);
+    setSummary(null);
     setDraft('');
     setPendingAttachments([]);
     setLastModel(null);
@@ -626,6 +633,7 @@ export function AssistantTab() {
     renamedTitlesRef.current.set(session.id, session.title);
     setActiveSessionId(session.id);
     setMessages(session.messages);
+    setSummary(session.summary ?? null);
     setDraft('');
     setPendingAttachments([]);
     setLastModel(null);
@@ -1442,6 +1450,7 @@ export function AssistantTab() {
       id: activeSessionId,
       title,
       messages,
+      summary: summary ?? undefined,
       updatedAt: Date.now(),
     });
     renamedTitlesRef.current.set(activeSessionId, title);
@@ -1515,13 +1524,117 @@ export function AssistantTab() {
       // kept only when a saved conversation genuinely begins with one.
       const firstUser = nextMessages.findIndex((message) => message.role === 'user');
       const history = firstUser > 0 ? nextMessages.slice(firstUser) : nextMessages;
-      // Keep the newest turns inside the 2,000-token prompt budget.
-      const turns = trimChatHistory(history).map((message) => ({
+      const lastUserText =
+        [...history].reverse().find((message) => message.role === 'user')?.text ?? '';
+      const memoryNotes = await loadMemory();
+      const indexedDocuments = await loadIndexedDocuments();
+      const hasOlderConversation =
+        history.length > 20 ||
+        recentSessions.some(
+          (session) =>
+            session.id !== activeSessionId &&
+            (session.messages.length > 0 || Boolean(session.summary?.text)),
+        );
+      const hasSemanticSources =
+        memoryNotes.length > 0 || indexedDocuments.length > 0 || hasOlderConversation;
+      // One query embedding is shared by memory, conversation and document
+      // retrieval; if Gemini is unavailable, each retriever uses lexical search.
+      const queryVector = hasSemanticSources
+        ? await embedSearchQuery(lastUserText, controller.signal)
+            .then(compressEmbedding)
+            .catch(() => null)
+        : null;
+      const memoryContext = await retrieveRelevantMemories(
+        memoryNotes,
+        lastUserText,
+        5,
+        queryVector,
+        controller.signal,
+      );
+      const conversationExcerpts = await retrieveConversationExcerpts({
+        query: lastUserText,
+        sessions: recentSessions,
+        activeSessionId,
+        activeMessages: history,
+        limit: 4,
+        queryVector,
+        signal: controller.signal,
+      });
+      const retrievedContext = formatConversationExcerpts(conversationExcerpts);
+      const documentContext = await searchIndexedDocuments(lastUserText, 4, queryVector);
+      let activeSummary = summary;
+      let contextParts = optimizeContextParts({
+        summary: activeSummary?.text,
+        memory: memoryContext,
+        retrieved: retrievedContext,
+        documents: documentContext,
+      });
+
+      // Compression runs only when the complete Eeshara context budget reaches
+      // 70%. The latest 20 messages are never included in a summary.
+      const assessment = assessCompression(
+        history,
+        contextParts.summary,
+        activeSummary?.coveredMessageCount ?? 0,
+        [
+          contextParts.memory,
+          contextParts.retrieved,
+          contextParts.documents,
+        ].filter(Boolean).join('\\n'),
+      );
+      if (assessment.shouldCompress) {
+        try {
+          const startIndex = Math.min(
+            activeSummary?.coveredMessageCount ?? 0,
+            assessment.protectedStart,
+          );
+          const olderMessages = history.slice(startIndex, assessment.protectedStart);
+          const text = await generateConversationSummary({
+            previousSummary: activeSummary?.text,
+            messages: olderMessages,
+            startIndex,
+            keys,
+            model: modelChoice,
+            signal: controller.signal,
+          });
+          activeSummary = {
+            version: (activeSummary?.version ?? 0) + 1,
+            text,
+            coveredMessageCount: assessment.protectedStart,
+            createdAt: Date.now(),
+            tokenCount: estimateTextTokens(text),
+          };
+          setSummary(activeSummary);
+          contextParts = optimizeContextParts({
+            summary: activeSummary.text,
+            memory: memoryContext,
+            retrieved: retrievedContext,
+            documents: documentContext,
+          });
+        } catch {
+          // A failed checkpoint must not fail the user's chat turn. Keep the
+          // previous valid summary and fall back to recent original messages.
+          toast('Could not compact chat history; continuing with saved messages.', 'warning');
+        }
+      }
+
+      // Summarized source messages stay in storage. Only the checkpoint and
+      // messages not yet covered by it are sent to the model.
+      const unsummarized = activeSummary
+        ? history.slice(Math.min(activeSummary.coveredMessageCount, history.length))
+        : history;
+      const promptHistory = buildFallbackHistory(unsummarized, contextParts.estimatedTokens);
+      const turns = promptHistory.map((message) => ({
         role: message.role === 'user' ? ('user' as const) : ('assistant' as const),
         content: message.text,
       }));
       const reply = await requestChatReply(turns, keys, prepared, {
+        activeSessionId,
         model: modelChoice,
+        conversationSummary: contextParts.summary,
+        memoryContext: contextParts.memory,
+        retrievedContext: contextParts.retrieved,
+        documentContext: contextParts.documents,
         playMusic: playMusicFromChat,
         searchMusic: searchMusicFromChat,
         searchYouTube: searchYouTubeFromChat,
@@ -1562,6 +1675,29 @@ export function AssistantTab() {
         },
       ]);
       setLastModel(reply.model);
+
+      // Automatic memory is opt-in and runs in the background every three
+      // user turns. It never delays the current answer.
+      const userTurnCount = nextMessages.filter((message) => message.role === 'user').length;
+      if (userTurnCount >= 3 && userTurnCount % 3 === 0) {
+        void (async () => {
+          if (!(await loadAutoMemoryEnabled())) return;
+          const memoryRevision = getMemoryRevision();
+          const candidates = await extractMemoryCandidates({
+            messages: nextMessages,
+            keys,
+            model: modelChoice,
+          });
+          // Recheck both the opt-in switch and revision after the network call:
+          // disabling or clearing memory must win over an in-flight extraction.
+          if (candidates.length > 0 && await loadAutoMemoryEnabled()) {
+            await addAutomaticMemories(candidates, activeSessionId, memoryRevision);
+          }
+        })().catch(() => {
+          // Memory extraction is best-effort and must never affect chat replies.
+        });
+      }
+
       const spoken = reply.kind === 'notes' ? plainNotesReply(reply.text) : reply.text;
       AccessibilityInfo.announceForAccessibility(`Assistant: ${spoken.slice(0, 300)}`);
     } catch (error) {

@@ -3,6 +3,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { clearApiKeys } from '@/state/api-keys';
 import { downloadsDir } from '@/state/download-index';
 import { resetMemorySnapshot } from '@/state/memory';
+import { clearEmbeddingCache } from '@/intelligence/embeddings/embedding-cache';
+import { clearIndexedDocuments } from '@/intelligence/rag/document-store';
 import { resetPreferencesSnapshots } from '@/state/preferences';
 
 const PREFIX = '@music';
@@ -47,6 +49,11 @@ export async function resetAppData(): Promise<void> {
   }
   resetPreferencesSnapshots();
   resetMemorySnapshot();
+  try {
+    await Promise.all([clearEmbeddingCache(), clearIndexedDocuments()]);
+  } catch {
+    // The prefixed AsyncStorage wipe below remains the final cleanup attempt.
+  }
   try {
     await clearApiKeys();
   } catch {
