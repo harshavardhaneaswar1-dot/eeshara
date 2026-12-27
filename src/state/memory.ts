@@ -167,6 +167,7 @@ export async function addAutomaticMemories(
 }
 
 export async function removeMemory(id: string): Promise<void> {
+  memoryRevision += 1;
   await loadMemory();
   const nextManual = manualCache.filter((note) => note.id !== id);
   const nextAutomatic = automaticCache.filter((note) => note.id !== id);
@@ -197,6 +198,7 @@ export async function clearMemory(): Promise<void> {
 }
 
 export function resetMemorySnapshot(): void {
+  memoryRevision += 1;
   manualCache = [];
   automaticCache = [];
   cache = [];
