@@ -162,6 +162,10 @@ async function main() {
   assert.equal(await cache.getCachedEmbedding('memory:test', 'changed fact'), null);
   await cache.removeCachedEmbeddingsByPrefix('memory:');
   assert.equal(await cache.getCachedEmbedding('memory:test', 'stable fact'), null);
+  await cache.setCachedEmbeddings([{ key: 'memory:reset', text: 'reset fact', vector: cachedVector }]);
+  await cache.clearEmbeddingCache();
+  assert.equal(await cache.getCachedEmbedding('memory:reset', 'reset fact'), null,
+    'app reset must clear the in-memory embedding cache too');
 
   const docStorage = makeStorage();
   let failDocumentEmbedding = false;
@@ -209,6 +213,14 @@ async function main() {
     'failed re-indexing must preserve the previous working index');
   await documentStore.removeIndexedDocument('file://botany.txt');
   assert.equal(await documentStore.isDocumentIndexed('file://botany.txt'), false);
+  await documentStore.indexDocumentText({
+    name: 'Reset fixture',
+    sourceUri: 'file://reset.txt',
+    text: 'This content must disappear during a full app reset.',
+  });
+  await documentStore.clearIndexedDocuments();
+  assert.equal(await documentStore.isDocumentIndexed('file://reset.txt'), false,
+    'app reset must clear the in-memory document index');
 
   const conversationStorage = makeStorage();
   const conversationCache = {
