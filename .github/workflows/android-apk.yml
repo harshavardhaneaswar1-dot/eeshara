@@ -18,6 +18,7 @@ on:
       - 'src/app/player.tsx'
       - 'src/app/lyrics.tsx'
       - 'patches/**'
+      - 'src/**'
       - '.github/workflows/android-apk.yml'
   workflow_dispatch:
 

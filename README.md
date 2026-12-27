@@ -126,6 +126,6 @@ npx tsx scripts/search-compare.mts
 
 ## License
 
-[MIT](LICENSE) © 2026 Harsha Vardhan.
+[MIT](LICENSE) © 2026 Eeshara.
 
 The license covers this project's source code only. It does not grant rights to any music, artwork or other media streamed from third-party services. See [DISCLAIMER.md](DISCLAIMER.md) for the educational-use notice.
