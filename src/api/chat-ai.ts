@@ -78,6 +78,8 @@ const TOOL_RULES =
   'normal chat, comments, or questions the app context can answer. Exception: ' +
   'use save_memory proactively for durable, user-stated facts when automatic memory is enabled, ' +
   'and use search_session_history when earlier saved context is needed to answer accurately. ' +
+  'For historical retrieval, use search_session_history to discover candidate session IDs, then get_session_history with the chosen exact sessionId to read only that conversation. ' +
+  'Use grep_session_history for exact word or phrase matches, optionally scoped to a sessionId. Never mix messages from different sessions when retrieving a selected session. ' +
   'Use the ' +
   'minimum number of calls; never repeat a call or add tools the request does ' +
   'not need. Choose the tool that exactly matches the request and pass accurate ' +
