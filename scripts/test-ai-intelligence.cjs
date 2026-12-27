@@ -281,6 +281,39 @@ async function main() {
   assert.equal(lateAfterDelete.length, 0,
     'deleting a note must invalidate any older in-flight extraction');
 
+  const chatStorage = makeStorage();
+  const evictedEmbeddingPrefixes = [];
+  const chatStore = loadTsModule(
+    'src/state/chat-sessions.ts',
+    {
+      '@react-native-async-storage/async-storage': chatStorage,
+      '@/intelligence/embeddings/embedding-cache': {
+        removeCachedEmbeddingsByPrefix: async (prefix) => {
+          evictedEmbeddingPrefixes.push(prefix);
+        },
+      },
+    },
+  );
+  for (let index = 0; index < 30; index += 1) {
+    await chatStore.saveChatSession({
+      id: `session-${index}`,
+      title: `Session ${index}`,
+      messages: [{ role: 'user', text: `Message ${index}` }],
+      updatedAt: index,
+    });
+  }
+  await chatStore.saveChatSession({
+    id: 'session-new',
+    title: 'Newest session',
+    messages: [{ role: 'user', text: 'Newest message' }],
+    updatedAt: 31,
+  });
+  const retainedSessions = await chatStore.loadChatSessions();
+  assert.equal(retainedSessions.length, 30);
+  assert.equal(retainedSessions.some((session) => session.id === 'session-0'), false);
+  assert.ok(evictedEmbeddingPrefixes.includes('conversation-message:session-0:'));
+  assert.ok(evictedEmbeddingPrefixes.includes('conversation-summary:session-0'));
+
   let summaryRequestOptions = null;
   let summaryPrompt = '';
   const summaryGenerator = loadTsModule(
