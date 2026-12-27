@@ -281,9 +281,12 @@ export async function listRecentFiles(limit = 1000): Promise<RecentFile[]> {
     seen.add(key);
     merged.push(file);
   }
-  // The native query already drops media and archives; filtering here as well
-  // keeps the contract true for any caller and for files without a MIME type.
-  return merged.filter((file) => isDocumentFile(file.name, file.mimeType));
+  // The Files tab includes documents, images and videos. Audio, archives,
+  // junk and unknown binary files stay out of the browsing list.
+  return merged.filter((file) => {
+    const kind = fileKind(file.name, file.mimeType);
+    return isDocumentFile(file.name, file.mimeType) || kind === 'image' || kind === 'video';
+  });
 }
 
 /**

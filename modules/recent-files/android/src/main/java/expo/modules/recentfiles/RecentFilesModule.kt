@@ -384,24 +384,21 @@ class RecentFilesModule : Module() {
       MediaStore.Files.FileColumns.RELATIVE_PATH,
       MediaStore.Files.FileColumns.DATA
     )
-    // Documents only: MediaStore also indexes photos, music, videos and
-    // archives, and the Files tab must never show them. Files with a null MIME
-    // type still pass so an older index entry is not lost; JavaScript filters
-    // those by extension.
+    // The Files tab shows documents, photos and videos. Music and archives
+    // remain excluded. Files with a null MIME type still pass so older index
+    // entries are not lost; JavaScript classifies them by extension.
     val mimeColumn = MediaStore.Files.FileColumns.MIME_TYPE
     val documentClause = "(" +
       "$mimeColumn IS NULL OR (" +
-      "$mimeColumn NOT LIKE 'image/%' AND " +
       "$mimeColumn NOT LIKE 'audio/%' AND " +
-      "$mimeColumn NOT LIKE 'video/%' AND " +
       "$mimeColumn NOT LIKE '%zip%' AND " +
       "$mimeColumn NOT LIKE '%rar%' AND " +
       "$mimeColumn NOT LIKE '%7z%' AND " +
       "$mimeColumn NOT LIKE '%compressed%' AND " +
       "$mimeColumn NOT LIKE '%tar%'" +
       "))"
-    // No extension list means every document type; the filter is kept so a
-    // future caller can still ask for a narrower slice.
+    // No extension list means every supported Files-tab type; the filter is
+    // kept so a future caller can still ask for a narrower slice.
     val extensionClause = if (normalized.isEmpty()) {
       null
     } else {
