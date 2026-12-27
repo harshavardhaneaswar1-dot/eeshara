@@ -1366,11 +1366,14 @@ const PLAYLIST_ACTIONS = new Set<ChatPlaylistAction['action']>([
 ]);
 
 /** Chat titles follow the manual drawer rename: one line, max 44 characters. */
+const SENSITIVE_MEMORY_PATTERN =
+  /\b(password|passcode|secret|api key|credential|medical|diagnosis|health condition|religion|political party|sexual orientation|race|ethnicity|precise address|phone number|email address)\b/i;
+
 function readMemoryFact(call: ToolCall): string | null {
   const args = parseToolArguments(call.arguments);
   if (typeof args.fact !== 'string') return null;
   const fact = args.fact.replace(/\s+/g, ' ').trim().slice(0, 500);
-  return fact.length >= 12 ? fact : null;
+  return fact.length >= 12 && !SENSITIVE_MEMORY_PATTERN.test(fact) ? fact : null;
 }
 
 function readSessionSearch(call: ToolCall): { query: string; limit: number } | null {
