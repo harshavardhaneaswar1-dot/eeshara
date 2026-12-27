@@ -99,5 +99,13 @@
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
     "test:ai": "node scripts/test-ai-intelligence.cjs"
+  },
+  "overrides": {
+    "@expo/fingerprint": {
+      "minimatch": "11.0.10"
+    },
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "11.0.10"
+    }
   }
 }
