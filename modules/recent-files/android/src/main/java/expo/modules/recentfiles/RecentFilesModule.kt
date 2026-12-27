@@ -99,27 +99,77 @@ class RecentFilesModule : Module() {
     }
 
     /**
-     * Deletes a file the Files tab surfaced, from the device.
+     * Deletes only a file URI surfaced by this module.
      *
-     * MediaStore rows go through ContentResolver so the index stays in step;
-     * scanned entries (WhatsApp's unindexed folders) are plain file paths.
-     * Returns false when the URI is unknown, the provider refuses, or the
-     * "All files access" permission is off — the UI then keeps the file.
+     * Prefer MediaStore so its index is updated. On Android builds where the
+     * provider refuses a direct delete despite All files access, resolve the
+     * MediaStore DATA path and delete the actual shared-storage file. Every
+     * path is canonicalized and constrained to primary shared storage.
      */
-    AsyncFunction("deleteFile") { uri: String ->
+    AsyncFunction("deleteFile") { rawUri: String ->
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !Environment.isExternalStorageManager()) {
         return@AsyncFunction false
       }
       val context = appContext.reactContext ?: return@AsyncFunction false
+      val storageRoot = Environment.getExternalStorageDirectory().canonicalFile
+      fun safeSharedFile(rawPath: String?): File? {
+        if (rawPath.isNullOrBlank()) return null
+        return try {
+          val candidate = File(rawPath).canonicalFile
+          val rootPrefix = storageRoot.path.trimEnd(File.separatorChar) + File.separator
+          if (candidate.path.startsWith(rootPrefix) && candidate.isFile) candidate else null
+        } catch (_: Exception) {
+          null
+        }
+      }
+
       try {
-        when {
-          uri.startsWith("content://") ->
-            context.contentResolver.delete(android.net.Uri.parse(uri), null, null) > 0
-          uri.startsWith("file://") -> {
-            val path = java.net.URI(uri).path ?: return@AsyncFunction false
-            java.io.File(path).delete()
+        val parsed = Uri.parse(rawUri)
+        when (parsed.scheme?.lowercase()) {
+          "content" -> {
+            // Files listed from MediaStore use its "media" authority. Do not
+            // accept arbitrary content-provider URIs from outside the Files tab.
+            if (parsed.authority != "media") return@AsyncFunction false
+            try {
+              if (context.contentResolver.delete(parsed, null, null) > 0) {
+                true
+              } else {
+                val dataPath = context.contentResolver.query(
+                  parsed,
+                  arrayOf(MediaStore.MediaColumns.DATA),
+                  null,
+                  null,
+                  null
+                )?.use { cursor ->
+                  if (cursor.moveToFirst()) {
+                    val column = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                    if (column >= 0 && !cursor.isNull(column)) cursor.getString(column) else null
+                  } else null
+                }
+                val target = safeSharedFile(dataPath)
+                target?.delete() == true
+              }
+            } catch (_: SecurityException) {
+              val dataPath = context.contentResolver.query(
+                parsed,
+                arrayOf(MediaStore.MediaColumns.DATA),
+                null,
+                null,
+                null
+              )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                  val column = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                  if (column >= 0 && !cursor.isNull(column)) cursor.getString(column) else null
+                } else null
+              }
+              safeSharedFile(dataPath)?.delete() == true
+            }
           }
-          else -> java.io.File(uri).delete()
+          "file" -> {
+            val path = parsed.path ?: return@AsyncFunction false
+            safeSharedFile(path)?.delete() == true
+          }
+          else -> false
         }
       } catch (_: Exception) {
         false
