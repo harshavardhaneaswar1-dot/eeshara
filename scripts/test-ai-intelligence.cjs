@@ -54,6 +54,20 @@ function makeStorage() {
   };
 }
 
+function makeDeferredReadStorage() {
+  let resolveRead;
+  return {
+    getItem() {
+      return new Promise((resolve) => { resolveRead = resolve; });
+    },
+    async setItem() {},
+    async removeItem() {},
+    async multiRemove() {},
+    async multiGet() { return []; },
+    resolveRead(value) { resolveRead(value); },
+  };
+}
+
 async function main() {
   const budget = loadTsModule('src/intelligence/compression/context-budget.ts');
   const messages = (count, size = 16) =>
@@ -167,6 +181,24 @@ async function main() {
   assert.equal(await cache.getCachedEmbedding('memory:reset', 'reset fact'), null,
     'app reset must clear the in-memory embedding cache too');
 
+  const delayedCacheStorage = makeDeferredReadStorage();
+  const delayedCache = loadTsModule(
+    'src/intelligence/embeddings/embedding-cache.ts',
+    {
+      '@react-native-async-storage/async-storage': delayedCacheStorage,
+      './gemini-embeddings': { GEMINI_EMBEDDING_MODEL: 'gemini-embedding-2' },
+    },
+  );
+  const pendingCacheRead = delayedCache.getCachedEmbedding('memory:old', 'old fact');
+  await delayedCache.clearEmbeddingCache();
+  delayedCacheStorage.resolveRead(JSON.stringify([{
+    key: 'memory:old', textHash: 'deadbeef', model: 'gemini-embedding-2',
+    vector: cachedVector, updatedAt: Date.now(),
+  }]));
+  await pendingCacheRead;
+  assert.equal(await delayedCache.getCachedEmbedding('memory:old', 'old fact'), null,
+    'a cache read already in flight must not resurrect vectors after reset');
+
   const docStorage = makeStorage();
   let failDocumentEmbedding = false;
   const docEmbeddings = {
@@ -221,6 +253,24 @@ async function main() {
   await documentStore.clearIndexedDocuments();
   assert.equal(await documentStore.isDocumentIndexed('file://reset.txt'), false,
     'app reset must clear the in-memory document index');
+
+  const delayedDocumentStorage = makeDeferredReadStorage();
+  const delayedDocumentStore = loadTsModule(
+    'src/intelligence/rag/document-store.ts',
+    {
+      '@react-native-async-storage/async-storage': delayedDocumentStorage,
+      '@/intelligence/embeddings/gemini-embeddings': docEmbeddings,
+    },
+  );
+  const pendingDocumentRead = delayedDocumentStore.loadIndexedDocuments();
+  await delayedDocumentStore.clearIndexedDocuments();
+  delayedDocumentStorage.resolveRead(JSON.stringify([{
+    id: 'old', documentId: 'old', name: 'Old document', sourceUri: 'file://old.txt',
+    chunkIndex: 0, totalChunks: 1, createdAt: Date.now(), text: 'Old private text',
+  }]));
+  await pendingDocumentRead;
+  assert.equal(await delayedDocumentStore.isDocumentIndexed('file://old.txt'), false,
+    'a document read already in flight must not resurrect the index after reset');
 
   const conversationStorage = makeStorage();
   const conversationCache = {
