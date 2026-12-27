@@ -149,6 +149,13 @@ export async function removeIndexedDocument(sourceUri: string): Promise<void> {
   await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(cache));
 }
 
+/** Clears both persisted and in-memory document knowledge during app reset. */
+export async function clearIndexedDocuments(): Promise<void> {
+  cache = [];
+  loadPromise = null;
+  await AsyncStorage.removeItem(STORAGE_KEY);
+}
+
 function terms(value: string): string[] {
   return value
     .toLocaleLowerCase()
