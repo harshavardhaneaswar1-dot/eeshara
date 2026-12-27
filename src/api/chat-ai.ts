@@ -1438,7 +1438,7 @@ function searchSavedSessionText(
   if (matches.length === 0) return 'No matching saved chat sessions were found.';
   return matches.map(({ session, excerpts }) => {
     const excerpt = excerpts.slice(0, 3).map((item) => item.text.replace(/\s+/g, ' ').slice(0, 700)).join('\n');
-    return 'Session: ' + session.title + ' (updated ' + new Date(session.updatedAt).toISOString().slice(0, 10) + ')\n' + excerpt;
+    return 'Session: ' + session.title + '\nSession ID: ' + session.id + '\nUpdated: ' + new Date(session.updatedAt).toISOString().slice(0, 10) + '\n' + excerpt;
   }).join('\n\n---\n\n').slice(0, 6000);
 }
 
@@ -1452,7 +1452,7 @@ function readSessionId(call: ToolCall): string | null {
 function readSessionGrep(call: ToolCall): { query: string; sessionId: string | null; caseSensitive: boolean; limit: number } | null {
   const args = parseToolArguments(call.arguments);
   if (typeof args.query !== 'string') return null;
-  const query = args.query.replace(/\\s+/g, ' ').trim().slice(0, 160);
+  const query = args.query.replace(/\s+/g, ' ').trim().slice(0, 160);
   if (!query) return null;
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId.trim().slice(0, 160) || null : null;
   const rawLimit = typeof args.limit === 'number' && Number.isFinite(args.limit) ? Math.floor(args.limit) : 10;
@@ -1482,12 +1482,12 @@ function grepSavedSessionMessages(
       const position = haystack.indexOf(needle);
       if (position < 0) return;
       const start = Math.max(0, position - 180);
-      const excerpt = message.text.slice(start, Math.min(message.text.length, position + needle.length + 220)).replace(/\\s+/g, ' ');
-      matches.push('Session: ' + session.title + '\\nSession ID: ' + session.id + '\\nMessage index: ' + index + '\\nRole: ' + message.role + '\\nMatch: ' + excerpt);
+      const excerpt = message.text.slice(start, Math.min(message.text.length, position + needle.length + 220)).replace(/\s+/g, ' ');
+      matches.push('Session: ' + session.title + '\nSession ID: ' + session.id + '\nMessage index: ' + index + '\nRole: ' + message.role + '\nMatch: ' + excerpt);
     });
   }
   if (matches.length === 0) return 'No exact matches were found in saved messages.';
-  return matches.slice(0, request.limit).join('\\n\\n---\\n\\n').slice(0, 7000);
+  return matches.slice(0, request.limit).join('\n\n---\n\n').slice(0, 7000);
 }
 
 function formatSelectedSessionHistory(
@@ -1504,11 +1504,11 @@ function formatSelectedSessionHistory(
     'Messages: ' + session.messages.length,
     'Returned: ' + (page.length ? (offset + 1) + '-' + (offset + page.length) : 'none'),
     'Has more: ' + (offset + page.length < session.messages.length ? 'yes' : 'no'),
-    session.summary ? 'Saved summary checkpoint (covers ' + session.summary.coveredMessageCount + ' messages):\\n' + session.summary.text : 'Saved summary checkpoint: none',
+    session.summary ? 'Saved summary checkpoint (covers ' + session.summary.coveredMessageCount + ' messages):\n' + session.summary.text : 'Saved summary checkpoint: none',
     'Selected-session messages:',
-    ...page.map((message, index) => '[' + (offset + index) + '] ' + message.role.toUpperCase() + ': ' + message.text.replace(/\\s+/g, ' ').slice(0, 1200)),
+    ...page.map((message, index) => '[' + (offset + index) + '] ' + message.role.toUpperCase() + ': ' + message.text.replace(/\s+/g, ' ').slice(0, 1200)),
   ];
-  return header.join('\\n\\n').slice(0, 12000);
+  return header.join('\n\n').slice(0, 12000);
 }
 
 function readChatTitle(call: ToolCall): string | null {
