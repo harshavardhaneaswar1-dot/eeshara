@@ -1727,6 +1727,7 @@ export function AssistantTab() {
         content: message.text,
       }));
       const reply = await requestChatReply(turns, keys, prepared, {
+        activeSessionId,
         model: modelChoice,
         conversationSummary: contextParts.summary,
         memoryContext: contextParts.memory,
