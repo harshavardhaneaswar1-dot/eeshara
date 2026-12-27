@@ -716,7 +716,8 @@ function buildToolSpecs(): ToolSpec[] {
       description:
         'Search the user’s saved past chat sessions in Eeshara when an earlier decision, preference, ' +
         'project detail, explanation, or unfinished task is relevant to the current request. ' +
-        'Search titles, saved summaries, and message text; return matching excerpts with session titles. ' +
+        'Search titles, saved summaries, and message text; return matching excerpts, exact session IDs, and message indexes where available. ' +
+        'After identifying the relevant session, call get_session_history with that exact sessionId to retrieve only that session. ' +
         'Do not call for information already present in the current conversation.',
       parameters: {
         type: 'object',
