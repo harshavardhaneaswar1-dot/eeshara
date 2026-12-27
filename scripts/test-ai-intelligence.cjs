@@ -269,6 +269,18 @@ async function main() {
     'an extraction started before Clear all must not restore deleted memories');
   assert.equal((await memoryStore.loadMemory()).length, 0);
 
+  await memoryStore.addMemory('The user maintains a long-running application project.');
+  const revisionBeforeDelete = memoryStore.getMemoryRevision();
+  const savedMemory = (await memoryStore.loadMemory())[0];
+  await memoryStore.removeMemory(savedMemory.id);
+  const lateAfterDelete = await memoryStore.addAutomaticMemories(
+    ['The user maintains a long-running application project.'],
+    'session-before-delete',
+    revisionBeforeDelete,
+  );
+  assert.equal(lateAfterDelete.length, 0,
+    'deleting a note must invalidate any older in-flight extraction');
+
   let summaryRequestOptions = null;
   let summaryPrompt = '';
   const summaryGenerator = loadTsModule(
