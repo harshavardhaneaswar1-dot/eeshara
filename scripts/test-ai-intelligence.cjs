@@ -243,6 +243,7 @@ async function main() {
   );
   assert.equal(await documentStore.isDocumentIndexed('file://botany.txt'), true,
     'failed re-indexing must preserve the previous working index');
+  failDocumentEmbedding = false;
   await documentStore.removeIndexedDocument('file://botany.txt');
   assert.equal(await documentStore.isDocumentIndexed('file://botany.txt'), false);
   await documentStore.indexDocumentText({
