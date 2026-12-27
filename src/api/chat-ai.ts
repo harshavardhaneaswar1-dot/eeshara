@@ -74,8 +74,11 @@ const SESSION_TITLE_RULE =
 
 const TOOL_RULES =
   '[Tool rules — not the user’s words]\n' +
-  'Wait for an explicit request before executing a tool. Do not call tools for ' +
-  'normal chat, comments, or questions the app context can answer. Use the ' +
+  'Wait for an explicit request before executing action tools. Do not call tools for ' +
+  'normal chat, comments, or questions the app context can answer. Exception: ' +
+  'use save_memory proactively for durable, user-stated facts when automatic memory is enabled, ' +
+  'and use search_session_history when earlier saved context is needed to answer accurately. ' +
+  'Use the ' +
   'minimum number of calls; never repeat a call or add tools the request does ' +
   'not need. Choose the tool that exactly matches the request and pass accurate ' +
   'arguments. For pictures, photos, images, posters or diagrams, call ' +
@@ -794,6 +797,8 @@ const TOOL_ORDER = [
   'manage_playlist',
   'merge_playlists',
   'rename_chat',
+  'save_memory',
+  'search_session_history',
   'update_library',
   'set_sleep_timer',
   'web_search',
