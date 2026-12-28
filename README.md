@@ -7,13 +7,21 @@
 [![React Native](https://img.shields.io/badge/React%20Native-0.88-61DAFB.svg?logo=react&logoColor=white)](https://reactnative.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 
-An Expo (SDK 58) Android-first music and file app. Streams from two catalogues — JioSaavn and YouTube Music — with combined search, an up-next queue, favorites, saved playlists, a sleep timer, document viewing, and an AI assistant.
+An AI-assisted Android-first music and file application built with React Native and Expo (SDK 58). Streams from two catalogues — JioSaavn and YouTube Music — with combined search, an up-next queue, favorites, saved playlists, a sleep timer, document viewing, and an AI assistant.
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="240" alt="Home feed with history, downloads and top songs" />
   <img src="docs/screenshots/player.png" width="240" alt="Now playing screen with YouTube playback and queue" />
   <img src="docs/screenshots/charts.png" width="240" alt="Top charts screen" />
 </p>
+
+## Project highlights
+
+- Combined music catalogue search across JioSaavn and YouTube Music.
+- Playback queue, favourites, saved playlists and sleep timer.
+- Lyrics, document viewing and an AI assistant.
+- Local device storage for personal app data; no user-account backend.
+- Native Android module and documented CI / EAS update workflow.
 
 ## About this project
 
