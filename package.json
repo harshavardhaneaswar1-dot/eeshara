@@ -63,6 +63,7 @@
     "jpeg-js": "^0.4.4",
     "mammoth": "^1.13.0",
     "papaparse": "^5.7.1",
+    "pdf-lib": "^1.17.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.1",

@@ -2,9 +2,21 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const CryptoJS = require('crypto-js');
+const { PDFDocument, StandardFonts } = require('pdf-lib');
 const ts = require('typescript');
 
 const root = path.resolve(__dirname, '..');
+
+async function makePdf(pageCount) {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  for (let index = 0; index < pageCount; index += 1) {
+    const page = doc.addPage([200, 300]);
+    page.drawText(`Sample page ${index + 1}`, { x: 20, y: 250, size: 12, font });
+  }
+  return doc.save();
+}
 
 function loadTsModule(relativePath, mocks = {}, globals = {}) {
   const filename = path.join(root, relativePath);
@@ -255,6 +267,20 @@ async function main() {
   assert.equal(await documentStore.isDocumentIndexed('file://reset.txt'), false,
     'app reset must clear the in-memory document index');
 
+  const sectionCount = await documentStore.indexDocumentSections({
+    name: 'Biology slides.pdf',
+    sourceUri: 'file://biology.pdf',
+    sections: [
+      { locator: 'page 1', text: 'Cells store genetic information in DNA.' },
+      { locator: 'page 4', text: 'Chlorophyll absorbs red and blue light during photosynthesis.' },
+    ],
+  });
+  assert.equal(sectionCount, 2);
+  const pageResult = await documentStore.searchIndexedDocuments('chlorophyll photosynthesis', 4, null);
+  assert.match(pageResult, /Biology slides\.pdf · page 4/);
+  assert.match(pageResult, /Chlorophyll absorbs/);
+  await documentStore.removeIndexedDocument('file://biology.pdf');
+
   const delayedDocumentStorage = makeDeferredReadStorage();
   const delayedDocumentStore = loadTsModule(
     'src/intelligence/rag/document-store.ts',
@@ -272,6 +298,161 @@ async function main() {
   await pendingDocumentRead;
   assert.equal(await delayedDocumentStore.isDocumentIndexed('file://old.txt'), false,
     'a document read already in flight must not resurrect the index after reset');
+
+  const capturedPdfIndexCalls = [];
+  const pdfKeys = {
+    getKeyRing: async () => ({ keys: ['test-key', 'backup-key'], activeSlot: 1 }),
+    saveActiveSlot: async () => undefined,
+  };
+  const pdfModels = {
+    GEMINI_MODELS: [
+      { id: 'gemini-3.5-flash-lite', apiModel: 'gemini-3.5-flash-lite' },
+      { id: 'gemini-3.1-flash-lite', apiModel: 'gemini-3.1-flash-lite' },
+    ],
+  };
+  const pdfDocStore = {
+    indexDocumentSections: async (args) => {
+      capturedPdfIndexCalls.push(args);
+      return args.sections.length;
+    },
+  };
+  const pdfFetchCalls = [];
+  const pdfModule = loadTsModule(
+    'src/intelligence/rag/pdf-document.ts',
+    {
+      'pdf-lib': { PDFDocument },
+      'crypto-js': CryptoJS,
+      '@/state/api-keys': pdfKeys,
+      '@/state/model-choice': pdfModels,
+      '@/intelligence/rag/document-store': pdfDocStore,
+    },
+    {
+      // pdf-lib validates arrays with `instanceof`, so hand it the main realm's constructors.
+      Array,
+      Uint8Array,
+      ArrayBuffer,
+      fetch: async (url, init) => {
+        const body = JSON.parse(init.body);
+        pdfFetchCalls.push({ url, init, body });
+        const prompt = body.contents[0].parts[0].text;
+        const range = prompt.match(/original pages (\d+) through (\d+)/);
+        const start = Number(range[1]);
+        const end = Number(range[2]);
+        const lines = [];
+        for (let page = start; page <= end; page += 1) {
+          lines.push(`--- PAGE ${page} ---`);
+          lines.push(page === 2 ? '[No readable text]' : `PDF page ${page} content about orchids and light.`);
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            candidates: [{
+              content: { parts: [{ text: lines.join('\n') }] },
+              finishReason: 'STOP',
+            }],
+          }),
+        };
+      },
+    },
+  );
+
+  const pdfBytes = await makePdf(8);
+  const split = await pdfModule.splitPdfPageBatches(pdfBytes, 6);
+  assert.equal(split.pageCount, 8);
+  assert.equal(
+    JSON.stringify(split.batches.map((batch) => [batch.startPage, batch.endPage])),
+    JSON.stringify([[1, 6], [7, 8]]),
+  );
+  assert.equal((await PDFDocument.load(Buffer.from(split.batches[0].base64, 'base64'))).getPageCount(), 6);
+  assert.equal((await PDFDocument.load(Buffer.from(split.batches[1].base64, 'base64'))).getPageCount(), 2);
+
+  const pdfProgress = [];
+  const pdfIndexed = await pdfModule.indexPdfDocument({
+    name: 'Botany handbook.pdf',
+    sourceUri: 'file://botany.pdf',
+    bytes: pdfBytes,
+    onProgress: (progress) => pdfProgress.push(progress),
+  });
+  assert.equal(pdfIndexed.pageCount, 8);
+  assert.equal(pdfIndexed.chunkCount, 7, 'a page with no readable text is skipped');
+  assert.equal(pdfFetchCalls.length, 2);
+  assert.match(pdfFetchCalls[0].url, /\/models\/gemini-3\.5-flash-lite:generateContent$/);
+  assert.equal(pdfFetchCalls[0].init.headers['x-goog-api-key'], 'test-key');
+  const firstParts = pdfFetchCalls[0].body.contents[0].parts;
+  assert.match(firstParts[0].text, /original pages 1 through 6/);
+  assert.equal(firstParts[1].inline_data.mime_type, 'application/pdf');
+  assert.equal(
+    (await PDFDocument.load(Buffer.from(firstParts[1].inline_data.data, 'base64'))).getPageCount(),
+    6,
+  );
+  assert.equal(pdfFetchCalls[0].body.generationConfig.temperature, 0);
+  assert.equal(pdfFetchCalls[0].body.generationConfig.thinkingConfig.thinkingLevel, 'minimal');
+  assert.equal(capturedPdfIndexCalls.length, 1);
+  assert.equal(capturedPdfIndexCalls[0].sourceUri, 'file://botany.pdf');
+  assert.equal(capturedPdfIndexCalls[0].sections.length, 7);
+  assert.equal(capturedPdfIndexCalls[0].sections[0].locator, 'page 1');
+  assert.equal(capturedPdfIndexCalls[0].sections.some((section) => section.locator === 'page 2'), false);
+  assert.equal(capturedPdfIndexCalls[0].sections.some((section) => section.locator === 'page 8'), true);
+  assert.equal(
+    JSON.stringify(pdfProgress.map((item) => item.stage)),
+    JSON.stringify(['extract', 'extract', 'embed']),
+  );
+
+  const relativeMarkers = pdfModule.parseExtractedPdfPages(
+    '--- PAGE 1 ---\nFirst excerpt\n--- PAGE 2 ---\nSecond excerpt',
+    7,
+    8,
+  );
+  assert.equal(
+    JSON.stringify(relativeMarkers),
+    JSON.stringify([
+      { locator: 'page 7', text: 'First excerpt' },
+      { locator: 'page 8', text: 'Second excerpt' },
+    ]),
+    'renumbered batch page markers map back to original PDF pages',
+  );
+  assert.equal(
+    JSON.stringify(pdfModule.parseExtractedPdfPages('Plain text without markers', 4, 4)),
+    JSON.stringify([{ locator: 'page 4', text: 'Plain text without markers' }]),
+  );
+  assert.equal(
+    JSON.stringify(
+      pdfModule.parseExtractedPdfPages(
+        '--- PAGE 1 ---\n[No readable text]\n--- PAGE 2 ---\nActual text',
+        1,
+        2,
+      ),
+    ),
+    JSON.stringify([{ locator: 'page 2', text: 'Actual text' }]),
+  );
+  await assert.rejects(
+    pdfModule.splitPdfPageBatches(await makePdf(101)),
+    /up to 100 pages/,
+  );
+
+  const noKeyPdfModule = loadTsModule(
+    'src/intelligence/rag/pdf-document.ts',
+    {
+      'pdf-lib': { PDFDocument },
+      'crypto-js': CryptoJS,
+      '@/state/api-keys': {
+        getKeyRing: async () => ({ keys: [], activeSlot: 1 }),
+        saveActiveSlot: async () => undefined,
+      },
+      '@/state/model-choice': pdfModels,
+      '@/intelligence/rag/document-store': pdfDocStore,
+    },
+    { Array, Uint8Array, ArrayBuffer },
+  );
+  await assert.rejects(
+    noKeyPdfModule.indexPdfDocument({
+      name: 'Locked.pdf',
+      sourceUri: 'file://locked.pdf',
+      bytes: await makePdf(1),
+    }),
+    /Gemini API key/,
+  );
 
   const conversationStorage = makeStorage();
   const conversationCache = {
@@ -403,7 +584,7 @@ async function main() {
   assert.equal(summaryRequestOptions.disableTools, true);
   assert.equal(summaryRequestOptions.maxOutputTokens, 700);
 
-  console.log('AI intelligence regression tests passed: compression, context limits, Gemini embedding contract, vector cache, document RAG, semantic conversation retrieval, memory-clear safety, and summary generation.');
+  console.log('AI intelligence regression tests passed: compression, context limits, Gemini embedding contract, vector cache, document RAG, PDF ingestion, semantic conversation retrieval, memory-clear safety, and summary generation.');
 }
 
 main().catch((error) => {

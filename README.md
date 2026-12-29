@@ -114,6 +114,13 @@ filters are native, so they only exist in a development or release build. Three
 sample documents (two text files and a CSV) are bundled so the viewer can be
 used before "All files access" is granted, including on web.
 
+The viewer's **Add to AI** action feeds the assistant's local knowledge base.
+Text-like files, CSV, XLSX, DOCX and PDFs are supported. PDFs are split into
+six-page batches and read by Gemini (including OCR for scanned pages), then the
+extracted text is embedded with Gemini Embedding 2 and stored on-device with
+page labels. PDF indexing needs internet and a Gemini API key and supports up
+to 100 pages and 14 MB per file.
+
 Path alias: `@/*` → `./src/*`.
 
 ## Data sources

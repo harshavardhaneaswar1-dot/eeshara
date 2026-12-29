@@ -99,6 +99,7 @@ Build in stages:
 3. Document ingestion/chunking and source metadata.
 4. Gemini Embedding 2 semantic retrieval for documents, memory notes, and older conversation context.
 5. Hybrid lexical + semantic ranking, compact local vector caching, and lexical fallback when Gemini is unavailable.
+6. PDF ingestion splits documents into six-page batches, reads them with Gemini (including OCR for scanned pages), and indexes the extracted text with Gemini Embedding 2 and page labels. Limits: 100 pages and 14 MB per PDF.
 
 Do not label live Tavily web search as private RAG. External web results remain a separate retrieval source with their own URLs and citations.
 

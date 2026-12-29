@@ -29,6 +29,8 @@ export type IndexedDocumentChunk = {
   totalChunks: number;
   createdAt: number;
   text: string;
+  /** Source location when known, e.g. "page 4" for a PDF section. */
+  locator?: string;
   /** Quantized Gemini Embedding 2 vector; raw source text remains authoritative. */
   embedding?: number[];
   embeddingModel?: string;
@@ -51,6 +53,7 @@ function isChunk(value: unknown): value is IndexedDocumentChunk {
     typeof item.totalChunks === 'number' &&
     typeof item.createdAt === 'number' &&
     typeof item.text === 'string' &&
+    (item.locator === undefined || typeof item.locator === 'string') &&
     (item.embedding === undefined ||
       (Array.isArray(item.embedding) &&
         item.embedding.every((value) => Number.isInteger(value) && value >= -127 && value <= 127))) &&
@@ -84,8 +87,17 @@ export async function loadIndexedDocuments(): Promise<IndexedDocumentChunk[]> {
   }
 }
 
-function splitText(text: string): string[] {
-  const clean = text.replace(/\r\n?/g, '\n').replace(/[ \t]+/g, ' ').trim().slice(0, MAX_DOCUMENT_CHARS);
+export type IndexedDocumentSection = {
+  text: string;
+  /** Source location when known, e.g. "page 4" for a PDF section. */
+  locator?: string;
+};
+
+function normalizeText(text: string): string {
+  return text.replace(/\r\n?/g, '\n').replace(/[ \t]+/g, ' ').trim();
+}
+
+function splitCleanText(clean: string): string[] {
   if (!clean) return [];
   const chunks: string[] = [];
   let start = 0;
@@ -102,25 +114,28 @@ function splitText(text: string): string[] {
   return chunks;
 }
 
-/** Index only after the user explicitly chooses "Add to AI knowledge". */
-export async function indexDocumentText(args: {
+function splitText(text: string): string[] {
+  return splitCleanText(normalizeText(text).slice(0, MAX_DOCUMENT_CHARS));
+}
+
+async function embedAndStoreDocument(args: {
   name: string;
   sourceUri: string;
-  text: string;
+  pieces: { text: string; locator?: string }[];
 }): Promise<number> {
   const revision = loadRevision;
-  const cleanText = args.text.trim();
-  if (!cleanText) throw new Error('This file does not contain extractable text.');
-  const pieces = splitText(cleanText);
-  if (pieces.length === 0) throw new Error('No readable text was found in this file.');
+  if (args.pieces.length === 0) throw new Error('No readable text was found in this file.');
 
   const current = await loadIndexedDocuments();
   // Build every vector before replacing the previous index. If Gemini fails,
   // the old working index remains intact.
   const vectors = await embedDocumentChunks(
-    pieces.map((text) => ({ title: args.name, text })),
+    args.pieces.map((piece) => ({
+      title: piece.locator ? `${args.name} (${piece.locator})` : args.name,
+      text: piece.text,
+    })),
   );
-  if (vectors.length !== pieces.length) {
+  if (vectors.length !== args.pieces.length) {
     throw new Error('Gemini did not return an embedding for every document section.');
   }
   if (revision !== loadRevision) {
@@ -129,15 +144,16 @@ export async function indexDocumentText(args: {
 
   const documentId = `doc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   const createdAt = Date.now();
-  const nextDocument = pieces.map((text, chunkIndex): IndexedDocumentChunk => ({
+  const nextDocument = args.pieces.map((piece, chunkIndex): IndexedDocumentChunk => ({
     id: `${documentId}_${chunkIndex}`,
     documentId,
     name: args.name.slice(0, 180),
     sourceUri: args.sourceUri,
     chunkIndex,
-    totalChunks: pieces.length,
+    totalChunks: args.pieces.length,
     createdAt,
-    text,
+    text: piece.text,
+    ...(piece.locator ? { locator: piece.locator } : {}),
     embedding: compressEmbedding(vectors[chunkIndex] ?? []),
     embeddingModel: GEMINI_EMBEDDING_MODEL,
     embeddingDimensions: GEMINI_EMBEDDING_DIMENSIONS,
@@ -148,6 +164,54 @@ export async function indexDocumentText(args: {
   await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(nextCache));
   cache = nextCache;
   return nextDocument.length;
+}
+
+/** Index only after the user explicitly chooses "Add to AI knowledge". */
+export async function indexDocumentText(args: {
+  name: string;
+  sourceUri: string;
+  text: string;
+}): Promise<number> {
+  const cleanText = args.text.trim();
+  if (!cleanText) throw new Error('This file does not contain extractable text.');
+  const pieces = splitText(cleanText);
+  if (pieces.length === 0) throw new Error('No readable text was found in this file.');
+  return embedAndStoreDocument({
+    name: args.name,
+    sourceUri: args.sourceUri,
+    pieces: pieces.map((text) => ({ text })),
+  });
+}
+
+/** Index pre-sectioned text, preserving page/section labels on retrieved chunks. */
+export async function indexDocumentSections(args: {
+  name: string;
+  sourceUri: string;
+  sections: IndexedDocumentSection[];
+}): Promise<number> {
+  const pieces: { text: string; locator?: string }[] = [];
+  let remainingChars = MAX_DOCUMENT_CHARS;
+  for (const section of args.sections) {
+    if (remainingChars <= 0) break;
+    const clean = normalizeText(section.text).slice(0, remainingChars);
+    if (!clean) continue;
+    const parts = splitCleanText(clean);
+    parts.forEach((text, partIndex) => {
+      const locator = section.locator
+        ? parts.length > 1
+          ? `${section.locator} · part ${partIndex + 1}/${parts.length}`
+          : section.locator
+        : undefined;
+      pieces.push(locator ? { text, locator } : { text });
+    });
+    remainingChars -= clean.length;
+  }
+  if (pieces.length === 0) throw new Error('No readable text was found in this file.');
+  return embedAndStoreDocument({
+    name: args.name,
+    sourceUri: args.sourceUri,
+    pieces,
+  });
 }
 
 export async function isDocumentIndexed(sourceUri: string): Promise<boolean> {
@@ -225,8 +289,10 @@ export async function searchIndexedDocuments(
     .slice(0, limit);
 
   return ranked
-    .map(({ chunk }) =>
-      `[Indexed document: ${chunk.name} · section ${chunk.chunkIndex + 1}/${chunk.totalChunks}]\n${chunk.text}`,
-    )
+    .map(({ chunk }) => {
+      const location =
+        chunk.locator ?? `section ${chunk.chunkIndex + 1}/${chunk.totalChunks}`;
+      return `[Indexed document: ${chunk.name} · ${location}]\n${chunk.text}`;
+    })
     .join('\n\n');
 }

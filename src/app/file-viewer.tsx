@@ -34,6 +34,7 @@ import {
   isDocumentIndexed,
   removeIndexedDocument,
 } from '@/intelligence/rag/document-store';
+import { indexPdfDocument } from '@/intelligence/rag/pdf-document';
 
 type SearchMatch = { index: number; length: number };
 type SheetData = { name: string; rows: string[][] };
@@ -135,6 +136,11 @@ async function readFileBase64(uri: string): Promise<string> {
   return '';
 }
 
+async function readFileBytes(uri: string): Promise<Uint8Array> {
+  const file = new FSFile(uri);
+  return new Uint8Array(await file.arrayBuffer());
+}
+
 function parseXlsx(base64: string): SheetData[] {
   const wb = XLSX.read(base64, { type: 'base64' });
   return wb.SheetNames.slice(0, 20).map((name) => {
@@ -185,6 +191,7 @@ export default function FileViewerScreen() {
   }>({ uri: '', indexed: false });
   const indexedInAi = indexedDocumentState.uri === uri && indexedDocumentState.indexed;
   const [indexingInAi, setIndexingInAi] = useState(false);
+  const [indexingLabel, setIndexingLabel] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -278,17 +285,44 @@ export default function FileViewerScreen() {
   };
 
   const showSearch = !!searchText && (textLike || csvLike || xlsxLike || docxLike);
-  const canIndexInAi = !!uri && !!searchText.trim() && (textLike || csvLike || xlsxLike || docxLike);
+  const canIndexInAi =
+    !!uri &&
+    (pdfLike || (!!searchText.trim() && (textLike || csvLike || xlsxLike || docxLike)));
 
   const toggleAiIndex = () => {
     if (!uri || indexingInAi) return;
     const action = async () => {
       setIndexingInAi(true);
+      setIndexingLabel(null);
       try {
         if (indexedInAi) {
           await removeIndexedDocument(uri);
           setIndexedDocumentState({ uri, indexed: false });
           Alert.alert('Removed from AI knowledge', 'This file will no longer be used as a document source.');
+        } else if (pdfLike) {
+          setIndexingLabel('Reading PDF…');
+          const bytes = await readFileBytes(uri);
+          const result = await indexPdfDocument({
+            name,
+            sourceUri: uri,
+            bytes,
+            onProgress: (progress) => {
+              if (progress.stage === 'extract') {
+                setIndexingLabel(
+                  progress.total > 1
+                    ? `Reading ${progress.done}/${progress.total}…`
+                    : 'Reading PDF…',
+                );
+              } else {
+                setIndexingLabel('Embedding…');
+              }
+            },
+          });
+          setIndexedDocumentState({ uri, indexed: true });
+          Alert.alert(
+            'Added to AI knowledge',
+            `Eeshara indexed ${result.chunkCount} text sections from ${result.pageCount} PDF page${result.pageCount === 1 ? '' : 's'}.`,
+          );
         } else {
           const count = await indexDocumentText({
             name,
@@ -305,13 +339,17 @@ export default function FileViewerScreen() {
         );
       } finally {
         setIndexingInAi(false);
+        setIndexingLabel(null);
       }
     };
+    const addMessage = pdfLike
+      ? 'Eeshara will send this PDF to Gemini to read its pages (including scanned text), then store searchable text and embeddings on this device. This needs internet and a Gemini API key.'
+      : 'Eeshara will store extracted text from this document locally so the assistant can search it in future chats.';
     Alert.alert(
       indexedInAi ? 'Remove from AI knowledge?' : 'Add to AI knowledge?',
       indexedInAi
         ? 'Eeshara will stop retrieving information from this document. The original file will not be deleted.'
-        : 'Eeshara will store extracted text from this document locally so the assistant can search it in future chats.',
+        : addMessage,
       [
         { text: 'Cancel', style: 'cancel' },
         { text: indexedInAi ? 'Remove' : 'Add', onPress: () => void action() },
@@ -330,7 +368,7 @@ export default function FileViewerScreen() {
           </View>
           {canIndexInAi ? (
             <Button
-              label={indexingInAi ? 'Saving…' : indexedInAi ? 'In AI' : 'Add to AI'}
+              label={indexingInAi ? (indexingLabel ?? 'Saving…') : indexedInAi ? 'In AI' : 'Add to AI'}
               variant={indexedInAi ? 'secondary' : 'primary'}
               onPress={toggleAiIndex}
               disabled={indexingInAi}
