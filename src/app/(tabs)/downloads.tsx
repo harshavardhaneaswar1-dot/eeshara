@@ -37,6 +37,8 @@ import {
 } from '@/state/torrents';
 import { router } from 'expo-router';
 
+type DownloadFilter = 'all' | 'songs' | 'videos' | 'files';
+
 function statusLabel(task: TorrentTask): string {
   switch (task.state) {
     case 'metadata':
@@ -115,6 +117,7 @@ export default function DownloadsRoute() {
   const [magnet, setMagnet] = useState('');
   const [busy, setBusy] = useState(false);
   const [tasks, setTasks] = useState<TorrentTask[]>([]);
+  const [downloadFilter, setDownloadFilter] = useState<DownloadFilter>('all');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [fileDraft, setFileDraft] = useState<Record<number, boolean>>({});
 
@@ -282,6 +285,14 @@ export default function DownloadsRoute() {
   }, [effectiveDraft, selectedTask]);
 
   const activeCount = tasks.filter((t) => t.state === 'downloading' || t.state === 'metadata' || t.state === 'checking').length;
+
+  const visibleTasks = useMemo(() => tasks.filter((task) => {
+    if (downloadFilter === 'all') return true;
+    const categories = task.files.length > 0
+      ? task.files.map((file) => torrentCategory(file.name))
+      : [torrentCategory(task.name)];
+    return categories.includes(downloadFilter);
+  }), [tasks, downloadFilter]);
 
   const renderTask = ({ item }: { item: TorrentTask }) => {
     const pct = Math.round(Math.max(0, Math.min(1, item.progress)) * 100);
@@ -508,8 +519,25 @@ export default function DownloadsRoute() {
             <Text style={styles.sectionLabel}>All downloads</Text>
             <Text style={styles.countText}>{tasks.length}{activeCount > 0 ? ` · ${activeCount} active` : ''}</Text>
           </View>
+          <View style={styles.filterRow}>
+            {(['all', 'songs', 'videos', 'files'] as const).map((filter) => {
+              const label = filter === 'all' ? 'All' : filter === 'songs' ? 'Songs' : filter === 'videos' ? 'Videos' : 'Files';
+              const selected = downloadFilter === filter;
+              return (
+                <PressableScale
+                  key={filter}
+                  onPress={() => setDownloadFilter(filter)}
+                  style={[styles.filterChip, selected && styles.filterChipSelected]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={`Show ${label.toLowerCase()} downloads`}>
+                  <Text style={[styles.filterChipText, selected && styles.filterChipTextSelected]}>{label}</Text>
+                </PressableScale>
+              );
+            })}
+          </View>
           <FlatList
-            data={tasks}
+            data={visibleTasks}
             keyExtractor={(item) => item.id}
             renderItem={renderTask}
             style={styles.list}
@@ -519,8 +547,8 @@ export default function DownloadsRoute() {
               <View style={styles.emptyWrap}>
                 <EmptyBlock
                   icon={{ ios: 'arrow.down.circle', android: 'download', web: 'download' }}
-                  title="No downloads yet"
-                  body="Paste a magnet link above. Only download content you have the right to access."
+                  title={tasks.length === 0 ? 'No downloads yet' : `No ${downloadFilter === 'all' ? '' : downloadFilter + ' '}downloads`}
+                  body={tasks.length === 0 ? 'Paste a magnet link above. Only download content you have the right to access.' : 'Try another category to see your downloads.'}
                 />
               </View>
             }
@@ -763,6 +791,33 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   countText: {
     ...type.caption,
     color: c.textSecondary,
+  },
+  filterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    marginBottom: spacing.sm,
+  },
+  filterChip: {
+    minHeight: 32,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: c.surface2,
+    borderWidth: 1,
+    borderColor: c.hairline,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterChipSelected: {
+    backgroundColor: c.accentSoft,
+    borderColor: c.accentLine,
+  },
+  filterChipText: {
+    ...type.caption,
+    color: c.textSecondary,
+  },
+  filterChipTextSelected: {
+    color: c.accent,
   },
   list: {
     flex: 1,
