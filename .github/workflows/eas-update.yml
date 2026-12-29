@@ -70,3 +70,5 @@ jobs:
             --platform android \
             --message "$UPDATE_MESSAGE" \
             --non-interactive
+
+# Trigger a fresh EAS publish of the reverted master source.
