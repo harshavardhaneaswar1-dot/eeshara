@@ -37,15 +37,6 @@ import {
 } from '@/state/torrents';
 import { router } from 'expo-router';
 
-type DownloadCategory = 'videos' | 'images' | 'files';
-
-function displayCategory(name: string): DownloadCategory {
-  const ext = name.split('.').pop()?.toLowerCase() ?? '';
-  if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'm4v', 'flv', 'ts', '3gp', 'wmv'].includes(ext)) return 'videos';
-  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic', 'heif', 'svg', 'avif'].includes(ext)) return 'images';
-  return 'files';
-}
-
 function statusLabel(task: TorrentTask): string {
   switch (task.state) {
     case 'metadata':
@@ -126,8 +117,6 @@ export default function DownloadsRoute() {
   const [tasks, setTasks] = useState<TorrentTask[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [fileDraft, setFileDraft] = useState<Record<number, boolean>>({});
-  const [showCategoryFilters, setShowCategoryFilters] = useState(false);
-  const [categoryFilter, setCategoryFilter] = useState<DownloadCategory | null>(null);
 
   const selectTask = useCallback((taskId: string | null) => {
     setSelectedTaskId(taskId);
@@ -269,14 +258,13 @@ export default function DownloadsRoute() {
     try {
       await setTorrentFilePriorities(selectedTask.id, indexes);
       if (selectedTask.state === 'paused') await resumeTorrent(selectedTask.id);
-      setShowCategoryFilters(true);
-      setCategoryFilter(null);
       await refresh();
+      selectTask(null);
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Could not update file selection.';
       Alert.alert('Download', msg);
     }
-  }, [effectiveDraft, refresh, selectedTask]);
+  }, [effectiveDraft, refresh, selectTask, selectedTask]);
 
   const toggleFile = useCallback((index: number) => {
     setFileDraft((prev) => ({ ...prev, [index]: !effectiveDraft[index] }));
@@ -295,10 +283,6 @@ export default function DownloadsRoute() {
   }, [effectiveDraft, selectedTask]);
 
   const activeCount = tasks.filter((t) => t.state === 'downloading' || t.state === 'metadata' || t.state === 'checking').length;
-  const visibleTasks = useMemo(() => {
-    if (!categoryFilter) return tasks;
-    return tasks.filter((task) => task.files.some((file) => displayCategory(file.name) === categoryFilter));
-  }, [categoryFilter, tasks]);
 
   const renderTask = ({ item }: { item: TorrentTask }) => {
     const pct = Math.round(Math.max(0, Math.min(1, item.progress)) * 100);
@@ -414,157 +398,71 @@ export default function DownloadsRoute() {
         <View style={styles.topPane}>
           <View style={styles.inputCard}>
             <Text style={styles.sectionLabel}>Magnet link</Text>
-            <TextInput
-              value={magnet}
-              onChangeText={setMagnet}
-              placeholder="magnet:?xt=urn:btih:..."
-              placeholderTextColor={c.textSecondary}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={styles.input}
-              selectionColor={c.accent}
-              multiline
-            />
+            <TextInput value={magnet} onChangeText={setMagnet} placeholder="magnet:?xt=urn:btih:..." placeholderTextColor={c.textSecondary} autoCapitalize="none" autoCorrect={false} style={styles.input} selectionColor={c.accent} multiline />
             <View style={styles.inputActions}>
-              <PressableScale
-                onPress={() => void onPaste()}
-                style={styles.secondaryBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Paste magnet link">
+              <PressableScale onPress={() => void onPaste()} style={styles.secondaryBtn} accessibilityRole="button" accessibilityLabel="Paste magnet link">
                 <SymbolView name={{ ios: 'doc.on.clipboard', android: 'content_paste', web: 'content_paste' }} size={16} tintColor={c.text} />
                 <Text style={styles.secondaryBtnText}>Paste</Text>
               </PressableScale>
-              <PressableScale
-                onPress={() => void onAdd()}
-                disabled={busy || !isTorrentReady()}
-                style={[styles.primaryBtn, (busy || !isTorrentReady()) && styles.btnDisabled]}
-                accessibilityRole="button"
-                accessibilityLabel="Add magnet link">
-                {busy ? <ActivityIndicator size="small" color={c.bg} /> : (
-                  <SymbolView name={{ ios: 'arrow.down.circle.fill', android: 'download', web: 'download' }} size={16} tintColor={c.bg} />
-                )}
+              <PressableScale onPress={() => void onAdd()} disabled={busy || !isTorrentReady()} style={[styles.primaryBtn, (busy || !isTorrentReady()) && styles.btnDisabled]} accessibilityRole="button" accessibilityLabel="Add magnet link">
+                {busy ? <ActivityIndicator size="small" color={c.bg} /> : <SymbolView name={{ ios: 'arrow.down.circle.fill', android: 'download', web: 'download' }} size={16} tintColor={c.bg} />}
                 <Text style={styles.primaryBtnText}>{busy ? 'Adding…' : 'Add'}</Text>
               </PressableScale>
             </View>
-            <Text style={styles.saveHint}>
-              Files go to <Text style={styles.saveHintStrong}>Download/eeshara/videos</Text>, <Text style={styles.saveHintStrong}>songs</Text>, or <Text style={styles.saveHintStrong}>files</Text> automatically.
-            </Text>
+            <Text style={styles.saveHint}>Files go to <Text style={styles.saveHintStrong}>Download/eeshara/videos</Text>, <Text style={styles.saveHintStrong}>songs</Text>, or <Text style={styles.saveHintStrong}>files</Text> automatically.</Text>
             {supportMessage ? <Text style={styles.supportText}>{supportMessage}</Text> : null}
           </View>
-
-          <View style={styles.configCard}>
-            <View style={styles.configHeader}>
-              <Text style={styles.sectionLabel}>File selection</Text>
-              {selectedTask?.hasMetadata ? (
-                <View style={styles.configHeaderActions}>
-                  <PressableScale onPress={() => selectAllFiles(true)} accessibilityRole="button" accessibilityLabel="Select all files">
-                    <Text style={styles.linkText}>All</Text>
-                  </PressableScale>
-                  <PressableScale onPress={() => selectAllFiles(false)} accessibilityRole="button" accessibilityLabel="Select no files">
-                    <Text style={styles.linkText}>None</Text>
-                  </PressableScale>
-                </View>
-              ) : null}
-            </View>
-
-            {!selectedTask ? (
-              <Text style={styles.mutedBody}>Add a magnet link, or tap a download below to select its files.</Text>
-            ) : !selectedTask.hasMetadata ? (
-              <View style={styles.metaLoading}>
-                <ActivityIndicator size="small" color={c.accent} />
-                <Text style={styles.mutedBody}>Fetching metadata from peers…</Text>
-              </View>
-            ) : (
-              <>
-                <Text style={styles.configName} numberOfLines={2}>{selectedTask.name}</Text>
-                <ScrollView style={styles.fileList} contentContainerStyle={styles.fileListContent} showsVerticalScrollIndicator={false}>
-                  {selectedTask.files.length === 0 && loadingFiles ? (
-                    <ActivityIndicator size="small" color={c.accent} />
-                  ) : selectedTask.files.map((file) => {
-                    const on = !!effectiveDraft[file.index];
-                    const cat = torrentCategory(file.name);
-                    return (
-                      <PressableScale
-                        key={`${selectedTask.id}-${file.index}`}
-                        onPress={() => toggleFile(file.index)}
-                        style={styles.fileRow}
-                        accessibilityRole="checkbox"
-                        accessibilityState={{ checked: on }}
-                        accessibilityLabel={`${file.name}, ${formatBytes(file.size)}`}>
-                        <View style={[styles.checkbox, on && styles.checkboxOn]}>
-                          {on ? <SymbolView name={{ ios: 'checkmark', android: 'check', web: 'check' }} size={12} tintColor={c.bg} /> : null}
-                        </View>
-                        <View style={styles.fileTextWrap}>
-                          <Text style={[styles.fileName, !on && styles.fileNameOff]} numberOfLines={1}>{file.name}</Text>
-                          <Text style={styles.fileMeta}>{formatBytes(file.size)} · {cat}</Text>
-                        </View>
-                        {file.done || file.exportedPath ? (
-                          <Text style={styles.fileDone}>Done</Text>
-                        ) : null}
-                      </PressableScale>
-                    );
-                  })}
-                </ScrollView>
-                <View style={styles.configFooter}>
-                  <Text style={styles.metaText}>Selected: {formatBytes(selectedSize)}</Text>
-                  <PressableScale
-                    onPress={() => void onApplySelection()}
-                    style={styles.applyBtn}
-                    accessibilityRole="button"
-                    accessibilityLabel="Apply file selection">
-                    <Text style={styles.applyBtnText}>Apply selection</Text>
-                  </PressableScale>
-                </View>
-              </>
-            )}
-          </View>
         </View>
-
         <View style={styles.bottomPane}>
-          <View style={styles.listHeader}>
-            <Text style={styles.sectionLabel}>All downloads</Text>
-            <Text style={styles.countText}>{tasks.length}{activeCount > 0 ? ` · ${activeCount} active` : ''}</Text>
-          </View>
-          {showCategoryFilters ? (
-            <View style={styles.categoryFilters}>
-              {([
-                { key: 'videos', label: 'Videos', icon: { ios: 'video.fill', android: 'videocam', web: 'videocam' } },
-                { key: 'images', label: 'Images', icon: { ios: 'photo.fill', android: 'image', web: 'image' } },
-                { key: 'files', label: 'Files', icon: { ios: 'doc.fill', android: 'description', web: 'description' } },
-              ] as const).map((category) => {
-                const active = categoryFilter === category.key;
-                return (
-                  <PressableScale
-                    key={category.key}
-                    onPress={() => setCategoryFilter(active ? null : category.key)}
-                    style={[styles.categoryButton, active && styles.categoryButtonActive]}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    accessibilityLabel={`Filter ${category.label}`}>
-                    <SymbolView name={category.icon} size={17} tintColor={active ? c.accent : c.textSecondary} />
-                    <Text style={[styles.categoryButtonText, active && styles.categoryButtonTextActive]}>{category.label}</Text>
-                  </PressableScale>
-                );
-              })}
-            </View>
-          ) : null}
-          <FlatList
-            data={visibleTasks}
-            keyExtractor={(item) => item.id}
-            renderItem={renderTask}
-            style={styles.list}
-            contentContainerStyle={styles.listContent}
-            showsVerticalScrollIndicator={false}
-            ListEmptyComponent={
-              <View style={styles.emptyWrap}>
-                <EmptyBlock
-                  icon={{ ios: 'arrow.down.circle', android: 'download', web: 'download' }}
-                  title="No downloads yet"
-                  body="Paste a magnet link above. Only download content you have the right to access."
-                />
+          {selectedTaskId ? (
+            <View style={styles.configCard}>
+              <View style={styles.configHeader}>
+                <Text style={styles.sectionLabel}>File selection</Text>
+                {selectedTask?.hasMetadata ? (
+                  <View style={styles.configHeaderActions}>
+                    <PressableScale onPress={() => selectAllFiles(true)} accessibilityRole="button" accessibilityLabel="Select all files"><Text style={styles.linkText}>All</Text></PressableScale>
+                    <PressableScale onPress={() => selectAllFiles(false)} accessibilityRole="button" accessibilityLabel="Select no files"><Text style={styles.linkText}>None</Text></PressableScale>
+                  </View>
+                ) : null}
               </View>
-            }
-          />
+              {!selectedTask ? (
+                <View style={styles.metaLoading}><ActivityIndicator size="small" color={c.accent} /><Text style={styles.mutedBody}>Loading download details…</Text></View>
+              ) : !selectedTask.hasMetadata ? (
+                <View style={styles.metaLoading}><ActivityIndicator size="small" color={c.accent} /><Text style={styles.mutedBody}>Fetching metadata from peers…</Text></View>
+              ) : (
+                <>
+                  <Text style={styles.configName} numberOfLines={2}>{selectedTask.name}</Text>
+                  <ScrollView style={styles.fileList} contentContainerStyle={styles.fileListContent} showsVerticalScrollIndicator={false}>
+                    {selectedTask.files.length === 0 && loadingFiles ? <ActivityIndicator size="small" color={c.accent} /> : selectedTask.files.map((file) => {
+                      const on = !!effectiveDraft[file.index];
+                      const cat = torrentCategory(file.name);
+                      return (
+                        <PressableScale key={`${selectedTask.id}-${file.index}`} onPress={() => toggleFile(file.index)} style={styles.fileRow} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={`${file.name}, ${formatBytes(file.size)}`}>
+                          <View style={[styles.checkbox, on && styles.checkboxOn]}>{on ? <SymbolView name={{ ios: 'checkmark', android: 'check', web: 'check' }} size={12} tintColor={c.bg} /> : null}</View>
+                          <View style={styles.fileTextWrap}>
+                            <Text style={[styles.fileName, !on && styles.fileNameOff]} numberOfLines={1}>{file.name}</Text>
+                            <Text style={styles.fileMeta}>{formatBytes(file.size)} · {cat}</Text>
+                          </View>
+                          {file.done || file.exportedPath ? <Text style={styles.fileDone}>Done</Text> : null}
+                        </PressableScale>
+                      );
+                    })}
+                  </ScrollView>
+                  <View style={styles.configFooter}>
+                    <Text style={styles.metaText}>Selected: {formatBytes(selectedSize)}</Text>
+                    <PressableScale onPress={() => void onApplySelection()} style={styles.applyBtn} accessibilityRole="button" accessibilityLabel="Submit file selection"><Text style={styles.applyBtnText}>Submit</Text></PressableScale>
+                  </View>
+                </>
+              )}
+            </View>
+          ) : (
+            <>
+              <View style={styles.listHeader}><Text style={styles.sectionLabel}>Downloads</Text><Text style={styles.countText}>{tasks.length}{activeCount > 0 ? ` · ${activeCount} active` : ''}</Text></View>
+              <FlatList data={tasks} keyExtractor={(item) => item.id} renderItem={renderTask} style={styles.list} contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}
+                ListEmptyComponent={<View style={styles.emptyWrap}><EmptyBlock icon={{ ios: 'arrow.down.circle', android: 'download', web: 'download' }} title="No downloads yet" body="Paste a magnet link above. Only download content you have the right to access." /></View>}
+              />
+            </>
+          )}
         </View>
       </View>
     </TabScreen>
@@ -591,7 +489,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     gap: 0,
   },
   topPane: {
-    flex: 1,
+    flexGrow: 0,
+    flexShrink: 0,
     paddingHorizontal: spacing.lg,
     paddingBottom: spacing.sm,
     gap: spacing.sm,
@@ -803,36 +702,6 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   countText: {
     ...type.caption,
     color: c.textSecondary,
-  },
-  categoryFilters: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginBottom: spacing.sm,
-  },
-  categoryButton: {
-    flex: 1,
-    minHeight: 40,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: c.hairlineSoft,
-    backgroundColor: c.surface1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.xs,
-  },
-  categoryButtonActive: {
-    borderColor: c.accentLine,
-    backgroundColor: c.accentFaint,
-  },
-  categoryButtonText: {
-    ...type.caption,
-    color: c.textSecondary,
-  },
-  categoryButtonTextActive: {
-    color: c.accent,
   },
   list: {
     flex: 1,
