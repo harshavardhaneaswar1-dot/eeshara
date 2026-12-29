@@ -1,7 +1,11 @@
 import type { ChatSessionMessage } from '@/state/chat-sessions';
 
-/** Soft prompt-history budget retained from the existing assistant policy. */
-export const CONVERSATION_CONTEXT_BUDGET_TOKENS = 2_000;
+/**
+ * Soft total prompt budget for conversation history + auxiliary context.
+ * Sized so the protected 20 recent messages, older raw turns and the bounded
+ * retrieval/summary blocks can coexist without starving one another.
+ */
+export const CONVERSATION_CONTEXT_BUDGET_TOKENS = 8_000;
 export const COMPRESSION_THRESHOLD_RATIO = 0.7;
 export const PRESERVED_RECENT_MESSAGES = 20;
 

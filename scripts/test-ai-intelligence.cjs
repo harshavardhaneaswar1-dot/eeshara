@@ -99,8 +99,11 @@ async function main() {
   assert.equal(covered.uncoveredMessages.length, 5, 'already covered messages must not be summarized twice');
   const fallbackInput = messages(25, 16);
   const fallback = budget.buildFallbackHistory(fallbackInput, 1900);
-  assert.equal(fallback.length, 20, 'fallback must preserve the latest 20 messages');
-  assert.equal(fallback[0], fallbackInput[5], 'fallback must preserve original message objects');
+  assert.equal(fallback.length, 25, 'fallback must include older turns that fit the budget');
+  assert.equal(fallback[0], fallbackInput[0], 'fallback must preserve original message objects');
+  const tightFallback = budget.buildFallbackHistory(fallbackInput, 7990);
+  assert.equal(tightFallback.length, 20, 'fallback must preserve the latest 20 messages even when context is tight');
+  assert.equal(tightFallback[0], fallbackInput[5], 'tight fallback keeps the latest 20 original objects');
 
   const optimizer = loadTsModule(
     'src/intelligence/optimization/context-optimizer.ts',
@@ -112,10 +115,37 @@ async function main() {
     retrieved: 'r'.repeat(2000),
     documents: 'd'.repeat(2000),
   });
-  assert.ok(optimized.summary.length <= 650 * 4);
-  assert.ok(optimized.memory.length <= 200 * 4);
-  assert.ok(optimized.retrieved.length <= 350 * 4);
-  assert.ok(optimized.documents.length <= 350 * 4);
+  assert.ok(optimized.summary.length <= optimizer.CONTEXT_PART_TOKEN_LIMITS.summary * 4);
+  assert.ok(optimized.memory.length <= optimizer.CONTEXT_PART_TOKEN_LIMITS.memory * 4);
+  assert.ok(optimized.retrieved.length <= optimizer.CONTEXT_PART_TOKEN_LIMITS.retrieved * 4);
+  assert.ok(optimized.documents.length <= optimizer.CONTEXT_PART_TOKEN_LIMITS.documents * 4);
+
+  const lexical = loadTsModule('src/intelligence/retrieval/lexical.ts');
+  const observabilityStub = { recordIntelligenceIssue: () => undefined };
+  assert.equal(
+    lexical.lexicalTerms('what is the capital of france', { distinct: true }).join(' '),
+    'capital france',
+    'common English stop words must be removed from queries',
+  );
+  assert.ok(
+    lexical.lexicalScore(
+      lexical.buildLexicalQuery('capital of france'),
+      'The capital of France is Paris.',
+    ) > 0.5,
+    'the phrase bonus must fire for a verbatim phrase',
+  );
+  assert.equal(
+    lexical.lexicalTerms('songs', { distinct: true })[0],
+    lexical.lexicalTerms('song', { distinct: true })[0],
+    'simple plural stemming must unify singular and plural terms',
+  );
+  const blocks = ['[Indexed document: Big.pdf · page 1]\n' + 'First body. '.repeat(80), '[Indexed document: Big.pdf · page 2]\n' + 'Second body. '.repeat(80)].join('\n\n');
+  const optimizedDocs = optimizer.optimizeContextParts({ documents: blocks });
+  assert.match(optimizedDocs.documents, /^\[Indexed document: Big\.pdf · page 1\]/, 'citation header must be preserved');
+  assert.ok(optimizedDocs.documents.length <= optimizer.CONTEXT_PART_TOKEN_LIMITS.documents * 4);
+  const surrogate = optimizer.optimizeContextParts({ summary: '😀'.repeat(4000) });
+  assert.equal(surrogate.summary.includes('\uFFFD'), false);
+  assert.equal(/[\uD800-\uDBFF]$/.test(surrogate.summary), false, 'truncation must not split a surrogate pair');
 
   const storage = makeStorage();
   const asyncStorage = storage;
@@ -229,6 +259,8 @@ async function main() {
     {
       '@react-native-async-storage/async-storage': docStorage,
       '@/intelligence/embeddings/gemini-embeddings': docEmbeddings,
+      '@/intelligence/retrieval/lexical': lexical,
+      '@/intelligence/observability': observabilityStub,
     },
   );
   const indexedCount = await documentStore.indexDocumentText({
@@ -287,6 +319,8 @@ async function main() {
     {
       '@react-native-async-storage/async-storage': delayedDocumentStorage,
       '@/intelligence/embeddings/gemini-embeddings': docEmbeddings,
+      '@/intelligence/retrieval/lexical': lexical,
+      '@/intelligence/observability': observabilityStub,
     },
   );
   const pendingDocumentRead = delayedDocumentStore.loadIndexedDocuments();
@@ -582,7 +616,7 @@ async function main() {
   assert.match(generatedSummary, /planning an app/);
   assert.match(summaryPrompt, /message 1 · USER/);
   assert.equal(summaryRequestOptions.disableTools, true);
-  assert.equal(summaryRequestOptions.maxOutputTokens, 700);
+  assert.equal(summaryRequestOptions.maxOutputTokens, 1200);
 
   console.log('AI intelligence regression tests passed: compression, context limits, Gemini embedding contract, vector cache, document RAG, PDF ingestion, semantic conversation retrieval, memory-clear safety, and summary generation.');
 }

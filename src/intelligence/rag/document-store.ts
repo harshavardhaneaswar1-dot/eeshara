@@ -7,18 +7,21 @@ import {
   GEMINI_EMBEDDING_DIMENSIONS,
   GEMINI_EMBEDDING_MODEL,
 } from '@/intelligence/embeddings/gemini-embeddings';
+import { recordIntelligenceIssue } from '@/intelligence/observability';
+import {
+  buildLexicalQuery,
+  combineHybridScore,
+  lexicalScore,
+  MIN_SEMANTIC_ONLY_SCORE,
+} from '@/intelligence/retrieval/lexical';
 
-const STORAGE_KEY = '@music:ai-document-index-v1';
+const LEGACY_INDEX_KEY = '@music:ai-document-index-v1';
+const INDEX_KEY = '@music:ai-document-index-v2';
+const DOC_KEY_PREFIX = '@music:ai-doc:';
 const CHUNK_SIZE = 1_000;
 const CHUNK_OVERLAP = 140;
-const MAX_DOCUMENT_CHARS = 280_000;
-const MAX_STORED_CHUNKS = 500;
-const STOP_WORDS = new Set([
-  'the','and','for','that','this','with','from','what','when','where','which',
-  'who','how','why','are','was','were','you','your','our','their','have','has',
-  'had','can','could','would','should','about','into','onto','then','than',
-  'there','here','also','just','please','tell','show','give','make','does',
-]);
+export const MAX_DOCUMENT_CHARS = 280_000;
+export const MAX_STORED_CHUNKS = 500;
 
 export type IndexedDocumentChunk = {
   id: string;
@@ -37,9 +40,34 @@ export type IndexedDocumentChunk = {
   embeddingDimensions?: number;
 };
 
+export type IndexedDocumentSummary = {
+  id: string;
+  name: string;
+  sourceUri: string;
+  chunkCount: number;
+  createdAt: number;
+};
+
+type StoredDocumentMeta = IndexedDocumentSummary;
+
 let cache: IndexedDocumentChunk[] | null = null;
 let loadPromise: Promise<IndexedDocumentChunk[]> | null = null;
 let loadRevision = 0;
+let mutationQueue: Promise<unknown> = Promise.resolve();
+const knownDocumentIds = new Set<string>();
+
+function enqueueMutation<T>(task: () => Promise<T>): Promise<T> {
+  const run = mutationQueue.then(task, task);
+  mutationQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+function documentKey(documentId: string): string {
+  return `${DOC_KEY_PREFIX}${documentId}`;
+}
 
 function isChunk(value: unknown): value is IndexedDocumentChunk {
   if (!value || typeof value !== 'object') return false;
@@ -62,6 +90,79 @@ function isChunk(value: unknown): value is IndexedDocumentChunk {
   );
 }
 
+function isStoredMeta(value: unknown): value is StoredDocumentMeta {
+  if (!value || typeof value !== 'object') return false;
+  const meta = value as Partial<StoredDocumentMeta>;
+  return (
+    typeof meta.id === 'string' &&
+    typeof meta.name === 'string' &&
+    typeof meta.sourceUri === 'string' &&
+    typeof meta.chunkCount === 'number' &&
+    typeof meta.createdAt === 'number'
+  );
+}
+
+function summarizeDocuments(chunks: IndexedDocumentChunk[]): IndexedDocumentSummary[] {
+  const byDocument = new Map<string, IndexedDocumentSummary>();
+  for (const chunk of chunks) {
+    const existing = byDocument.get(chunk.documentId);
+    if (existing) {
+      existing.chunkCount += 1;
+      existing.createdAt = Math.min(existing.createdAt, chunk.createdAt);
+    } else {
+      byDocument.set(chunk.documentId, {
+        id: chunk.documentId,
+        name: chunk.name,
+        sourceUri: chunk.sourceUri,
+        chunkCount: 1,
+        createdAt: chunk.createdAt,
+      });
+    }
+  }
+  return [...byDocument.values()].sort((a, b) => a.createdAt - b.createdAt);
+}
+
+function parseChunkPayload(raw: string | null): IndexedDocumentChunk[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter(isChunk) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function readDocumentPayloads(
+  metas: StoredDocumentMeta[],
+): Promise<readonly (readonly [string, string | null])[]> {
+  const keys = metas.map((meta) => documentKey(meta.id));
+  if (keys.length === 0) return [];
+  if (typeof AsyncStorage.multiGet === 'function') {
+    return AsyncStorage.multiGet(keys);
+  }
+  return Promise.all(
+    keys.map(async (key) => [key, await AsyncStorage.getItem(key)] as const),
+  );
+}
+
+async function migrateLegacyDocuments(chunks: IndexedDocumentChunk[]): Promise<void> {
+  try {
+    const metas = summarizeDocuments(chunks);
+    const writes: Promise<void>[] = [];
+    for (const meta of metas) {
+      const documentChunks = chunks.filter((chunk) => chunk.documentId === meta.id);
+      writes.push(AsyncStorage.setItem(documentKey(meta.id), JSON.stringify(documentChunks)));
+    }
+    await Promise.all(writes);
+    await AsyncStorage.setItem(INDEX_KEY, JSON.stringify(metas));
+    for (const meta of metas) knownDocumentIds.add(meta.id);
+    await AsyncStorage.removeItem(LEGACY_INDEX_KEY).catch(() => undefined);
+  } catch (error) {
+    // Keep the legacy payload intact and continue from the in-memory copy.
+    recordIntelligenceIssue('Document index migration', error);
+  }
+}
+
 export async function loadIndexedDocuments(): Promise<IndexedDocumentChunk[]> {
   if (cache) return cache;
   if (loadPromise) return loadPromise;
@@ -69,11 +170,33 @@ export async function loadIndexedDocuments(): Promise<IndexedDocumentChunk[]> {
   const pending = (async () => {
     let loaded: IndexedDocumentChunk[] = [];
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      const parsed: unknown = raw ? JSON.parse(raw) : [];
-      loaded = Array.isArray(parsed) ? parsed.filter(isChunk).slice(-MAX_STORED_CHUNKS) : [];
-    } catch {
+      const rawIndex = await AsyncStorage.getItem(INDEX_KEY);
+      if (rawIndex) {
+        let parsedIndex: unknown = [];
+        try {
+          parsedIndex = JSON.parse(rawIndex);
+        } catch {
+          parsedIndex = [];
+        }
+        const metas = Array.isArray(parsedIndex) ? parsedIndex.filter(isStoredMeta) : [];
+        metas.forEach((meta) => knownDocumentIds.add(meta.id));
+        const pairs = await readDocumentPayloads(metas);
+        for (const [, value] of pairs) {
+          loaded.push(...parseChunkPayload(value));
+        }
+      } else {
+        const legacyRaw = await AsyncStorage.getItem(LEGACY_INDEX_KEY);
+        if (legacyRaw) {
+          const parsed: unknown = JSON.parse?.(legacyRaw);
+          loaded = Array.isArray(parsed) ? parsed.filter(isChunk) : [];
+          if (loaded.length > 0 && revision === loadRevision) {
+            await migrateLegacyDocuments(loaded);
+          }
+        }
+      }
+    } catch (error) {
       loaded = [];
+      recordIntelligenceIssue('Document index load', error);
     }
     // A reset that happened during the read wins over this stale result.
     if (revision === loadRevision) cache = loaded;
@@ -118,23 +241,38 @@ function splitText(text: string): string[] {
   return splitCleanText(normalizeText(text).slice(0, MAX_DOCUMENT_CHARS));
 }
 
+const MAX_DOCUMENT_CHARS_LABEL = MAX_DOCUMENT_CHARS.toLocaleString('en-US');
+
 async function embedAndStoreDocument(args: {
   name: string;
   sourceUri: string;
   pieces: { text: string; locator?: string }[];
+  signal?: AbortSignal;
+  onNotice?: (message: string) => void;
 }): Promise<number> {
   const revision = loadRevision;
   if (args.pieces.length === 0) throw new Error('No readable text was found in this file.');
+  if (args.pieces.length > MAX_STORED_CHUNKS) {
+    throw new Error(
+      `This file needs ${args.pieces.length} sections, which is more than the ${MAX_STORED_CHUNKS}-section AI limit.`,
+    );
+  }
 
-  const current = await loadIndexedDocuments();
-  // Build every vector before replacing the previous index. If Gemini fails,
-  // the old working index remains intact.
+  await loadIndexedDocuments();
+  if (revision !== loadRevision) {
+    throw new Error('Document indexing was cancelled because the app data was reset.');
+  }
+
+  // Build every vector before touching the stored index. If Gemini fails, the
+  // previous working index remains intact.
   const vectors = await embedDocumentChunks(
     args.pieces.map((piece) => ({
       title: piece.locator ? `${args.name} (${piece.locator})` : args.name,
       text: piece.text,
     })),
+    args.signal,
   );
+  if (args.signal?.aborted) throw new Error('Document indexing was cancelled.');
   if (vectors.length !== args.pieces.length) {
     throw new Error('Gemini did not return an embedding for every document section.');
   }
@@ -142,28 +280,102 @@ async function embedAndStoreDocument(args: {
     throw new Error('Document indexing was cancelled because the app data was reset.');
   }
 
-  const documentId = `doc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-  const createdAt = Date.now();
-  const nextDocument = args.pieces.map((piece, chunkIndex): IndexedDocumentChunk => ({
-    id: `${documentId}_${chunkIndex}`,
-    documentId,
-    name: args.name.slice(0, 180),
-    sourceUri: args.sourceUri,
-    chunkIndex,
-    totalChunks: args.pieces.length,
-    createdAt,
-    text: piece.text,
-    ...(piece.locator ? { locator: piece.locator } : {}),
-    embedding: compressEmbedding(vectors[chunkIndex] ?? []),
-    embeddingModel: GEMINI_EMBEDDING_MODEL,
-    embeddingDimensions: GEMINI_EMBEDDING_DIMENSIONS,
-  }));
+  return enqueueMutation(async () => {
+    if (revision !== loadRevision) {
+      throw new Error('Document indexing was cancelled because the app data was reset.');
+    }
+    const current = await loadIndexedDocuments();
+    const documentId = `doc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const createdAt = Date.now();
+    const nextDocument = args.pieces.map((piece, chunkIndex): IndexedDocumentChunk => ({
+      id: `${documentId}_${chunkIndex}`,
+      documentId,
+      name: args.name.slice(0, 180),
+      sourceUri: args.sourceUri,
+      chunkIndex,
+      totalChunks: args.pieces.length,
+      createdAt,
+      text: piece.text,
+      ...(piece.locator ? { locator: piece.locator } : {}),
+      embedding: compressEmbedding(vectors[chunkIndex] ?? []),
+      embeddingModel: GEMINI_EMBEDDING_MODEL,
+      embeddingDimensions: GEMINI_EMBEDDING_DIMENSIONS,
+    }));
 
-  const retained = current.filter((chunk) => chunk.sourceUri !== args.sourceUri);
-  const nextCache = [...retained, ...nextDocument].slice(-MAX_STORED_CHUNKS);
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(nextCache));
-  cache = nextCache;
-  return nextDocument.length;
+    const replacedIds = new Set(
+      current.filter((chunk) => chunk.sourceUri === args.sourceUri).map((chunk) => chunk.documentId),
+    );
+    const withoutSame = current.filter((chunk) => chunk.sourceUri !== args.sourceUri);
+
+    // Enforce the section cap by evicting whole oldest documents instead of
+    // slicing chunks, which used to leave stale counts and half-indexed files.
+    const byDocument = new Map<string, { id: string; createdAt: number; chunks: number }>();
+    for (const chunk of withoutSame) {
+      const existing = byDocument.get(chunk.documentId);
+      if (existing) existing.chunks += 1;
+      else {
+        byDocument.set(chunk.documentId, {
+          id: chunk.documentId,
+          createdAt: chunk.createdAt,
+          chunks: 1,
+        });
+      }
+    }
+    const orderedDocuments = [...byDocument.values()].sort(
+      (a, b) => a.createdAt - b.createdAt,
+    );
+    let totalChunks = withoutSame.length;
+    const evictedIds: string[] = [];
+    while (
+      orderedDocuments.length > 0 &&
+      totalChunks + nextDocument.length > MAX_STORED_CHUNKS
+    ) {
+      const oldest = orderedDocuments.shift();
+      if (!oldest) break;
+      totalChunks -= oldest.chunks;
+      evictedIds.push(oldest.id);
+    }
+    if (totalChunks + nextDocument.length > MAX_STORED_CHUNKS) {
+      throw new Error(
+        `This file needs ${nextDocument.length} sections, which does not fit within the ${MAX_STORED_CHUNKS}-section AI limit.`,
+      );
+    }
+
+    const evictedSet = new Set(evictedIds);
+    const retained = withoutSame.filter((chunk) => !evictedSet.has(chunk.documentId));
+    const nextCache = [...retained, ...nextDocument];
+    const nextMetas = summarizeDocuments(nextCache);
+    const obsoleteIds = new Set<string>([...replacedIds, ...evictedIds]);
+    obsoleteIds.delete(documentId);
+
+    // Write the document payload first, then the index that references it.
+    await AsyncStorage.setItem(documentKey(documentId), JSON.stringify(nextDocument));
+    try {
+      await AsyncStorage.setItem(INDEX_KEY, JSON.stringify(nextMetas));
+    } catch (error) {
+      await AsyncStorage.removeItem(documentKey(documentId)).catch(() => undefined);
+      throw error;
+    }
+    if (revision !== loadRevision) {
+      await AsyncStorage.removeItem(documentKey(documentId)).catch(() => undefined);
+      await AsyncStorage.removeItem(INDEX_KEY).catch(() => undefined);
+      throw new Error('Document indexing was cancelled because the app data was reset.');
+    }
+    knownDocumentIds.add(documentId);
+    for (const obsoleteId of obsoleteIds) {
+      knownDocumentIds.delete(obsoleteId);
+      await AsyncStorage.removeItem(documentKey(obsoleteId)).catch(() => undefined);
+    }
+    await AsyncStorage.removeItem(LEGACY_INDEX_KEY).catch(() => undefined);
+    cache = nextCache;
+
+    if (evictedIds.length > 0) {
+      args.onNotice?.(
+        `Removed ${evictedIds.length} older indexed document${evictedIds.length === 1 ? '' : 's'} to stay within the ${MAX_STORED_CHUNKS}-section AI limit.`,
+      );
+    }
+    return nextDocument.length;
+  });
 }
 
 /** Index only after the user explicitly chooses "Add to AI knowledge". */
@@ -171,15 +383,24 @@ export async function indexDocumentText(args: {
   name: string;
   sourceUri: string;
   text: string;
+  signal?: AbortSignal;
+  onNotice?: (message: string) => void;
 }): Promise<number> {
   const cleanText = args.text.trim();
   if (!cleanText) throw new Error('This file does not contain extractable text.');
+  if (cleanText.length > MAX_DOCUMENT_CHARS) {
+    args.onNotice?.(
+      `Only the first ${MAX_DOCUMENT_CHARS_LABEL} characters of this file were indexed.`,
+    );
+  }
   const pieces = splitText(cleanText);
   if (pieces.length === 0) throw new Error('No readable text was found in this file.');
   return embedAndStoreDocument({
     name: args.name,
     sourceUri: args.sourceUri,
     pieces: pieces.map((text) => ({ text })),
+    signal: args.signal,
+    onNotice: args.onNotice,
   });
 }
 
@@ -188,11 +409,17 @@ export async function indexDocumentSections(args: {
   name: string;
   sourceUri: string;
   sections: IndexedDocumentSection[];
+  signal?: AbortSignal;
+  onNotice?: (message: string) => void;
 }): Promise<number> {
   const pieces: { text: string; locator?: string }[] = [];
   let remainingChars = MAX_DOCUMENT_CHARS;
+  let truncated = false;
   for (const section of args.sections) {
-    if (remainingChars <= 0) break;
+    if (remainingChars <= 0) {
+      truncated = true;
+      break;
+    }
     const clean = normalizeText(section.text).slice(0, remainingChars);
     if (!clean) continue;
     const parts = splitCleanText(clean);
@@ -206,11 +433,18 @@ export async function indexDocumentSections(args: {
     });
     remainingChars -= clean.length;
   }
+  if (truncated) {
+    args.onNotice?.(
+      `Only the first ${MAX_DOCUMENT_CHARS_LABEL} characters of this file were indexed.`,
+    );
+  }
   if (pieces.length === 0) throw new Error('No readable text was found in this file.');
   return embedAndStoreDocument({
     name: args.name,
     sourceUri: args.sourceUri,
     pieces,
+    signal: args.signal,
+    onNotice: args.onNotice,
   });
 }
 
@@ -219,10 +453,37 @@ export async function isDocumentIndexed(sourceUri: string): Promise<boolean> {
   return documents.some((chunk) => chunk.sourceUri === sourceUri);
 }
 
+/** Lists indexed documents so they can be reviewed and removed from the app. */
+export async function listIndexedDocuments(): Promise<IndexedDocumentSummary[]> {
+  const chunks = await loadIndexedDocuments();
+  return summarizeDocuments(chunks).sort((a, b) => b.createdAt - a.createdAt);
+}
+
 export async function removeIndexedDocument(sourceUri: string): Promise<void> {
-  const documents = await loadIndexedDocuments();
-  cache = documents.filter((chunk) => chunk.sourceUri !== sourceUri);
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(cache));
+  await enqueueMutation(async () => {
+    const revision = loadRevision;
+    const documents = await loadIndexedDocuments();
+    if (revision !== loadRevision) return;
+    const removed = documents.filter((chunk) => chunk.sourceUri === sourceUri);
+    if (removed.length === 0) return;
+    const next = documents.filter((chunk) => chunk.sourceUri !== sourceUri);
+    const nextMetas = summarizeDocuments(next);
+    if (next.length === 0) {
+      await AsyncStorage.removeItem(INDEX_KEY);
+    } else {
+      await AsyncStorage.setItem(INDEX_KEY, JSON.stringify(nextMetas));
+    }
+    if (revision !== loadRevision) {
+      await AsyncStorage.removeItem(INDEX_KEY).catch(() => undefined);
+      return;
+    }
+    cache = next;
+    const removedIds = new Set(removed.map((chunk) => chunk.documentId));
+    for (const documentId of removedIds) {
+      knownDocumentIds.delete(documentId);
+      await AsyncStorage.removeItem(documentKey(documentId)).catch(() => undefined);
+    }
+  });
 }
 
 /** Clears both persisted and in-memory document knowledge during app reset. */
@@ -230,61 +491,63 @@ export async function clearIndexedDocuments(): Promise<void> {
   loadRevision += 1;
   cache = [];
   loadPromise = null;
-  await AsyncStorage.removeItem(STORAGE_KEY);
+  const keys = new Set<string>([INDEX_KEY, LEGACY_INDEX_KEY]);
+  for (const id of knownDocumentIds) keys.add(documentKey(id));
+  knownDocumentIds.clear();
+  try {
+    const allKeys = await AsyncStorage.getAllKeys?.();
+    if (Array.isArray(allKeys)) {
+      for (const key of allKeys) {
+        if (key.startsWith(DOC_KEY_PREFIX)) keys.add(key);
+      }
+    }
+  } catch {
+    // Best effort — tracked ids above are still removed.
+  }
+  await Promise.all([...keys].map((key) => AsyncStorage.removeItem(key).catch(() => undefined)));
 }
 
-function terms(value: string): string[] {
-  return value
-    .toLocaleLowerCase()
-    .split(/\s+/)
-    .map((part) => part.replace(/^[.,!?;:()[\]{}"']+|[.,!?;:()[\]{}"']+$/g, ''))
-    .filter((part) => part.length > 1 && !STOP_WORDS.has(part));
-}
-
-/** Local lexical document retrieval v1; semantic embeddings can replace ranking later. */
+/** Local lexical + semantic document retrieval. */
 export async function searchIndexedDocuments(
   query: string,
   limit = 4,
   suppliedQueryVector?: number[] | null,
+  signal?: AbortSignal,
 ): Promise<string> {
   if (!query.trim()) return '';
   const documents = await loadIndexedDocuments();
   if (documents.length === 0) return '';
 
-  const queryTerms = [...new Set(terms(query))];
+  const lexicalQuery = buildLexicalQuery(query);
   let queryVector: number[] | null = suppliedQueryVector ?? null;
   if (
     suppliedQueryVector === undefined &&
-    documents.some((chunk) => chunk.embedding?.length === GEMINI_EMBEDDING_DIMENSIONS)
+    documents.some((chunk) => (chunk.embedding?.length ?? 0) > 0)
   ) {
     try {
-      queryVector = compressEmbedding(await embedSearchQuery(query));
-    } catch {
+      queryVector = compressEmbedding(await embedSearchQuery(query, signal));
+    } catch (error) {
       // Offline, quota, or key errors fall back to lexical retrieval.
+      recordIntelligenceIssue('Document search embedding', error);
     }
   }
 
   const ranked = documents
     .map((chunk) => {
-      const content = chunk.text.toLocaleLowerCase();
-      const chunkTerms = new Set(terms(chunk.text));
-      const matches = queryTerms.filter((term) => chunkTerms.has(term)).length;
-      const lexicalScore =
-        queryTerms.length > 0
-          ? matches / queryTerms.length +
-            (queryTerms.length > 1 && content.includes(queryTerms.join(' ')) ? 0.3 : 0)
-          : 0;
-      const semanticScore =
+      const lexical = lexicalScore(lexicalQuery, chunk.text);
+      const semantic =
         queryVector && chunk.embedding?.length === queryVector.length
           ? cosineSimilarityCompressed(queryVector, chunk.embedding)
           : -1;
       const score =
-        semanticScore >= 0
-          ? semanticScore * 0.8 + Math.min(1, lexicalScore) * 0.2
-          : lexicalScore;
-      return { chunk, score, matches };
+        semantic >= 0 ? combineHybridScore(semantic, lexical) : lexical;
+      return { chunk, score, lexical, semantic };
     })
-    .filter((item) => item.score > 0 || item.matches > 0)
+    .filter(
+      (item) =>
+        item.lexical > 0 ||
+        (item.semantic >= MIN_SEMANTIC_ONLY_SCORE && item.score > 0),
+    )
     .sort((a, b) => b.score - a.score || b.chunk.createdAt - a.chunk.createdAt)
     .slice(0, limit);
 
