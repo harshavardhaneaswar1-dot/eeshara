@@ -37,6 +37,15 @@ import {
 } from '@/state/torrents';
 import { router } from 'expo-router';
 
+type DownloadCategory = 'videos' | 'images' | 'files';
+
+function displayCategory(name: string): DownloadCategory {
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'm4v', 'flv', 'ts', '3gp', 'wmv'].includes(ext)) return 'videos';
+  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic', 'heif', 'svg', 'avif'].includes(ext)) return 'images';
+  return 'files';
+}
+
 function statusLabel(task: TorrentTask): string {
   switch (task.state) {
     case 'metadata':
@@ -117,6 +126,8 @@ export default function DownloadsRoute() {
   const [tasks, setTasks] = useState<TorrentTask[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [fileDraft, setFileDraft] = useState<Record<number, boolean>>({});
+  const [showCategoryFilters, setShowCategoryFilters] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState<DownloadCategory | null>(null);
 
   const selectTask = useCallback((taskId: string | null) => {
     setSelectedTaskId(taskId);
@@ -258,6 +269,8 @@ export default function DownloadsRoute() {
     try {
       await setTorrentFilePriorities(selectedTask.id, indexes);
       if (selectedTask.state === 'paused') await resumeTorrent(selectedTask.id);
+      setShowCategoryFilters(true);
+      setCategoryFilter(null);
       await refresh();
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Could not update file selection.';
@@ -282,6 +295,10 @@ export default function DownloadsRoute() {
   }, [effectiveDraft, selectedTask]);
 
   const activeCount = tasks.filter((t) => t.state === 'downloading' || t.state === 'metadata' || t.state === 'checking').length;
+  const visibleTasks = useMemo(() => {
+    if (!categoryFilter) return tasks;
+    return tasks.filter((task) => task.files.some((file) => displayCategory(file.name) === categoryFilter));
+  }, [categoryFilter, tasks]);
 
   const renderTask = ({ item }: { item: TorrentTask }) => {
     const pct = Math.round(Math.max(0, Math.min(1, item.progress)) * 100);
@@ -508,8 +525,31 @@ export default function DownloadsRoute() {
             <Text style={styles.sectionLabel}>All downloads</Text>
             <Text style={styles.countText}>{tasks.length}{activeCount > 0 ? ` · ${activeCount} active` : ''}</Text>
           </View>
+          {showCategoryFilters ? (
+            <View style={styles.categoryFilters}>
+              {([
+                { key: 'videos', label: 'Videos', icon: { ios: 'video.fill', android: 'videocam', web: 'videocam' } },
+                { key: 'images', label: 'Images', icon: { ios: 'photo.fill', android: 'image', web: 'image' } },
+                { key: 'files', label: 'Files', icon: { ios: 'doc.fill', android: 'description', web: 'description' } },
+              ] as const).map((category) => {
+                const active = categoryFilter === category.key;
+                return (
+                  <PressableScale
+                    key={category.key}
+                    onPress={() => setCategoryFilter(active ? null : category.key)}
+                    style={[styles.categoryButton, active && styles.categoryButtonActive]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`Filter ${category.label}`}>
+                    <SymbolView name={category.icon} size={17} tintColor={active ? c.accent : c.textSecondary} />
+                    <Text style={[styles.categoryButtonText, active && styles.categoryButtonTextActive]}>{category.label}</Text>
+                  </PressableScale>
+                );
+              })}
+            </View>
+          ) : null}
           <FlatList
-            data={tasks}
+            data={visibleTasks}
             keyExtractor={(item) => item.id}
             renderItem={renderTask}
             style={styles.list}
@@ -763,6 +803,36 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   countText: {
     ...type.caption,
     color: c.textSecondary,
+  },
+  categoryFilters: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  categoryButton: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+    backgroundColor: c.surface1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.xs,
+  },
+  categoryButtonActive: {
+    borderColor: c.accentLine,
+    backgroundColor: c.accentFaint,
+  },
+  categoryButtonText: {
+    ...type.caption,
+    color: c.textSecondary,
+  },
+  categoryButtonTextActive: {
+    color: c.accent,
   },
   list: {
     flex: 1,
