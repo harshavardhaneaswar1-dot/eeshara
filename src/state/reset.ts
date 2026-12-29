@@ -5,6 +5,7 @@ import { downloadsDir } from '@/state/download-index';
 import { resetMemorySnapshot } from '@/state/memory';
 import { clearEmbeddingCache } from '@/intelligence/embeddings/embedding-cache';
 import { clearIndexedDocuments } from '@/intelligence/rag/document-store';
+import { resetChatSessionsSnapshot } from '@/state/chat-sessions';
 import { resetPreferencesSnapshots } from '@/state/preferences';
 
 const PREFIX = '@music';
@@ -49,6 +50,7 @@ export async function resetAppData(): Promise<void> {
   }
   resetPreferencesSnapshots();
   resetMemorySnapshot();
+  resetChatSessionsSnapshot();
   try {
     await Promise.all([clearEmbeddingCache(), clearIndexedDocuments()]);
   } catch {

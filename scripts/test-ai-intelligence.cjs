@@ -40,6 +40,8 @@ function loadTsModule(relativePath, mocks = {}, globals = {}) {
     setTimeout,
     clearTimeout,
     AbortController,
+    btoa: globalThis.btoa,
+    atob: globalThis.atob,
     console,
     ...globals,
   };
@@ -359,6 +361,7 @@ async function main() {
       '@/state/api-keys': pdfKeys,
       '@/state/model-choice': pdfModels,
       '@/intelligence/rag/document-store': pdfDocStore,
+      '@/intelligence/observability': observabilityStub,
     },
     {
       // pdf-lib validates arrays with `instanceof`, so hand it the main realm's constructors.
@@ -476,6 +479,7 @@ async function main() {
       },
       '@/state/model-choice': pdfModels,
       '@/intelligence/rag/document-store': pdfDocStore,
+      '@/intelligence/observability': observabilityStub,
     },
     { Array, Uint8Array, ArrayBuffer },
   );
@@ -505,6 +509,8 @@ async function main() {
     {
       '@/intelligence/embeddings/gemini-embeddings': conversationEmbeddings,
       '@/intelligence/embeddings/embedding-cache': conversationCache,
+      '@/intelligence/retrieval/lexical': lexical,
+      '@/intelligence/observability': observabilityStub,
     },
   );
   const oldMessages = Array.from({ length: 21 }, (_, index) => ({
@@ -570,6 +576,7 @@ async function main() {
           evictedEmbeddingPrefixes.push(prefix);
         },
       },
+      '@/state/diagnostics': { recordDiagnostic: async () => undefined },
     },
   );
   for (let index = 0; index < 30; index += 1) {
@@ -618,7 +625,253 @@ async function main() {
   assert.equal(summaryRequestOptions.disableTools, true);
   assert.equal(summaryRequestOptions.maxOutputTokens, 1200);
 
-  console.log('AI intelligence regression tests passed: compression, context limits, Gemini embedding contract, vector cache, document RAG, PDF ingestion, semantic conversation retrieval, memory-clear safety, and summary generation.');
+  // Document store: whole-document eviction, per-document storage and management API.
+  const evictionStorage = makeStorage();
+  const evictionStore = loadTsModule(
+    'src/intelligence/rag/document-store.ts',
+    {
+      '@react-native-async-storage/async-storage': evictionStorage,
+      '@/intelligence/embeddings/gemini-embeddings': docEmbeddings,
+      '@/intelligence/retrieval/lexical': lexical,
+      '@/intelligence/observability': observabilityStub,
+    },
+  );
+  const manySections = (label, count) =>
+    Array.from({ length: count }, (_, index) => ({
+      locator: `page ${index + 1}`,
+      text: `${label} section ${index + 1} uniquecontent`,
+    }));
+  await evictionStore.indexDocumentSections({
+    name: 'Old.pdf',
+    sourceUri: 'file://old.pdf',
+    sections: manySections('olddoc', 300),
+  });
+  const evictionNotices = [];
+  await evictionStore.indexDocumentSections({
+    name: 'New.pdf',
+    sourceUri: 'file://new.pdf',
+    sections: manySections('newdoc', 300),
+    onNotice: (message) => evictionNotices.push(message),
+  });
+  assert.equal(await evictionStore.isDocumentIndexed('file://old.pdf'), false,
+    'the oldest whole document must be evicted at the section cap');
+  assert.equal(await evictionStore.isDocumentIndexed('file://new.pdf'), true);
+  const listedDocuments = await evictionStore.listIndexedDocuments();
+  assert.equal(listedDocuments.length, 1);
+  assert.equal(listedDocuments[0].name, 'New.pdf');
+  assert.equal(listedDocuments[0].chunkCount, 300);
+  assert.ok(
+    [...evictionStorage.values.keys()].some((key) => key.startsWith('@music:ai-doc:')),
+    'documents must be persisted per document instead of one giant array',
+  );
+  assert.ok(evictionNotices.some((message) => /Removed 1 older indexed document/.test(message)));
+  await evictionStore.removeIndexedDocument('file://new.pdf');
+  assert.equal((await evictionStore.listIndexedDocuments()).length, 0);
+
+  // PDF ingestion: key fallback on network error, missing-page retry, MAX_TOKENS split, cancel.
+  const retryCalls = [];
+  const retryPdfModule = loadTsModule(
+    'src/intelligence/rag/pdf-document.ts',
+    {
+      'pdf-lib': { PDFDocument },
+      'crypto-js': CryptoJS,
+      '@/state/api-keys': pdfKeys,
+      '@/state/model-choice': pdfModels,
+      '@/intelligence/rag/document-store': pdfDocStore,
+      '@/intelligence/observability': observabilityStub,
+    },
+    {
+      Array, Uint8Array, ArrayBuffer,
+      fetch: async (url, init) => {
+        const body = JSON.parse(init.body);
+        const key = init.headers['x-goog-api-key'];
+        const prompt = body.contents[0].parts[0].text;
+        const range = prompt.match(/original pages (\d+) through (\d+)/);
+        const start = Number(range[1]);
+        const end = Number(range[2]);
+        retryCalls.push({ key, start, end });
+        if (key === 'test-key' && start === 1 && end === 6) throw new Error('network blip');
+        let pages = [];
+        for (let page = start; page <= end; page += 1) pages.push(page);
+        if (start === 7 && end === 8) pages = [7]; // simulate a skipped final page
+        const lines = pages.flatMap((page) => [`--- PAGE ${page} ---`, `Retry page ${page} text.`]);
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            candidates: [{ content: { parts: [{ text: lines.join('\n') }] }, finishReason: 'STOP' }],
+          }),
+        };
+      },
+    },
+  );
+  const retriedPdf = await retryPdfModule.indexPdfDocument({
+    name: 'Retry.pdf',
+    sourceUri: 'file://retry.pdf',
+    bytes: await makePdf(8),
+  });
+  assert.equal(retriedPdf.chunkCount, 8, 'retried and split pages must all be indexed');
+  assert.ok(retryCalls.some((call) => call.key === 'backup-key'),
+    'a network failure must fall back to the backup key');
+  assert.ok(retryCalls.some((call) => call.start === 8 && call.end === 8),
+    'a skipped page must be retried individually');
+
+  const splitPdfCalls = [];
+  const splitPdfModule = loadTsModule(
+    'src/intelligence/rag/pdf-document.ts',
+    {
+      'pdf-lib': { PDFDocument },
+      'crypto-js': CryptoJS,
+      '@/state/api-keys': pdfKeys,
+      '@/state/model-choice': pdfModels,
+      '@/intelligence/rag/document-store': pdfDocStore,
+      '@/intelligence/observability': observabilityStub,
+    },
+    {
+      Array, Uint8Array, ArrayBuffer,
+      fetch: async (url, init) => {
+        const body = JSON.parse(init.body);
+        const prompt = body.contents[0].parts[0].text;
+        const range = prompt.match(/original pages (\d+) through (\d+)/);
+        const start = Number(range[1]);
+        const end = Number(range[2]);
+        splitPdfCalls.push([start, end]);
+        if (end - start + 1 > 2) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({
+              candidates: [{ content: { parts: [{ text: 'partial' }] }, finishReason: 'MAX_TOKENS' }],
+            }),
+          };
+        }
+        const lines = [];
+        for (let page = start; page <= end; page += 1) {
+          lines.push(`--- PAGE ${page} ---`, `Split page ${page} text.`);
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            candidates: [{ content: { parts: [{ text: lines.join('\n') }] }, finishReason: 'STOP' }],
+          }),
+        };
+      },
+    },
+  );
+  const splitPdf = await splitPdfModule.indexPdfDocument({
+    name: 'Split.pdf',
+    sourceUri: 'file://split.pdf',
+    bytes: await makePdf(4),
+  });
+  assert.equal(splitPdf.chunkCount, 4);
+  assert.ok(splitPdfCalls.some(([start, end]) => start === 1 && end === 2),
+    'MAX_TOKENS must split the batch into smaller page ranges');
+
+  const cancelPdfController = new AbortController();
+  cancelPdfController.abort();
+  await assert.rejects(
+    pdfModule.indexPdfDocument({
+      name: 'Cancel.pdf',
+      sourceUri: 'file://cancel.pdf',
+      bytes: await makePdf(1),
+      signal: cancelPdfController.signal,
+    }),
+    /cancelled/i,
+  );
+
+  // Memory store: a failed read must block writes until the data can be read.
+  let memoryReadFails = true;
+  let memoryWrites = 0;
+  const guardedMemoryStorage = {
+    async multiGet(keys) {
+      if (memoryReadFails) throw new Error('disk read failed');
+      return keys.map((key) => [
+        key,
+        key === '@music/memory-v1'
+          ? JSON.stringify([{ id: 'keep', text: 'Existing saved note.', createdAt: 1, source: 'manual' }])
+          : null,
+      ]);
+    },
+    async setItem() { memoryWrites += 1; },
+    async multiRemove() {},
+  };
+  const guardedMemory = loadTsModule(
+    'src/state/memory.ts',
+    {
+      '@react-native-async-storage/async-storage': guardedMemoryStorage,
+      '@/intelligence/embeddings/embedding-cache': {
+        removeCachedEmbedding: async () => undefined,
+        removeCachedEmbeddingsByPrefix: async () => undefined,
+      },
+    },
+  );
+  await guardedMemory.loadMemory();
+  assert.equal(guardedMemory.isMemoryLoadFailed(), true);
+  await assert.rejects(guardedMemory.addMemory('New note'), /could not be read/);
+  await guardedMemory.addAutomaticMemories(['Auto note'], 'session');
+  assert.equal(memoryWrites, 0, 'no write may run while the stored memories could not be read');
+  memoryReadFails = false;
+  const recoveredMemory = await guardedMemory.loadMemory();
+  assert.equal(recoveredMemory.length, 1);
+  assert.equal(recoveredMemory[0].text, 'Existing saved note.');
+
+  // Chat store: one malformed field must not delete a whole conversation.
+  const corruptChatStorage = makeStorage();
+  await corruptChatStorage.setItem('@music:chat-sessions-v1', JSON.stringify([
+    {
+      id: 'keep-session',
+      title: 'Keep me',
+      updatedAt: 5,
+      pinned: 'yes',
+      summary: { broken: true },
+      messages: [
+        { role: 'user', text: 'Hello' },
+        { role: 'bot', text: 'Bad sources', sources: [{ title: 'missing url' }] },
+        {
+          role: 'bot',
+          text: 'Good reply',
+          sources: [{ title: 'Page', url: 'https://example.com' }],
+          tools: [{ name: 'n', label: 'l', ok: 'yes' }],
+        },
+      ],
+    },
+  ]));
+  const corruptChatStore = loadTsModule(
+    'src/state/chat-sessions.ts',
+    {
+      '@react-native-async-storage/async-storage': corruptChatStorage,
+      '@/intelligence/embeddings/embedding-cache': { removeCachedEmbeddingsByPrefix: async () => undefined },
+      '@/state/diagnostics': { recordDiagnostic: async () => undefined },
+    },
+  );
+  const loadedCorruptSessions = await corruptChatStore.loadChatSessions();
+  assert.equal(loadedCorruptSessions.length, 1, 'a malformed field must not drop the conversation');
+  assert.equal(loadedCorruptSessions[0].id, 'keep-session');
+  assert.equal(loadedCorruptSessions[0].messages.length, 3);
+  assert.equal(loadedCorruptSessions[0].messages[1].sources, undefined);
+  assert.equal(loadedCorruptSessions[0].summary, undefined);
+  assert.equal(loadedCorruptSessions[0].pinned, undefined);
+
+  // Embedding cache: debounced flush and text-prefix verification.
+  await cache.setCachedEmbeddings([
+    { key: 'memory:prefix', text: 'prefix check fact', vector: cachedVector },
+  ]);
+  await cache.flushEmbeddingCacheWrites();
+  const storedCache = JSON.parse(await asyncStorage.getItem('@music:ai-embedding-cache-v2'));
+  const prefixEntry = storedCache.find((entry) => entry.key === 'memory:prefix');
+  assert.ok(prefixEntry && prefixEntry.textPrefix === 'prefix check fact');
+  const reloadedCache = loadTsModule(
+    'src/intelligence/embeddings/embedding-cache.ts',
+    {
+      '@react-native-async-storage/async-storage': asyncStorage,
+      './gemini-embeddings': { GEMINI_EMBEDDING_MODEL: 'gemini-embedding-2' },
+    },
+  );
+  assert.equal((await reloadedCache.getCachedEmbedding('memory:prefix', 'prefix check fact')).length, 768);
+  assert.equal(await reloadedCache.getCachedEmbedding('memory:prefix', 'changed prefix fact'), null);
+
+  console.log('AI intelligence regression tests passed: compression, context limits, Gemini embedding contract, vector cache, document RAG, PDF ingestion and retries, semantic conversation retrieval, memory safety, chat sanitization, and summary generation.');
 }
 
 main().catch((error) => {

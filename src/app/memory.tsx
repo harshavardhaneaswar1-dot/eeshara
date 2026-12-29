@@ -20,6 +20,9 @@ import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
 import {
+  MAX_AUTOMATIC_NOTES,
+  MAX_MANUAL_NOTES,
+  MAX_NOTE_CHARS,
   addMemory,
   clearMemory,
   isMemoryLoadFailed,
@@ -29,15 +32,16 @@ import {
   setAutoMemoryEnabled,
   type MemoryNote,
 } from '@/state/memory';
+import {
+  listIndexedDocuments,
+  removeIndexedDocument,
+  type IndexedDocumentSummary,
+} from '@/intelligence/rag/document-store';
 import { confirm } from '@/utils/confirm';
 import { haptics } from '@/utils/haptics';
 
-/**
- * Mirrors `MAX_NOTE_CHARS` in `@/state/memory` (that constant is not exported).
- * The composer caps input at this length and the store trims + slices on save,
- * so hitting the cap is not an error — only the typing stops.
- */
-const MAX_NOTE_LENGTH = 500;
+/** The composer caps input at MAX_NOTE_CHARS and the store trims on save. */
+const MAX_NOTE_LENGTH = MAX_NOTE_CHARS;
 /** Switch the counter to its warning colour this close to the cap. */
 const COUNTER_WARNING_AT = MAX_NOTE_LENGTH - 50;
 
@@ -60,6 +64,56 @@ const styles = useThemedStyles(stylesFactory);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [editSaving, setEditSaving] = useState(false);
+  const [documents, setDocuments] = useState<IndexedDocumentSummary[]>([]);
+  const [documentsLoading, setDocumentsLoading] = useState(true);
+
+  const reloadDocuments = useCallback(async () => {
+    try {
+      setDocuments(await listIndexedDocuments());
+    } catch {
+      setDocuments([]);
+    } finally {
+      setDocumentsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    listIndexedDocuments()
+      .then((items) => {
+        if (!cancelled) setDocuments(items);
+      })
+      .catch(() => {
+        if (!cancelled) setDocuments([]);
+      })
+      .finally(() => {
+        if (!cancelled) setDocumentsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [retryToken]);
+
+  const removeDocument = useCallback(
+    async (document: IndexedDocumentSummary) => {
+      const ok = await confirm({
+        title: 'Remove from AI knowledge?',
+        message: `“${document.name}” will no longer be used as a document source. The original file is not deleted.`,
+        confirmLabel: 'Remove',
+        destructive: true,
+      });
+      if (!ok) return;
+      try {
+        await removeIndexedDocument(document.sourceUri);
+        await reloadDocuments();
+        haptics.light();
+        toast('Removed from AI knowledge');
+      } catch {
+        toast('Could not remove that document');
+      }
+    },
+    [reloadDocuments, toast],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -264,7 +318,7 @@ const styles = useThemedStyles(stylesFactory);
                 ? 'Loading…'
                 : loadError
                   ? 'Memory unavailable'
-                  : `${notes.length} ${notes.length === 1 ? 'note' : 'notes'}`}
+                  : `${notes.length} ${notes.length === 1 ? 'note' : 'notes'} · up to ${MAX_MANUAL_NOTES} manual + ${MAX_AUTOMATIC_NOTES} AI-saved`}
             </Text>
             {notes.length > 0 && (
               <PressableScale
@@ -387,6 +441,54 @@ const styles = useThemedStyles(stylesFactory);
               </View>
             );
           })}
+
+          <View style={styles.listHeader}>
+            <Text style={styles.listTitle}>
+              Document knowledge
+              {documents.length > 0 ? ` · ${documents.length}` : ''}
+            </Text>
+          </View>
+          <Text style={styles.documentsHint}>
+            Files you add with “Add to AI” are stored on this device for document Q&amp;A.
+            Remove a document here at any time; the original file is never deleted.
+          </Text>
+          {documentsLoading ? (
+            <Text style={styles.documentsHint}>Loading documents…</Text>
+          ) : documents.length === 0 ? (
+            <View style={styles.empty}>
+              <Text style={styles.emptyTitle}>No documents yet</Text>
+              <Text style={styles.emptyBody}>
+                Open a PDF, text file or sheet and tap Add to AI to make it searchable in chat.
+              </Text>
+            </View>
+          ) : (
+            documents.map((document) => (
+              <View key={document.id} style={styles.card}>
+                <View style={styles.cardCopy}>
+                  <Text style={styles.cardText}>{document.name}</Text>
+                  <Text style={styles.documentsHint}>
+                    {document.chunkCount} {document.chunkCount === 1 ? 'section' : 'sections'}
+                  </Text>
+                </View>
+                <View style={styles.cardActions}>
+                  <PressableScale
+                    onPress={() => {
+                      void removeDocument(document);
+                    }}
+                    hitSlop={10}
+                    style={styles.cardIconButton}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${document.name} from AI knowledge`}>
+                    <SymbolView
+                      name={{ ios: 'trash', android: 'delete', web: 'delete' }}
+                      size={16}
+                      tintColor={tc.danger}
+                    />
+                  </PressableScale>
+                </View>
+              </View>
+            ))
+          )}
         </ScrollView>
             </KeyboardStickyView>
     </SafeAreaView>
@@ -599,5 +701,10 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   },
   inlineSaveButton: {
     alignSelf: 'center',
+  },
+  documentsHint: {
+    ...type.bodySm,
+    color: c.textSecondary,
+    marginBottom: spacing.sm,
   },
 });

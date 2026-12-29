@@ -22,7 +22,9 @@ export class EmbeddingRequestError extends Error {
 }
 
 function normalize(values: unknown): number[] {
-  if (!Array.isArray(values) || values.length !== GEMINI_EMBEDDING_DIMENSIONS) {
+  // Accept any sane vector length: 768 is requested, but a model-side
+  // dimensionality change should not hard-fail every embedding call.
+  if (!Array.isArray(values) || values.length === 0 || values.length > 4_096) {
     throw new EmbeddingRequestError('Gemini returned an invalid embedding vector.');
   }
   const vector = values.map((value) => Number(value));

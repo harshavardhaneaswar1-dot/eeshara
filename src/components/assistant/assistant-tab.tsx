@@ -114,12 +114,14 @@ import { extractMemoryCandidates } from '@/intelligence/memory/memory-extractor'
 import {
   formatConversationExcerpts,
   retrieveConversationExcerpts,
+  type RetrievedConversationExcerpt,
 } from '@/intelligence/retrieval/conversation-retriever';
 import { loadIndexedDocuments, searchIndexedDocuments } from '@/intelligence/rag/document-store';
 import {
   compressEmbedding,
   embedSearchQuery,
 } from '@/intelligence/embeddings/gemini-embeddings';
+import { recordIntelligenceIssue } from '@/intelligence/observability';
 
 type ChatMessage = ChatSessionMessage & {
   /** Transient UI flag: this reply should reveal letter by letter. */
@@ -387,6 +389,9 @@ export function AssistantTab() {
   // Attachments from the latest turn, kept so Retry can resend the same files
   // without asking the user to pick them again.
   const lastAttachmentsRef = useRef<ChatAttachment[]>([]);
+  const pendingChatSaveRef = useRef<ChatSession | null>(null);
+  const chatSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chatSaveFailedRef = useRef(false);
   /**
    * Titles that must survive autosave. The autosave effect derives a title
    * from the first user line, which would overwrite a renamed chat (or a
@@ -531,11 +536,48 @@ export function AssistantTab() {
     };
   }, []);
 
+  const flushPendingChatSave = useCallback(() => {
+    if (chatSaveTimerRef.current) {
+      clearTimeout(chatSaveTimerRef.current);
+      chatSaveTimerRef.current = null;
+    }
+    const payload = pendingChatSaveRef.current;
+    if (!payload) return;
+    pendingChatSaveRef.current = null;
+    void saveChatSession(payload, () => {
+      if (chatSaveFailedRef.current) return;
+      chatSaveFailedRef.current = true;
+      toast('This chat could not be saved on this device. Free up some storage and try again.', 'error');
+    }).then((sessions) => {
+      chatSaveFailedRef.current = false;
+      setRecentSessions(sessions);
+    });
+  }, [toast]);
+
+  const cancelPendingChatSave = useCallback(() => {
+    if (chatSaveTimerRef.current) {
+      clearTimeout(chatSaveTimerRef.current);
+      chatSaveTimerRef.current = null;
+    }
+    pendingChatSaveRef.current = null;
+  }, []);
+
   // Mirror the open conversation into storage after every send, so Recent
-  // chats survives reloads. A greeting-only log isn't worth saving.
+  // chats survives reloads. A greeting-only log isn't worth saving. Pending
+  // saves are flushed when switching conversations or leaving the screen so
+  // a just-sent message is not lost inside the debounce window.
   useEffect(() => {
+    const pending = pendingChatSaveRef.current;
+    if (pending && pending.id !== activeSessionId) flushPendingChatSave();
+    if (chatSaveTimerRef.current) {
+      clearTimeout(chatSaveTimerRef.current);
+      chatSaveTimerRef.current = null;
+    }
     const firstUser = messages.find((message) => message.role === 'user');
-    if (!firstUser) return;
+    if (!firstUser) {
+      pendingChatSaveRef.current = null;
+      return;
+    }
     const derivedTitle =
       firstUser.text.split('\n')[0].replace(/^📎\s*/, '').trim().slice(0, 44) ||
       firstUser.attachments?.[0]?.name ||
@@ -549,20 +591,27 @@ export function AssistantTab() {
       return copy;
     });
 
-    const timer = setTimeout(() => {
-      saveChatSession({
-        id: activeSessionId,
-        title,
-        messages: persistedMessages,
-        summary: summary ?? undefined,
-        updatedAt: Date.now(),
-      }).then((sessions) => {
-        setRecentSessions(sessions);
-      });
+    pendingChatSaveRef.current = {
+      id: activeSessionId,
+      title,
+      messages: persistedMessages,
+      summary: summary ?? undefined,
+      updatedAt: Date.now(),
+    };
+    chatSaveTimerRef.current = setTimeout(() => {
+      chatSaveTimerRef.current = null;
+      flushPendingChatSave();
     }, 1000);
 
-    return () => clearTimeout(timer);
-  }, [activeSessionId, messages, summary]);
+    return () => {
+      if (chatSaveTimerRef.current) {
+        clearTimeout(chatSaveTimerRef.current);
+        chatSaveTimerRef.current = null;
+      }
+    };
+  }, [activeSessionId, messages, summary, flushPendingChatSave]);
+
+  useEffect(() => () => flushPendingChatSave(), [flushPendingChatSave]);
 
   // Reload keys whenever the tab regains focus (returning from API keys), so
   // the model picker reflects a key that was just added or removed.
@@ -652,7 +701,10 @@ export function AssistantTab() {
     });
     if (!ok) return;
     haptics.light();
-    const sessions = await deleteChatSession(session.id);
+    if (session.id === activeSessionId) cancelPendingChatSave();
+    const sessions = await deleteChatSession(session.id, () => {
+      toast('That chat could not be deleted from storage.', 'error');
+    });
     renamedTitlesRef.current.delete(session.id);
     setRecentSessions(sessions);
     if (session.id === activeSessionId) resetConversation();
@@ -1525,43 +1577,80 @@ export function AssistantTab() {
       const firstUser = nextMessages.findIndex((message) => message.role === 'user');
       const history = firstUser > 0 ? nextMessages.slice(firstUser) : nextMessages;
       const lastUserText =
-        [...history].reverse().find((message) => message.role === 'user')?.text ?? '';
+        ([...history].reverse().find((message) => message.role === 'user')?.text ?? '').trim();
       const memoryNotes = await loadMemory();
       const indexedDocuments = await loadIndexedDocuments();
+      // loadChatSessions() is memoised, so the first message of a session
+      // still sees every saved conversation for semantic retrieval.
+      const sessionsForRetrieval = await loadChatSessions();
       const hasOlderConversation =
         history.length > 20 ||
-        recentSessions.some(
+        sessionsForRetrieval.some(
           (session) =>
             session.id !== activeSessionId &&
             (session.messages.length > 0 || Boolean(session.summary?.text)),
         );
+      const hasQuery = lastUserText.length > 0;
       const hasSemanticSources =
-        memoryNotes.length > 0 || indexedDocuments.length > 0 || hasOlderConversation;
+        hasQuery &&
+        (memoryNotes.length > 0 || indexedDocuments.length > 0 || hasOlderConversation);
       // One query embedding is shared by memory, conversation and document
       // retrieval; if Gemini is unavailable, each retriever uses lexical search.
-      const queryVector = hasSemanticSources
-        ? await embedSearchQuery(lastUserText, controller.signal)
-            .then(compressEmbedding)
-            .catch(() => null)
-        : null;
-      const memoryContext = await retrieveRelevantMemories(
-        memoryNotes,
-        lastUserText,
-        5,
-        queryVector,
-        controller.signal,
-      );
-      const conversationExcerpts = await retrieveConversationExcerpts({
-        query: lastUserText,
-        sessions: recentSessions,
-        activeSessionId,
-        activeMessages: history,
-        limit: 4,
-        queryVector,
-        signal: controller.signal,
-      });
+      let queryVector: number[] | null = null;
+      if (hasSemanticSources) {
+        try {
+          queryVector = compressEmbedding(
+            await embedSearchQuery(lastUserText, controller.signal),
+          );
+        } catch (error) {
+          if (!controller.signal.aborted) {
+            recordIntelligenceIssue('Assistant query embedding', error);
+          }
+        }
+      }
+      // Memory, conversation and document retrieval are independent; run them
+      // together against the same AbortSignal instead of one after another.
+      const [memoryContext, conversationExcerpts, documentContext]: [
+        string,
+        RetrievedConversationExcerpt[],
+        string,
+      ] = hasQuery
+        ? await Promise.all([
+            retrieveRelevantMemories(
+              memoryNotes,
+              lastUserText,
+              5,
+              queryVector,
+              controller.signal,
+            ).catch((error) => {
+              recordIntelligenceIssue('Memory retrieval', error);
+              return '';
+            }),
+            retrieveConversationExcerpts({
+              query: lastUserText,
+              sessions: sessionsForRetrieval,
+              activeSessionId,
+              activeMessages: history,
+              activeMessageOffset: firstUser > 0 ? firstUser : 0,
+              limit: 4,
+              queryVector,
+              signal: controller.signal,
+            }).catch((error) => {
+              recordIntelligenceIssue('Conversation retrieval', error);
+              return [];
+            }),
+            searchIndexedDocuments(
+              lastUserText,
+              4,
+              queryVector,
+              controller.signal,
+            ).catch((error) => {
+              recordIntelligenceIssue('Document retrieval', error);
+              return '';
+            }),
+          ])
+        : ['', [], ''];
       const retrievedContext = formatConversationExcerpts(conversationExcerpts);
-      const documentContext = await searchIndexedDocuments(lastUserText, 4, queryVector);
       let activeSummary = summary;
       let contextParts = optimizeContextParts({
         summary: activeSummary?.text,
@@ -1580,7 +1669,7 @@ export function AssistantTab() {
           contextParts.memory,
           contextParts.retrieved,
           contextParts.documents,
-        ].filter(Boolean).join('\\n'),
+        ].filter(Boolean).join('\n'),
       );
       if (assessment.shouldCompress) {
         try {
@@ -1611,9 +1700,10 @@ export function AssistantTab() {
             retrieved: retrievedContext,
             documents: documentContext,
           });
-        } catch {
+        } catch (error) {
           // A failed checkpoint must not fail the user's chat turn. Keep the
           // previous valid summary and fall back to recent original messages.
+          recordIntelligenceIssue('Conversation summary', error);
           toast('Could not compact chat history; continuing with saved messages.', 'warning');
         }
       }
@@ -1693,8 +1783,9 @@ export function AssistantTab() {
           if (candidates.length > 0 && await loadAutoMemoryEnabled()) {
             await addAutomaticMemories(candidates, activeSessionId, memoryRevision);
           }
-        })().catch(() => {
+        })().catch((error) => {
           // Memory extraction is best-effort and must never affect chat replies.
+          recordIntelligenceIssue('Automatic memory extraction', error);
         });
       }
 

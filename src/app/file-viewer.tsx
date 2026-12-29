@@ -7,7 +7,7 @@ import { SymbolView } from 'expo-symbols';
 import { File as FSFile } from 'expo-file-system';
 import mammoth from 'mammoth';
 import Papa from 'papaparse';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Alert,
   Platform,
@@ -34,7 +34,7 @@ import {
   isDocumentIndexed,
   removeIndexedDocument,
 } from '@/intelligence/rag/document-store';
-import { indexPdfDocument } from '@/intelligence/rag/pdf-document';
+import { indexPdfDocument, MAX_PDF_BYTES } from '@/intelligence/rag/pdf-document';
 
 type SearchMatch = { index: number; length: number };
 type SheetData = { name: string; rows: string[][] };
@@ -136,18 +136,37 @@ async function readFileBase64(uri: string): Promise<string> {
   return '';
 }
 
+const PDF_TOO_LARGE_MESSAGE = `This PDF is larger than ${Math.round(MAX_PDF_BYTES / (1024 * 1024))} MB. Add to AI works with smaller PDFs.`;
+
 async function readFileBytes(uri: string): Promise<Uint8Array> {
   const file = new FSFile(uri);
-  return new Uint8Array(await file.arrayBuffer());
+  // Check the reported size before pulling a large file into memory.
+  if (typeof file.size === 'number' && file.size > MAX_PDF_BYTES) {
+    throw new Error(PDF_TOO_LARGE_MESSAGE);
+  }
+  const buffer = await file.arrayBuffer();
+  if (buffer.byteLength > MAX_PDF_BYTES) {
+    throw new Error(PDF_TOO_LARGE_MESSAGE);
+  }
+  return new Uint8Array(buffer);
 }
 
-function parseXlsx(base64: string): SheetData[] {
+function parseXlsx(base64: string): { sheets: SheetData[]; truncated: boolean } {
   const wb = XLSX.read(base64, { type: 'base64' });
-  return wb.SheetNames.slice(0, 20).map((name) => {
+  let truncated = wb.SheetNames.length > 20;
+  const sheets = wb.SheetNames.slice(0, 20).map((name) => {
     const ws = wb.Sheets[name];
     const rows = XLSX.utils.sheet_to_json<string[]>(ws, { header: 1, defval: '' }) as string[][];
-    return { name, rows: rows.slice(0, 500).map((r) => (r as any[]).slice(0, 40).map((c) => String(c ?? ''))) };
+    if (rows.length > 500) truncated = true;
+    return {
+      name,
+      rows: rows.slice(0, 500).map((r) => {
+        if ((r as any[]).length > 40) truncated = true;
+        return (r as any[]).slice(0, 40).map((c) => String(c ?? ''));
+      }),
+    };
   });
+  return { sheets, truncated };
 }
 
 function sheetToText(sheets: SheetData[]): string {
@@ -192,6 +211,10 @@ export default function FileViewerScreen() {
   const indexedInAi = indexedDocumentState.uri === uri && indexedDocumentState.indexed;
   const [indexingInAi, setIndexingInAi] = useState(false);
   const [indexingLabel, setIndexingLabel] = useState<string | null>(null);
+  const [sheetTruncated, setSheetTruncated] = useState(false);
+  const indexAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => indexAbortRef.current?.abort(), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -213,7 +236,11 @@ export default function FileViewerScreen() {
         if (xlsxLike) {
           const base64 = await readFileBase64(uri);
           const parsed = parseXlsx(base64);
-          if (!cancelled) { setSheets(parsed); setText(sheetToText(parsed)); }
+          if (!cancelled) {
+            setSheets(parsed.sheets);
+            setSheetTruncated(parsed.truncated);
+            setText(sheetToText(parsed.sheets));
+          }
         } else if (docxLike) {
           const base64 = await readFileBase64(uri);
           const arrayBuffer = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)).buffer;
@@ -289,9 +316,22 @@ export default function FileViewerScreen() {
     !!uri &&
     (pdfLike || (!!searchText.trim() && (textLike || csvLike || xlsxLike || docxLike)));
 
+  const stopAiIndex = () => {
+    indexAbortRef.current?.abort();
+  };
+
   const toggleAiIndex = () => {
     if (!uri || indexingInAi) return;
     const action = async () => {
+      const controller = new AbortController();
+      indexAbortRef.current = controller;
+      const notices: string[] = [];
+      const onNotice = (message: string) => {
+        if (!notices.includes(message)) notices.push(message);
+      };
+      if (xlsxLike && sheetTruncated) {
+        onNotice('Only the first 20 sheets, 500 rows and 40 columns per sheet were read.');
+      }
       setIndexingInAi(true);
       setIndexingLabel(null);
       try {
@@ -300,12 +340,16 @@ export default function FileViewerScreen() {
           setIndexedDocumentState({ uri, indexed: false });
           Alert.alert('Removed from AI knowledge', 'This file will no longer be used as a document source.');
         } else if (pdfLike) {
-          setIndexingLabel('Reading PDF…');
+          setIndexingLabel('Preparing PDF…');
           const bytes = await readFileBytes(uri);
+          if (controller.signal.aborted) throw new Error('PDF reading was cancelled.');
+          setIndexingLabel('Reading PDF…');
           const result = await indexPdfDocument({
             name,
             sourceUri: uri,
             bytes,
+            signal: controller.signal,
+            onNotice,
             onProgress: (progress) => {
               if (progress.stage === 'extract') {
                 setIndexingLabel(
@@ -321,23 +365,33 @@ export default function FileViewerScreen() {
           setIndexedDocumentState({ uri, indexed: true });
           Alert.alert(
             'Added to AI knowledge',
-            `Eeshara indexed ${result.chunkCount} text sections from ${result.pageCount} PDF page${result.pageCount === 1 ? '' : 's'}.`,
+            `Eeshara indexed ${result.chunkCount} text sections from ${result.pageCount} PDF page${result.pageCount === 1 ? '' : 's'}.${notices.length ? `\n\n${notices.join('\n')}` : ''}`,
           );
         } else {
           const count = await indexDocumentText({
             name,
             sourceUri: uri,
             text: searchText,
+            signal: controller.signal,
+            onNotice,
           });
           setIndexedDocumentState({ uri, indexed: true });
-          Alert.alert('Added to AI knowledge', `Eeshara indexed ${count} text sections from this file.`);
+          Alert.alert(
+            'Added to AI knowledge',
+            `Eeshara indexed ${count} text sections from this file.${notices.length ? `\n\n${notices.join('\n')}` : ''}`,
+          );
         }
       } catch (error) {
-        Alert.alert(
-          'Could not update AI knowledge',
-          error instanceof Error ? error.message : 'Please try again.',
-        );
+        if (controller.signal.aborted) {
+          Alert.alert('Reading stopped', 'The file was not added to AI knowledge.');
+        } else {
+          Alert.alert(
+            'Could not update AI knowledge',
+            error instanceof Error ? error.message : 'Please try again.',
+          );
+        }
       } finally {
+        if (indexAbortRef.current === controller) indexAbortRef.current = null;
         setIndexingInAi(false);
         setIndexingLabel(null);
       }
@@ -364,14 +418,15 @@ export default function FileViewerScreen() {
         <View style={styles.header}>
           <View style={styles.headerText}>
             <Text numberOfLines={1} style={styles.title}>{name}</Text>
-            <Text numberOfLines={1} style={styles.subtitle}>{extOf(name).toUpperCase() || kind}</Text>
+            <Text numberOfLines={1} style={styles.subtitle}>
+              {indexingInAi && indexingLabel ? indexingLabel : extOf(name).toUpperCase() || kind}
+            </Text>
           </View>
           {canIndexInAi ? (
             <Button
-              label={indexingInAi ? (indexingLabel ?? 'Saving…') : indexedInAi ? 'In AI' : 'Add to AI'}
-              variant={indexedInAi ? 'secondary' : 'primary'}
-              onPress={toggleAiIndex}
-              disabled={indexingInAi}
+              label={indexingInAi ? 'Stop' : indexedInAi ? 'In AI' : 'Add to AI'}
+              variant={indexingInAi || indexedInAi ? 'secondary' : 'primary'}
+              onPress={indexingInAi ? stopAiIndex : toggleAiIndex}
             />
           ) : null}
           {showSearch ? (

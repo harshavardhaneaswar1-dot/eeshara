@@ -4,9 +4,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 const MANUAL_KEY = '@music/memory-v1';
 const AUTOMATIC_KEY = '@music/auto-memory-v1';
 const AUTO_ENABLED_KEY = '@music/auto-memory-enabled-v1';
-const MAX_NOTE_CHARS = 500;
-const MAX_MANUAL_NOTES = 20;
-const MAX_AUTOMATIC_NOTES = 30;
+export const MAX_NOTE_CHARS = 500;
+export const MAX_MANUAL_NOTES = 20;
+export const MAX_AUTOMATIC_NOTES = 30;
 
 export type MemoryNote = {
   id: string;
@@ -62,6 +62,9 @@ async function persistAutomatic(): Promise<void> {
   await AsyncStorage.setItem(AUTOMATIC_KEY, JSON.stringify(automaticCache));
 }
 
+const LOAD_FAILED_MESSAGE =
+  'Saved memories could not be read, so this change was not saved to avoid overwriting them.';
+
 /** Loads manual notes and opt-in automatic memories once per app session. */
 export async function loadMemory(): Promise<MemoryNote[]> {
   if (loaded) return cache;
@@ -69,15 +72,22 @@ export async function loadMemory(): Promise<MemoryNote[]> {
   loadPromise = (async () => {
     try {
       const entries = await AsyncStorage.multiGet([MANUAL_KEY, AUTOMATIC_KEY]);
-      manualCache = cleanNotes(entries[0]?.[1] ? JSON.parse(entries[0][1]!) : [], 'manual');
-      automaticCache = cleanNotes(entries[1]?.[1] ? JSON.parse(entries[1][1]!) : [], 'automatic');
+      const manual = cleanNotes(
+        entries[0]?.[1] ? JSON.parse(entries[0][1]!) : [],
+        'manual',
+      );
+      const automatic = cleanNotes(
+        entries[1]?.[1] ? JSON.parse(entries[1][1]!) : [],
+        'automatic',
+      );
+      manualCache = manual;
+      automaticCache = automatic;
       refreshCombinedCache();
       loadFailed = false;
       loaded = true;
     } catch {
-      manualCache = [];
-      automaticCache = [];
-      refreshCombinedCache();
+      // Leave any loaded data untouched and do not mark loaded: mutations are
+      // blocked while loadFailed is true so stored notes cannot be wiped.
       loadFailed = true;
     } finally {
       loadPromise = null;
@@ -116,6 +126,7 @@ export async function addMemory(text: string): Promise<MemoryNote | null> {
   const trimmed = text.trim().slice(0, MAX_NOTE_CHARS);
   if (!trimmed) return null;
   await loadMemory();
+  if (loadFailed) throw new Error(LOAD_FAILED_MESSAGE);
   const note: MemoryNote = {
     id: `mem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     text: trimmed,
@@ -135,31 +146,34 @@ export async function addAutomaticMemories(
   expectedRevision?: number,
 ): Promise<MemoryNote[]> {
   await loadMemory();
+  if (loadFailed) return [];
   if (expectedRevision !== undefined && expectedRevision !== memoryRevision) return [];
   const added: MemoryNote[] = [];
-  const normalize = (value: string) => value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const normalize = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const existingKeys = new Set(
+    [...manualCache, ...automaticCache].map((note) => normalize(note.text)),
+  );
+  const batchTime = Date.now();
 
   for (const candidate of candidates) {
     const text = candidate.trim().slice(0, MAX_NOTE_CHARS);
     if (!text) continue;
     const key = normalize(text);
-    if (!key) continue;
-    const duplicate = [...manualCache, ...automaticCache].some(
-      (note) => normalize(note.text) === key,
-    );
-    if (duplicate) continue;
-    const note: MemoryNote = {
-      id: `auto_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    if (!key || existingKeys.has(key)) continue;
+    existingKeys.add(key);
+    added.push({
+      id: `auto_${batchTime}_${Math.random().toString(36).slice(2, 8)}`,
       text,
-      createdAt: Date.now(),
+      createdAt: batchTime,
       source: 'automatic',
       sourceSessionId,
-    };
-    automaticCache = [note, ...automaticCache].slice(0, MAX_AUTOMATIC_NOTES);
-    added.push(note);
+    });
   }
 
   if (added.length > 0) {
+    // Keep candidate order inside the batch: newest extraction first, in the
+    // order the extractor returned it.
+    automaticCache = [...added, ...automaticCache].slice(0, MAX_AUTOMATIC_NOTES);
     refreshCombinedCache();
     await persistAutomatic();
   }
@@ -169,6 +183,7 @@ export async function addAutomaticMemories(
 export async function removeMemory(id: string): Promise<void> {
   memoryRevision += 1;
   await loadMemory();
+  if (loadFailed) throw new Error(LOAD_FAILED_MESSAGE);
   const nextManual = manualCache.filter((note) => note.id !== id);
   const nextAutomatic = automaticCache.filter((note) => note.id !== id);
   if (nextManual.length !== manualCache.length) {
@@ -189,6 +204,7 @@ export async function clearMemory(): Promise<void> {
   automaticCache = [];
   refreshCombinedCache();
   loaded = true;
+  loadFailed = false;
   try {
     await AsyncStorage.multiRemove([MANUAL_KEY, AUTOMATIC_KEY]);
     await removeCachedEmbeddingsByPrefix('memory:');

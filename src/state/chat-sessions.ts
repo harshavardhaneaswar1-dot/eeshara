@@ -2,6 +2,7 @@ import { removeCachedEmbeddingsByPrefix } from '@/intelligence/embeddings/embedd
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import type { ChatReplyImage, ChatSource, ChatToolTrace } from '@/api/chat-ai';
+import { recordDiagnostic } from '@/state/diagnostics';
 
 export type ChatRole = 'user' | 'bot';
 
@@ -58,6 +59,21 @@ const STORAGE_KEY = '@music:chat-sessions-v1';
 /** Old conversations beyond this drop off — the drawer stays light. */
 const MAX_SESSIONS = 30;
 
+let sessionsCache: ChatSession[] | null = null;
+let loadPromise: Promise<ChatSession[]> | null = null;
+let sessionsRevision = 0;
+let sessionsLoadFailed = false;
+let mutationQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueMutation<T>(task: () => Promise<T>): Promise<T> {
+  const run = mutationQueue.then(task, task);
+  mutationQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 function isSource(value: unknown): value is ChatSource {
   if (!value || typeof value !== 'object') return false;
   const source = value as Partial<ChatSource>;
@@ -74,37 +90,19 @@ function isTrace(value: unknown): value is ChatToolTrace {
   );
 }
 
-function isMessageAttachment(value: unknown): boolean {
+function isMessageAttachment(value: unknown): value is ChatSessionAttachment {
   if (!value || typeof value !== 'object') return false;
   const attachment = value as Partial<ChatSessionAttachment>;
   return typeof attachment.uri === 'string' && typeof attachment.name === 'string';
 }
 
-function isReplyImage(value: unknown): boolean {
+function isReplyImage(value: unknown): value is ChatReplyImage {
   if (!value || typeof value !== 'object') return false;
   const image = value as Partial<ChatReplyImage>;
   return (
     typeof image.url === 'string' &&
     image.url.length > 0 &&
     (image.caption === undefined || typeof image.caption === 'string')
-  );
-}
-
-function isMessage(value: unknown): value is ChatSessionMessage {
-  if (!value || typeof value !== 'object') return false;
-  const message = value as Partial<ChatSessionMessage>;
-  return (
-    (message.role === 'user' || message.role === 'bot') &&
-    typeof message.text === 'string' &&
-    (message.kind === undefined || message.kind === 'notes') &&
-    (message.tools === undefined ||
-      (Array.isArray(message.tools) && message.tools.every(isTrace))) &&
-    (message.sources === undefined ||
-      (Array.isArray(message.sources) && message.sources.every(isSource))) &&
-    (message.attachments === undefined ||
-      (Array.isArray(message.attachments) && message.attachments.every(isMessageAttachment))) &&
-    (message.images === undefined ||
-      (Array.isArray(message.images) && message.images.every(isReplyImage)))
   );
 }
 
@@ -120,66 +118,174 @@ function isConversationSummary(value: unknown): value is ChatConversationSummary
   );
 }
 
-function isSession(value: unknown): value is ChatSession {
-  if (!value || typeof value !== 'object') return false;
-  const session = value as Partial<ChatSession>;
-  return (
-    typeof session.id === 'string' &&
-    typeof session.title === 'string' &&
-    typeof session.updatedAt === 'number' &&
-    (session.summary === undefined || isConversationSummary(session.summary)) &&
-    (session.pinned === undefined || typeof session.pinned === 'boolean') &&
-    Array.isArray(session.messages) &&
-    session.messages.every(isMessage)
-  );
+/**
+ * Drops only invalid optional fields instead of discarding a whole message or
+ * conversation when one nested entry is malformed.
+ */
+function sanitizeMessage(value: unknown): ChatSessionMessage | null {
+  if (!value || typeof value !== 'object') return null;
+  const message = value as Partial<ChatSessionMessage>;
+  if (message.role !== 'user' && message.role !== 'bot') return null;
+  if (typeof message.text !== 'string') return null;
+  const clean: ChatSessionMessage = { role: message.role, text: message.text };
+  if (message.kind === 'notes') clean.kind = 'notes';
+  if (Array.isArray(message.tools)) {
+    const tools = message.tools.filter(isTrace);
+    if (tools.length > 0) clean.tools = tools;
+  }
+  if (Array.isArray(message.sources)) {
+    const sources = message.sources.filter(isSource);
+    if (sources.length > 0) clean.sources = sources;
+  }
+  if (Array.isArray(message.attachments)) {
+    const attachments = message.attachments.filter(isMessageAttachment);
+    if (attachments.length > 0) clean.attachments = attachments;
+  }
+  if (Array.isArray(message.images)) {
+    const images = message.images.filter(isReplyImage);
+    if (images.length > 0) clean.images = images;
+  }
+  return clean;
 }
 
-/** Newest first. Corrupt or foreign payloads resolve to an empty list. */
-export async function loadChatSessions(): Promise<ChatSession[]> {
-  try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(isSession)
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .slice(0, MAX_SESSIONS);
-  } catch {
-    return [];
+function sanitizeSession(value: unknown): ChatSession | null {
+  if (!value || typeof value !== 'object') return null;
+  const session = value as Partial<ChatSession>;
+  if (
+    typeof session.id !== 'string' ||
+    typeof session.title !== 'string' ||
+    typeof session.updatedAt !== 'number' ||
+    !Number.isFinite(session.updatedAt)
+  ) {
+    return null;
   }
+  const messages = Array.isArray(session.messages)
+    ? session.messages
+        .map(sanitizeMessage)
+        .filter((message): message is ChatSessionMessage => message !== null)
+    : [];
+  return {
+    id: session.id,
+    title: session.title.slice(0, 200),
+    messages,
+    ...(isConversationSummary(session.summary) ? { summary: session.summary } : {}),
+    updatedAt: session.updatedAt,
+    ...(typeof session.pinned === 'boolean' ? { pinned: session.pinned } : {}),
+  };
+}
+
+function parseSessions(raw: string | null): ChatSession[] {
+  if (!raw) return [];
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .map(sanitizeSession)
+    .filter((session): session is ChatSession => session !== null)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, MAX_SESSIONS);
+}
+
+function reportStorageError(operation: string, error: unknown): void {
+  void recordDiagnostic({
+    level: 'warning',
+    source: 'Chat history',
+    category: 'storage',
+    message: `${operation} failed: ${error instanceof Error ? error.message : String(error)}`,
+  }).catch(() => undefined);
+}
+
+/** Newest first. A failed read is not cached, so later writes cannot wipe stored chats. */
+export async function loadChatSessions(): Promise<ChatSession[]> {
+  if (sessionsCache) return sessionsCache;
+  if (loadPromise) return loadPromise;
+  const revision = sessionsRevision;
+  const pending = (async () => {
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      const loaded = parseSessions(raw);
+      if (revision === sessionsRevision) {
+        sessionsLoadFailed = false;
+        sessionsCache = loaded;
+      }
+      return sessionsCache ?? loaded;
+    } catch (error) {
+      if (revision === sessionsRevision) sessionsLoadFailed = true;
+      reportStorageError('Reading saved chats', error);
+      return sessionsCache ?? [];
+    }
+  })();
+  loadPromise = pending;
+  try {
+    return await pending;
+  } finally {
+    if (loadPromise === pending) loadPromise = null;
+  }
+}
+
+/** Clears the in-memory chat cache during a full app reset. */
+export function resetChatSessionsSnapshot(): void {
+  sessionsRevision += 1;
+  sessionsCache = null;
+  loadPromise = null;
+  sessionsLoadFailed = false;
+}
+
+async function evictSessionEmbeddings(sessions: ChatSession[]): Promise<void> {
+  await Promise.all(
+    sessions.map(async (item) => {
+      await removeCachedEmbeddingsByPrefix(`conversation-message:${item.id}:`).catch(
+        () => undefined,
+      );
+      await removeCachedEmbeddingsByPrefix(`conversation-summary:${item.id}`).catch(
+        () => undefined,
+      );
+    }),
+  );
 }
 
 /**
  * Upsert one conversation and return the refreshed list, so callers can set
  * drawer state straight from the write. Storage failures still return the
- * in-memory list — losing persistence must not break the drawer.
+ * in-memory list — losing persistence must not break the drawer — but are
+ * reported through `onError` and Diagnostics.
  */
-export async function saveChatSession(session: ChatSession): Promise<ChatSession[]> {
-  const sessions = await loadChatSessions();
-  // Autosave builds a fresh object from the live log, so carry the drawer-only
-  // pinned flag over from the stored copy instead of silently unpinning it.
-  const existing = sessions.find((item) => item.id === session.id);
-  const stored = existing?.pinned ? { ...session, pinned: true } : session;
-  const next = [stored, ...sessions.filter((item) => item.id !== session.id)]
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, MAX_SESSIONS);
-  let persisted = false;
-  try {
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    persisted = true;
-  } catch {
-    // Best effort — the caller keeps the returned list in memory.
-  }
-  if (persisted) {
-    const retainedIds = new Set(next.map((item) => item.id));
-    const evicted = sessions.filter((item) => !retainedIds.has(item.id));
-    await Promise.all(evicted.map(async (item) => {
-      await removeCachedEmbeddingsByPrefix(`conversation-message:${item.id}:`).catch(() => undefined);
-      await removeCachedEmbeddingsByPrefix(`conversation-summary:${item.id}`).catch(() => undefined);
-    }));
-  }
-  return next;
+export async function saveChatSession(
+  session: ChatSession,
+  onError?: (error: unknown) => void,
+): Promise<ChatSession[]> {
+  return enqueueMutation(async () => {
+    const revision = sessionsRevision;
+    const sessions = await loadChatSessions();
+    if (sessionsLoadFailed) {
+      const error = new Error('Saved chats could not be read, so this change was not saved.');
+      onError?.(error);
+      return sessions;
+    }
+    if (revision !== sessionsRevision) return sessionsCache ?? sessions;
+    // Autosave builds a fresh object from the live log, so carry the drawer-only
+    // pinned flag over from the stored copy instead of silently unpinning it.
+    const existing = sessions.find((item) => item.id === session.id);
+    const stored = existing?.pinned ? { ...session, pinned: true } : session;
+    const next = [stored, ...sessions.filter((item) => item.id !== session.id)]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, MAX_SESSIONS);
+    let persisted = false;
+    try {
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      persisted = true;
+    } catch (error) {
+      reportStorageError('Saving chat', error);
+      onError?.(error);
+    }
+    if (revision !== sessionsRevision) return sessionsCache ?? next;
+    sessionsCache = next;
+    if (persisted) {
+      const retainedIds = new Set(next.map((item) => item.id));
+      const evicted = sessions.filter((item) => !retainedIds.has(item.id));
+      if (evicted.length > 0) await evictSessionEmbeddings(evicted);
+    }
+    return next;
+  });
 }
 
 export function createChatSessionId(): string {
@@ -190,29 +296,62 @@ export function createChatSessionId(): string {
 export async function setChatSessionPinned(
   id: string,
   pinned: boolean,
+  onError?: (error: unknown) => void,
 ): Promise<ChatSession[]> {
-  const sessions = await loadChatSessions();
-  const next = sessions.map((session) =>
-    session.id === id ? { ...session, pinned } : session,
-  );
-  try {
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Best effort — the caller keeps the returned list in memory.
-  }
-  return next;
+  return enqueueMutation(async () => {
+    const revision = sessionsRevision;
+    const sessions = await loadChatSessions();
+    if (sessionsLoadFailed) {
+      onError?.(new Error('Saved chats could not be read, so this change was not saved.'));
+      return sessions;
+    }
+    if (revision !== sessionsRevision) return sessionsCache ?? sessions;
+    const next = sessions.map((session) =>
+      session.id === id ? { ...session, pinned } : session,
+    );
+    try {
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch (error) {
+      reportStorageError('Updating chat pin', error);
+      onError?.(error);
+    }
+    if (revision === sessionsRevision) sessionsCache = next;
+    return next;
+  });
 }
 
 /** Remove one conversation and return the refreshed list. */
-export async function deleteChatSession(id: string): Promise<ChatSession[]> {
-  const sessions = await loadChatSessions();
-  const next = sessions.filter((item) => item.id !== id);
-  try {
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Best effort — the caller keeps the returned list in memory.
-  }
-  await removeCachedEmbeddingsByPrefix(`conversation-message:${id}:`).catch(() => undefined);
-  await removeCachedEmbeddingsByPrefix(`conversation-summary:${id}`).catch(() => undefined);
-  return next;
+export async function deleteChatSession(
+  id: string,
+  onError?: (error: unknown) => void,
+): Promise<ChatSession[]> {
+  return enqueueMutation(async () => {
+    const revision = sessionsRevision;
+    const sessions = await loadChatSessions();
+    if (sessionsLoadFailed) {
+      onError?.(new Error('Saved chats could not be read, so this change was not saved.'));
+      return sessions;
+    }
+    if (revision !== sessionsRevision) return sessionsCache ?? sessions;
+    const next = sessions.filter((item) => item.id !== id);
+    let persisted = false;
+    try {
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      persisted = true;
+    } catch (error) {
+      reportStorageError('Deleting chat', error);
+      onError?.(error);
+    }
+    if (revision !== sessionsRevision) return sessionsCache ?? next;
+    sessionsCache = next;
+    if (persisted) {
+      await removeCachedEmbeddingsByPrefix(`conversation-message:${id}:`).catch(
+        () => undefined,
+      );
+      await removeCachedEmbeddingsByPrefix(`conversation-summary:${id}`).catch(
+        () => undefined,
+      );
+    }
+    return next;
+  });
 }

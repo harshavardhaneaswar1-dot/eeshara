@@ -9,13 +9,14 @@ import {
   getCachedEmbedding,
   setCachedEmbeddings,
 } from '@/intelligence/embeddings/embedding-cache';
-
-const STOP_WORDS = new Set([
-  'the','and','for','that','this','with','from','what','when','where','which',
-  'who','how','why','are','was','were','you','your','our','their','have','has',
-  'had','can','could','would','should','about','into','onto','then','than',
-  'there','here','also','just','please','tell','show','give','make','does',
-]);
+import { recordIntelligenceIssue } from '@/intelligence/observability';
+import {
+  buildLexicalQuery,
+  combineHybridScore,
+  lexicalScore,
+  MIN_SEMANTIC_ONLY_SCORE,
+  type LexicalQuery,
+} from '@/intelligence/retrieval/lexical';
 
 export type RetrievedConversationExcerpt = {
   sessionId: string;
@@ -28,23 +29,34 @@ export type RetrievedConversationExcerpt = {
   score: number;
 };
 
-function terms(value: string): string[] {
-  return value
-    .toLocaleLowerCase()
-    .split(/\s+/)
-    .map((part) => part.replace(/^[.,!?;:()[\]{}"']+|[.,!?;:()[\]{}"']+$/g, ''))
-    .filter((part) => part.length > 1 && !STOP_WORDS.has(part));
-}
+type ConversationSource = {
+  key: string;
+  sessionId: string;
+  title: string;
+  updatedAt: number;
+  role: 'user' | 'assistant';
+  messageIndex: number;
+  sourceKind: 'message' | 'summary';
+  text: string;
+};
 
-function lexicalScore(queryTerms: string[], text: string): number {
-  if (queryTerms.length === 0) return 0;
-  const content = text.toLocaleLowerCase();
-  const textTerms = new Set(terms(text));
-  const matches = queryTerms.filter((term) => textTerms.has(term)).length;
-  if (matches === 0) return 0;
-  const phraseBonus =
-    queryTerms.length > 1 && content.includes(queryTerms.join(' ')) ? 0.3 : 0;
-  return Math.min(1, matches / queryTerms.length + phraseBonus);
+const RECENT_MESSAGES_PER_SESSION = 10;
+const MAX_MESSAGES_PER_SESSION = 200;
+const MAX_LEXICAL_CANDIDATES = 30;
+const MAX_RECENT_SEMANTIC_POOL = 40;
+const MAX_SEMANTIC_SOURCES = 50;
+
+function toExcerpt(source: ConversationSource, score: number): RetrievedConversationExcerpt {
+  return {
+    sessionId: source.sessionId,
+    title: source.title,
+    role: source.role,
+    messageIndex: source.messageIndex,
+    sourceKind: source.sourceKind,
+    updatedAt: source.updatedAt,
+    text: source.text,
+    score,
+  };
 }
 
 /**
@@ -57,29 +69,24 @@ export async function retrieveConversationExcerpts(args: {
   sessions: ChatSession[];
   activeSessionId: string;
   activeMessages: ChatSessionMessage[];
+  /** Stored index of activeMessages[0] within the active session. */
+  activeMessageOffset?: number;
   limit?: number;
   queryVector?: number[] | null;
   signal?: AbortSignal;
 }): Promise<RetrievedConversationExcerpt[]> {
   if (!args.query.trim()) return [];
-  const queryTerms = [...new Set(terms(args.query))];
-  const candidates: RetrievedConversationExcerpt[] = [];
+  const lexicalQuery: LexicalQuery = buildLexicalQuery(args.query);
   const activeCutoff = Math.max(0, args.activeMessages.length - 20);
+  const activeOffset = Math.max(0, Math.floor(args.activeMessageOffset ?? 0));
 
-  const sources: {
-    key: string;
-    sessionId: string;
-    title: string;
-    updatedAt: number;
-    role: 'user' | 'assistant';
-    messageIndex: number;
-    sourceKind: 'message' | 'summary';
-    text: string;
-  }[] = [];
+  const sources: ConversationSource[] = [];
+  const sessionSummaries: ConversationSource[] = [];
+  const recentBySession: ConversationSource[] = [];
 
   for (const session of args.sessions) {
     if (session.id !== args.activeSessionId && session.summary?.text.trim()) {
-      sources.push({
+      const summarySource: ConversationSource = {
         key: `conversation-summary:${session.id}`,
         sessionId: session.id,
         title: session.title,
@@ -88,112 +95,135 @@ export async function retrieveConversationExcerpts(args: {
         messageIndex: -1,
         sourceKind: 'summary',
         text: session.summary.text.slice(0, 6_000),
-      });
+      };
+      sources.push(summarySource);
+      sessionSummaries.push(summarySource);
     }
 
-    const messages =
-      session.id === args.activeSessionId ? args.activeMessages : session.messages;
-    const endIndex = session.id === args.activeSessionId ? activeCutoff : messages.length;
-    for (let index = 0; index < endIndex; index += 1) {
+    const isActive = session.id === args.activeSessionId;
+    const messages = isActive ? args.activeMessages : session.messages;
+    const endIndex = isActive ? activeCutoff : messages.length;
+    const startIndex = Math.max(0, endIndex - MAX_MESSAGES_PER_SESSION);
+    const sessionRecent: ConversationSource[] = [];
+    for (let index = startIndex; index < endIndex; index += 1) {
       const message = messages[index];
       if (!message?.text.trim()) continue;
-      sources.push({
-        key: `conversation-message:${session.id}:${index}`,
+      const storedIndex = isActive ? activeOffset + index : index;
+      const source: ConversationSource = {
+        key: `conversation-message:${session.id}:${storedIndex}`,
         sessionId: session.id,
-        title: session.id === args.activeSessionId ? 'Current conversation' : session.title,
+        title: isActive ? 'Current conversation' : session.title,
         updatedAt: session.updatedAt,
         role: message.role === 'user' ? 'user' : 'assistant',
-        messageIndex: index,
+        messageIndex: storedIndex,
         sourceKind: 'message',
         text: message.text.replace(/\s+/g, ' ').trim().slice(0, 1_200),
-      });
+      };
+      sources.push(source);
+      sessionRecent.push(source);
     }
+    // Keep a fair recent pool per conversation instead of letting the single
+    // most recently updated session fill the whole semantic candidate list.
+    recentBySession.push(...sessionRecent.slice(-RECENT_MESSAGES_PER_SESSION));
   }
 
   const lexicalCandidates = sources
-    .map((source) => ({ source, lexical: lexicalScore(queryTerms, source.text) }))
-    .filter((item) => item.lexical > 0)
-    .sort((a, b) => b.lexical - a.lexical || b.source.updatedAt - a.source.updatedAt)
-    .slice(0, 30)
-    .map((item) => item.source);
-  // Include a bounded recent-message pool as well as lexical matches. This
-  // lets vectors recover paraphrases that share no exact query terms.
-  const recentMessageSources = sources
-    .filter((source) => source.sourceKind === 'message')
-    .sort((a, b) => b.updatedAt - a.updatedAt || b.messageIndex - a.messageIndex)
-    .slice(0, 40);
-  const semanticSources = [
-    ...sources.filter((source) => source.sourceKind === 'summary'),
-    ...lexicalCandidates,
-    ...recentMessageSources,
-  ].filter((source, index, all) => all.findIndex((item) => item.key === source.key) === index)
-   .slice(0, 50);
+    .map((source) => ({ source, score: lexicalScore(lexicalQuery, source.text) }))
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score || b.source.updatedAt - a.source.updatedAt)
+    .slice(0, MAX_LEXICAL_CANDIDATES);
 
-  try {
-    const queryVector = args.queryVector === undefined
-      ? compressEmbedding(await embedSearchQuery(args.query, args.signal))
-      : args.queryVector;
-    if (!queryVector) throw new Error('Semantic query vector unavailable.');
+  const recentMessagePool = recentBySession
+    .sort((a, b) => b.updatedAt - a.updatedAt || b.messageIndex - a.messageIndex)
+    .slice(0, MAX_RECENT_SEMANTIC_POOL);
+
+  const semanticByKey = new Map<string, ConversationSource>();
+  for (const source of [
+    ...sessionSummaries.slice(0, MAX_SEMANTIC_SOURCES),
+    ...lexicalCandidates.map((item) => item.source),
+    ...recentMessagePool,
+  ]) {
+    if (semanticByKey.size >= MAX_SEMANTIC_SOURCES) break;
+    if (!semanticByKey.has(source.key)) semanticByKey.set(source.key, source);
+  }
+  const semanticSources = [...semanticByKey.values()];
+
+  // Lexical hits are always kept regardless of whether embeddings succeed.
+  const best = new Map<string, { source: ConversationSource; score: number }>();
+  for (const item of lexicalCandidates) {
+    best.set(item.source.key, { source: item.source, score: item.score });
+  }
+
+  let queryVector: number[] | null = args.queryVector ?? null;
+  if (args.queryVector === undefined) {
+    try {
+      queryVector = compressEmbedding(await embedSearchQuery(args.query, args.signal));
+    } catch (error) {
+      queryVector = null;
+      if (!args.signal?.aborted) {
+        recordIntelligenceIssue('Conversation search embedding', error);
+      }
+    }
+  }
+
+  if (queryVector && semanticSources.length > 0) {
     const vectors = await Promise.all(
-      semanticSources.map((source) => getCachedEmbedding(source.key, source.text)),
+      semanticSources.map((source) =>
+        getCachedEmbedding(source.key, source.text).catch(() => null),
+      ),
     );
     const missing = semanticSources
       .map((source, index) => ({ source, index }))
       .filter(({ index }) => !vectors[index]);
 
     if (missing.length > 0) {
-      const generated = await embedDocumentChunks(
-        missing.map(({ source }) => ({
-          title: source.sourceKind === 'summary' ? 'Conversation summary' : source.title,
-          text: source.text,
-        })),
-        args.signal,
-      );
-      const cacheEntries = missing.map(({ source }, index) => ({
-        key: source.key,
-        text: source.text,
-        vector: compressEmbedding(generated[index] ?? []),
-      }));
-      await setCachedEmbeddings(cacheEntries);
-      missing.forEach(({ index }, offset) => {
-        vectors[index] = cacheEntries[offset]?.vector ?? null;
-      });
+      try {
+        const generated = await embedDocumentChunks(
+          missing.map(({ source }) => ({
+            title: source.sourceKind === 'summary' ? 'Conversation summary' : source.title,
+            text: source.text,
+          })),
+          args.signal,
+        );
+        const cacheEntries = missing
+          .map(({ source }, index) => ({
+            key: source.key,
+            text: source.text,
+            vector: compressEmbedding(generated[index] ?? []),
+          }))
+          .filter((entry) => entry.vector.length > 0);
+        missing.forEach(({ index }, offset) => {
+          vectors[index] = cacheEntries[offset]?.vector ?? null;
+        });
+        if (cacheEntries.length > 0) {
+          await setCachedEmbeddings(cacheEntries).catch((error) => {
+            recordIntelligenceIssue('Conversation embedding cache write', error);
+          });
+        }
+      } catch (error) {
+        // Keep whatever cached vectors we already resolved; skip the rest.
+        if (!args.signal?.aborted) {
+          recordIntelligenceIssue('Conversation chunk embeddings', error);
+        }
+      }
     }
 
     semanticSources.forEach((source, index) => {
       const vector = vectors[index];
       if (!vector) return;
-      const semantic = cosineSimilarityCompressed(queryVector, vector);
-      const lexical = lexicalScore(queryTerms, source.text);
-      const score = semantic * 0.8 + lexical * 0.2;
-      if (score <= 0.2) return;
-      candidates.push({
-        sessionId: source.sessionId,
-        title: source.title,
-        role: source.role,
-        messageIndex: source.messageIndex,
-        sourceKind: source.sourceKind,
-        updatedAt: source.updatedAt,
-        text: source.text,
-        score,
-      });
-    });
-  } catch {
-    lexicalCandidates.forEach((source) => {
-      candidates.push({
-        sessionId: source.sessionId,
-        title: source.title,
-        role: source.role,
-        messageIndex: source.messageIndex,
-        sourceKind: source.sourceKind,
-        updatedAt: source.updatedAt,
-        text: source.text,
-        score: lexicalScore(queryTerms, source.text),
-      });
+      const semantic = cosineSimilarityCompressed(queryVector as number[], vector);
+      const lexical = lexicalScore(lexicalQuery, source.text);
+      if (lexical === 0 && semantic < MIN_SEMANTIC_ONLY_SCORE) return;
+      const score = combineHybridScore(semantic, lexical);
+      const existing = best.get(source.key);
+      if (!existing || score > existing.score) {
+        best.set(source.key, { source, score });
+      }
     });
   }
 
-  return candidates
+  return [...best.values()]
+    .map(({ source, score }) => toExcerpt(source, score))
     .sort((a, b) => b.score - a.score || b.updatedAt - a.updatedAt)
     .slice(0, args.limit ?? 4);
 }
