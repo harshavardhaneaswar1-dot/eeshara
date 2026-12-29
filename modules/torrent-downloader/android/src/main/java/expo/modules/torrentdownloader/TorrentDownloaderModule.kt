@@ -148,9 +148,10 @@ class TorrentDownloaderModule : Module() {
     tasks[id] = task
 
     try {
-      // Adds the magnet directly; metadata arrives asynchronously via
-      // METADATA_RECEIVED and the UI picks files with setFilePriorities.
-      sm.download(magnet, saveDir, torrent_flags_t())
+      // Let libtorrent fetch magnet metadata, then force-stop the torrent
+      // before it can enter the data-transfer state. The UI applies file
+      // priorities after the user presses Submit, and only then resumes it.
+      sm.download(magnet, saveDir, TorrentFlags.STOP_WHEN_READY)
     } catch (e: Throwable) {
       tasks.remove(id)
       throw CodedException("ADD_FAILED", e.message ?: "Could not start download", e)
