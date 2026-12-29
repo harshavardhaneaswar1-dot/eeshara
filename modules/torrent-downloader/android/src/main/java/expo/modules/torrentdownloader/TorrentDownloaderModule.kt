@@ -18,7 +18,6 @@ import org.libtorrent4j.SessionManager
 import org.libtorrent4j.Sha1Hash
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
-import org.libtorrent4j.swig.torrent_flags_t
 import org.libtorrent4j.alerts.AddTorrentAlert
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
@@ -172,9 +171,10 @@ class TorrentDownloaderModule : Module() {
     tasks[id] = task
 
     try {
-      // Adds the magnet directly; metadata arrives asynchronously via
-      // METADATA_RECEIVED and the UI picks files with setFilePriorities.
-      sm.download(magnet, saveDir, torrent_flags_t())
+      // Let libtorrent fetch magnet metadata, then force-stop the torrent
+      // before it can enter the data-transfer state. The UI applies file
+      // priorities after the user confirms the selection, then resumes it.
+      sm.download(magnet, saveDir, TorrentFlags.STOP_WHEN_READY)
     } catch (e: Throwable) {
       tasks.remove(id)
       throw CodedException("ADD_FAILED", e.message ?: "Could not start download", e)

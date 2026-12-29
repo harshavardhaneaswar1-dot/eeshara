@@ -15,6 +15,14 @@ An Expo (SDK 58) Android-first music and file app. Streams from two catalogues -
   <img src="docs/screenshots/charts.png" width="240" alt="Top charts screen" />
 </p>
 
+## Project highlights
+
+- Combined music catalogue search across JioSaavn and YouTube Music.
+- Playback queue, favourites, saved playlists and sleep timer.
+- Lyrics, document viewing and an AI assistant.
+- Local device storage for personal app data; no user-account backend.
+- Native Android module and documented CI / EAS update workflow.
+
 ## About this project
 
 This repository is an interview showcase for AI-assisted development. The goal
