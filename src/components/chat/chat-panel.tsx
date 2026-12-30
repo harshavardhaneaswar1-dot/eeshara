@@ -748,7 +748,7 @@ const stylesFactory = (c: ThemeColors) =>
     },
     emptyBody: {
       ...type.bodySm,
-      color: tc.textSecondary,
+      color: c.textSecondary,
       textAlign: 'center',
       maxWidth: 300,
     },
@@ -814,7 +814,7 @@ const stylesFactory = (c: ThemeColors) =>
     replyAuthor: {
       ...type.caption,
       fontFamily: fonts.bodySemiBold,
-      color: tc.textSecondary,
+      color: c.textSecondary,
       letterSpacing: 0.2,
     },
     userContent: { gap: spacing.xs },
@@ -826,7 +826,7 @@ const stylesFactory = (c: ThemeColors) =>
     gap: spacing.xs,
   },
   sourceListLabel: {
-    color: tc.textSecondary,
+    color: c.textSecondary,
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 0.8,
@@ -841,7 +841,7 @@ const stylesFactory = (c: ThemeColors) =>
     gap: 2,
   },
   sourceKind: {
-    color: tc.textSecondary,
+    color: c.textSecondary,
     fontSize: 9,
     fontWeight: '700',
     letterSpacing: 0.6,
@@ -874,7 +874,7 @@ const stylesFactory = (c: ThemeColors) =>
       backgroundColor: c.accentFaint,
       borderColor: c.accentLine,
     },
-    msgActionText: { ...type.caption, color: tc.textSecondary },
+    msgActionText: { ...type.caption, color: c.textSecondary },
     msgActionTextDone: { color: c.accent },
     msgImages: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
     msgImage: {
@@ -894,7 +894,7 @@ const stylesFactory = (c: ThemeColors) =>
       borderRadius: radius.md,
       backgroundColor: c.surface3,
     },
-    fileChipText: { ...type.bodySm, color: tc.textSecondary, flex: 1 },
+    fileChipText: { ...type.bodySm, color: c.textSecondary, flex: 1 },
     composerWrap: {
       backgroundColor: c.bg,
       paddingHorizontal: spacing.md,
