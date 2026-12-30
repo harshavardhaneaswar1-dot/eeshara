@@ -201,3 +201,12 @@ HOW THE AI UPDATES THIS PAGE
 - Reused the existing RAG document store and PDF ingestion; added OCR and office/text extraction.
 - Added indexed-document listing/removal and upload/embedding size reporting.
 - Preserved original files; no APK build requested.
+
+
+### 2026-12-30 - Eeshara AI retrieval architecture integration
+- Connected memory, conversation and document retrieval through a unified orchestrator.
+- Added request-scoped knowledge graph construction and compact query expansion.
+- Added retrieval evidence assessment and a single bounded second pass.
+- Added privacy-safe retrieval telemetry fields and regression coverage for graph expansion and evidence assessment.
+- Kept the existing RAG/document index and all source files intact.
+- APK build skipped as requested.

@@ -109,18 +109,9 @@ import {
 } from '@/intelligence/compression/context-budget';
 import { generateConversationSummary } from '@/intelligence/compression/summary-generator';
 import { optimizeContextParts } from '@/intelligence/optimization/context-optimizer';
-import { retrieveRelevantMemories } from '@/intelligence/memory/retriever';
 import { extractMemoryCandidates } from '@/intelligence/memory/memory-extractor';
-import {
-  formatConversationExcerpts,
-  retrieveConversationExcerpts,
-  type RetrievedConversationExcerpt,
-} from '@/intelligence/retrieval/conversation-retriever';
-import { loadIndexedDocuments, searchIndexedDocuments } from '@/intelligence/rag/document-store';
-import {
-  compressEmbedding,
-  embedSearchQuery,
-} from '@/intelligence/embeddings/gemini-embeddings';
+import { loadIndexedDocuments } from '@/intelligence/rag/document-store';
+import { orchestrateRetrieval, formatConversationExcerpts } from '@/intelligence/retrieval/orchestrator';
 import { recordIntelligenceIssue } from '@/intelligence/observability';
 import { recordIntelligenceMetric } from '@/intelligence/metrics';
 import {
@@ -1611,6 +1602,9 @@ export function AssistantTab() {
     let conversationCount = 0;
     let documentChunks = 0;
     let conversationRelevance: number | null = null;
+    let retrievalEvidenceStatus: 'supported' | 'partial' | 'insufficient' = 'insufficient';
+    let retrievalEvidenceCount = 0;
+    let retrievalSecondPassUsed = false;
     const requestToken = ++requestRef.current;
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -1630,75 +1624,19 @@ export function AssistantTab() {
       // loadChatSessions() is memoised, so the first message of a session
       // still sees every saved conversation for semantic retrieval.
       const sessionsForRetrieval = await loadChatSessions();
-      const hasOlderConversation =
-        history.length > 20 ||
-        sessionsForRetrieval.some(
-          (session) =>
-            session.id !== activeSessionId &&
-            (session.messages.length > 0 || Boolean(session.summary?.text)),
-        );
       const retrievalQuery = buildRetrievalQuery(lastUserText, history.slice(0, -1));
-      const hasQuery = lastUserText.length > 0;
-      const hasSemanticSources =
-        hasQuery &&
-        (memoryNotes.length > 0 || indexedDocuments.length > 0 || hasOlderConversation);
-      // One query embedding is shared by memory, conversation and document
-      // retrieval; if Gemini is unavailable, each retriever uses lexical search.
       const retrievalStartedAt = Date.now();
-      let queryVector: number[] | null = null;
-      if (hasSemanticSources) {
-        try {
-          queryVector = compressEmbedding(
-            await embedSearchQuery(retrievalQuery, controller.signal),
-          );
-        } catch (error) {
-          if (!controller.signal.aborted) {
-            recordIntelligenceIssue('Assistant query embedding', error);
-          }
-        }
-      }
-      // Memory, conversation and document retrieval are independent; run them
-      // together against the same AbortSignal instead of one after another.
-      const [memoryContext, conversationExcerpts, documentContext]: [
-        string,
-        RetrievedConversationExcerpt[],
-        string,
-      ] = hasQuery
-        ? await Promise.all([
-            retrieveRelevantMemories(
-              memoryNotes,
-              retrievalQuery,
-              5,
-              queryVector,
-              controller.signal,
-            ).catch((error) => {
-              recordIntelligenceIssue('Memory retrieval', error);
-              return '';
-            }),
-            retrieveConversationExcerpts({
-              query: retrievalQuery,
-              sessions: sessionsForRetrieval,
-              activeSessionId,
-              activeMessages: history,
-              activeMessageOffset: firstUser > 0 ? firstUser : 0,
-              limit: 4,
-              queryVector,
-              signal: controller.signal,
-            }).catch((error) => {
-              recordIntelligenceIssue('Conversation retrieval', error);
-              return [];
-            }),
-            searchIndexedDocuments(
-              retrievalQuery,
-              4,
-              queryVector,
-              controller.signal,
-            ).catch((error) => {
-              recordIntelligenceIssue('Document retrieval', error);
-              return '';
-            }),
-          ])
-        : ['', [], ''];
+      const retrievalResult = await orchestrateRetrieval({
+        query: retrievalQuery,
+        memoryNotes,
+        sessions: sessionsForRetrieval,
+        activeSessionId,
+        activeMessages: history,
+        activeMessageOffset: firstUser > 0 ? firstUser : 0,
+        hasDocumentSources: indexedDocuments.length > 0,
+        signal: controller.signal,
+      });
+      const { memoryContext, conversationExcerpts, documentContext } = retrievalResult;
       retrievalMs = Date.now() - retrievalStartedAt;
       const retrievedContext = formatConversationExcerpts(conversationExcerpts);
       memoryFacts = (memoryContext.match(/^- /gm) ?? []).length;
@@ -1860,6 +1798,9 @@ export function AssistantTab() {
         conversationExcerpts: conversationCount,
         documentChunks,
         conversationRelevance,
+        retrievalEvidenceStatus,
+        retrievalEvidenceCount,
+        retrievalSecondPassUsed,
         attachmentCount: prepared.length,
       });
       setMessages((previous) => [
@@ -1916,6 +1857,9 @@ export function AssistantTab() {
         conversationExcerpts: conversationCount,
         documentChunks,
         conversationRelevance,
+        retrievalEvidenceStatus,
+        retrievalEvidenceCount,
+        retrievalSecondPassUsed,
         attachmentCount: prepared.length,
         failureKind:
           error instanceof NoApiKeysError

@@ -18,6 +18,9 @@ export type IntelligenceMetricInput = {
   documentChunks: number;
   conversationRelevance: number | null;
   attachmentCount: number;
+  retrievalEvidenceStatus?: 'supported' | 'partial' | 'insufficient';
+  retrievalEvidenceCount?: number;
+  retrievalSecondPassUsed?: boolean;
   failureKind?: string;
 };
 
@@ -67,6 +70,12 @@ function normalizeMetric(value: unknown): IntelligenceMetric | null {
         ? Math.max(0, Math.min(1, item.conversationRelevance))
         : null,
     attachmentCount: finite(item.attachmentCount),
+    retrievalEvidenceStatus:
+      item.retrievalEvidenceStatus === 'supported' || item.retrievalEvidenceStatus === 'partial' || item.retrievalEvidenceStatus === 'insufficient'
+        ? item.retrievalEvidenceStatus
+        : undefined,
+    retrievalEvidenceCount: finite(item.retrievalEvidenceCount),
+    retrievalSecondPassUsed: item.retrievalSecondPassUsed === true,
     failureKind: typeof item.failureKind === 'string' ? item.failureKind.slice(0, 60) : undefined,
   };
 }

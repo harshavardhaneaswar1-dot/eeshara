@@ -97,6 +97,30 @@ async function main() {
   assert.match(followUpQuery, /User: Explain vector databases/);
   assert.match(followUpQuery, /Current user question: What about its limitations\?/);
 
+  const lexical = loadTsModule('src/intelligence/retrieval/lexical.ts');
+  const knowledgeGraph = loadTsModule('src/intelligence/retrieval/knowledge-graph.ts', {
+    '@/intelligence/retrieval/lexical': lexical,
+  });
+  const graph = knowledgeGraph.buildLightweightKnowledgeGraph([
+    'Vector databases connect embeddings with semantic retrieval and document search.',
+    'Vector retrieval uses embeddings to find related documents.',
+  ]);
+  assert.ok(graph.nodes.length > 0, 'knowledge graph should build bounded term nodes');
+  assert.ok(graph.edges.length > 0, 'knowledge graph should retain co-occurrence relationships');
+  const expandedGraphQuery = knowledgeGraph.expandQueryFromGraph('vector', graph, 3);
+  assert.notEqual(expandedGraphQuery, 'vector', 'graph should suggest terms linked to the query');
+  assert.ok(expandedGraphQuery.length <= 200, 'graph expansion should remain compact');
+
+  const evidenceVerifier = loadTsModule('src/intelligence/retrieval/evidence-verifier.ts', {
+    '@/intelligence/retrieval/lexical': lexical,
+  });
+  const supportedEvidence = evidenceVerifier.verifyRetrievalEvidence('vector database embeddings', [
+    { id: 'doc:1', kind: 'document', title: 'Vectors', text: 'Vector databases store embeddings for semantic retrieval.', score: 0 },
+  ]);
+  assert.equal(supportedEvidence.status, 'supported', 'matching evidence should pass retrieval support checks');
+  const emptyEvidence = evidenceVerifier.verifyRetrievalEvidence('unrelated query', []);
+  assert.equal(emptyEvidence.status, 'insufficient', 'empty evidence must never be marked supported');
+
   const knowledgeCalls = [];
   const knowledgeIssues = [];
   let failKnowledgeQueryEmbedding = false;

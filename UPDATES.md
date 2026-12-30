@@ -148,3 +148,13 @@ HOW THE AI UPDATES THIS PAGE
 - Reused the existing local RAG index and PDF pipeline; added image OCR and common spreadsheet, DOCX and text extraction.
 - Displayed original upload size and quantized embedding payload size; source files remain untouched.
 - APK build intentionally skipped.
+
+
+### 2026-12-30 - Introduce coordinated AI retrieval architecture
+- Added a retrieval orchestrator to coordinate existing memory, conversation and document retrieval.
+- Added a request-scoped lightweight co-occurrence knowledge graph for bounded query expansion.
+- Added retrieval evidence assessment with supported, partial and insufficient states.
+- Added one bounded graph-guided retry when first-pass evidence is weak; cancellation remains respected.
+- Added content-free telemetry for evidence status/count and second-pass usage.
+- Preserved the existing RAG index, embedding model and source storage.
+- APK build intentionally skipped.

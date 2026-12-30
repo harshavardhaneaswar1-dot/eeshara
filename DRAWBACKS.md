@@ -958,3 +958,42 @@ SUGGESTED FIX ORDER
 10. M1     Add the missing regression cases and a real recall@k fixture
            (this is the `evaluation/` package from the plan doc).
 
+
+
+================================================================================
+P. UNIFIED RETRIEVAL ARCHITECTURE — IMPLEMENTED INCREMENTALLY
+================================================================================
+
+[P1] [IMPLEMENTED] [HIGH] Retrieval execution was coordinated only inside the chat
+     component. Memory, conversation and document retrievers had no shared
+     orchestration result or common evidence model.
+
+     Fix: src/intelligence/retrieval/orchestrator.ts now coordinates the
+     existing retrievers, shares one query embedding on the first pass, and
+     returns a unified evidence collection and assessment.
+
+[P2] [IMPLEMENTED] [MEDIUM] Retrieval had no lightweight relationship layer
+     to suggest a narrowly related follow-up query when first-pass evidence
+     was weak.
+
+     Fix: knowledge-graph.ts builds a request-scoped, bounded co-occurrence
+     graph from retrieved passages. It stores no passage text and permits
+     only one short graph-guided retry.
+
+[P3] [IMPLEMENTED] [HIGH] Retrieved passages were not assessed as a combined
+     evidence set before context assembly.
+
+     Fix: evidence-verifier.ts measures query-to-passage support and returns
+     supported / partial / insufficient. This is a retrieval relevance check,
+     not a guarantee that a passage or answer is factually true.
+
+[P4] [IMPLEMENTED] [MEDIUM] Agentic retrieval had no explicit retry ceiling.
+
+     Fix: orchestrator allows at most one expanded retrieval pass, caps the
+     expansion and result counts, and respects the active AbortSignal.
+
+[P5] [IMPLEMENTED] [LOW] Retrieval architecture decisions were not visible
+     in numeric telemetry.
+
+     Fix: AI metrics now record evidence status, evidence count and whether
+     the bounded second pass ran. No prompt text or retrieved content is stored.
