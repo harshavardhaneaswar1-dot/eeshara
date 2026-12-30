@@ -18,6 +18,13 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Close remaining RAG regression coverage gaps
+- Added a reverse-completion document-index race test to prove concurrent embeddings merge instead of overwriting newer documents.
+- Added a deterministic semantic-ranking fixture (MRR@1), recent-session candidate fairness test and incomplete-PDF-marker test.
+- Added malformed chat-message recovery coverage so one invalid message does not discard a valid conversation.
+- Reconciled M1 with the regression contracts now exercised; live Gemini benchmark quality remains an explicit evaluation limitation.
+
+
 ### 2026-12-30 - Add reliable on-demand knowledge search and memoized Home sections
 - Extracted local knowledge search into a tested helper with query normalization, 1–6 result bounds, diagnostics on embedding failure, lexical fallback and AbortSignal handling.
 - Connected the assistant's search_knowledge tool to the helper and added regression tests for success, limit bounds, embedding failure, empty query and cancellation.

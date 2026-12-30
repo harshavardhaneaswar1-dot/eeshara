@@ -18,6 +18,11 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Expand RAG and storage regression coverage
+- Added tests for concurrent document indexing, fair retrieval across saved sessions, missing PDF page markers and recovery from malformed chat messages.
+- Added a deterministic semantic-ranking fixture; real-device and live-model relevance benchmarking remains separate.
+
+
 ### 2026-12-30 - Add reliable on-demand indexed knowledge search
 - The assistant can now search user-indexed documents again when the initial excerpts are insufficient.
 - Search requests normalize the query, cap result counts, report embedding errors, use lexical fallback and respect cancellation.

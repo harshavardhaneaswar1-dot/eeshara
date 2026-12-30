@@ -660,6 +660,15 @@ async function main() {
     ]),
     'renumbered batch page markers map back to original PDF pages',
   );
+  const incompleteMarkers = pdfModule.parseExtractedPdfPagesDetailed(
+    '--- PAGE 1 ---\\nOnly the first page is present.',
+    1,
+    3,
+  );
+  assert.equal(JSON.stringify(incompleteMarkers.coveredPages), '[1]');
+  assert.equal(JSON.stringify(incompleteMarkers.missingPages), '[2,3]',
+    'PDF parsing must expose every missing page marker in a multi-page batch');
+
   assert.equal(
     JSON.stringify(pdfModule.parseExtractedPdfPages('Plain text without markers', 4, 4)),
     JSON.stringify([{ locator: 'page 4', text: 'Plain text without markers' }]),
@@ -743,6 +752,32 @@ async function main() {
   assert.equal(semanticConversation.length, 1,
     'semantic conversation retrieval must find paraphrases without shared keywords');
   assert.match(semanticConversation[0].text, /Orchid flowers/);
+  const fairSessions = ['older-session', 'newer-session'].map((id, index) => ({
+    id,
+    title: id,
+    updatedAt: index === 0 ? 100 : 200,
+    messages: Array.from({ length: 50 }, (_, messageIndex) => ({
+      role: 'user',
+      text: 'Orchid context archived entry ' + messageIndex + ' contains useful notes.',
+    })),
+  }));
+  const fairConversationResults = await conversationRetriever.retrieveConversationExcerpts({
+    query: 'azure blossoms',
+    sessions: fairSessions,
+    activeSessionId: 'current-session',
+    activeMessages: [],
+    queryVector: docEmbeddings.compressEmbedding(makeVector(1)),
+    limit: 20,
+  });
+  const fairCounts = fairConversationResults.reduce((counts, excerpt) => {
+    counts[excerpt.sessionId] = (counts[excerpt.sessionId] ?? 0) + 1;
+    return counts;
+  }, {});
+  assert.equal(fairCounts['older-session'], 10,
+    'the recent semantic pool must retain candidates from older saved sessions');
+  assert.equal(fairCounts['newer-session'], 10,
+    'the newest saved session must not crowd every other session out of retrieval');
+
   const standaloneConversation = await conversationRetriever.retrieveConversationExcerpts({
     query: 'azure blossoms',
     sessions: [{ id: 'active', title: 'Garden chat', messages: oldMessages }],
@@ -819,6 +854,41 @@ async function main() {
   );
   assert.equal(lateAfterDelete.length, 0,
     'deleting a note must invalidate any older in-flight extraction');
+
+  const malformedChatStorage = makeStorage();
+  await malformedChatStorage.setItem('@music:chat-sessions-v1', JSON.stringify([{
+    id: 'recoverable-session',
+    title: 'Recoverable session',
+    updatedAt: 42,
+    messages: [
+      { role: 'user', text: 'Valid first message.' },
+      { role: 'invalid-role', text: 'This malformed message should be dropped.' },
+      {
+        role: 'bot',
+        text: 'Valid reply with malformed optional metadata.',
+        tools: [{ name: 'bad tool trace' }],
+        sources: [{ title: 'Missing URL' }],
+      },
+    ],
+  }]));
+  const malformedChatStore = loadTsModule(
+    'src/state/chat-sessions.ts',
+    {
+      '@react-native-async-storage/async-storage': malformedChatStorage,
+      '@/intelligence/embeddings/embedding-cache': {
+        removeCachedEmbeddingsByPrefix: async () => undefined,
+      },
+      '@/state/diagnostics': { recordDiagnostic: async () => undefined },
+    },
+  );
+  const recoveredSessions = await malformedChatStore.loadChatSessions();
+  assert.equal(recoveredSessions.length, 1,
+    'one malformed message must not discard its otherwise valid conversation');
+  assert.equal(recoveredSessions[0].messages.length, 2,
+    'invalid messages should be dropped while valid messages remain');
+  assert.equal(recoveredSessions[0].messages[1].text, 'Valid reply with malformed optional metadata.');
+  assert.equal(recoveredSessions[0].messages[1].tools, undefined);
+  assert.equal(recoveredSessions[0].messages[1].sources, undefined);
 
   const chatStorage = makeStorage();
   const evictedEmbeddingPrefixes = [];
@@ -907,6 +977,93 @@ async function main() {
   assert.match(summaryPrompt, /message 1 · USER/);
   assert.equal(summaryRequestOptions.disableTools, true);
   assert.equal(summaryRequestOptions.maxOutputTokens, 1200);
+
+  // Concurrent indexing must merge against the latest durable index after embeddings finish.
+  const raceStorage = makeStorage();
+  const pendingDocumentEmbeddings = [];
+  const raceEmbeddings = {
+    ...docEmbeddings,
+    embedDocumentChunks: async (chunks) => new Promise((resolve) => {
+      pendingDocumentEmbeddings.push(() => resolve(chunks.map(() => makeVector(1))));
+    }),
+  };
+  const raceDocumentStore = loadTsModule(
+    'src/intelligence/rag/document-store.ts',
+    {
+      '@react-native-async-storage/async-storage': raceStorage,
+      '@/intelligence/embeddings/gemini-embeddings': raceEmbeddings,
+      '@/intelligence/retrieval/lexical': lexical,
+      '@/intelligence/observability': observabilityStub,
+    },
+  );
+  const firstConcurrentIndex = raceDocumentStore.indexDocumentText({
+    name: 'First concurrent note',
+    sourceUri: 'file://concurrent-first.txt',
+    text: 'First concurrent document content.',
+  });
+  const secondConcurrentIndex = raceDocumentStore.indexDocumentText({
+    name: 'Second concurrent note',
+    sourceUri: 'file://concurrent-second.txt',
+    text: 'Second concurrent document content.',
+  });
+  for (let attempt = 0; attempt < 20 && pendingDocumentEmbeddings.length < 2; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  assert.equal(pendingDocumentEmbeddings.length, 2,
+    'both document embeddings should be in flight at the same time');
+  pendingDocumentEmbeddings[1]();
+  await secondConcurrentIndex;
+  pendingDocumentEmbeddings[0]();
+  await firstConcurrentIndex;
+  assert.equal(await raceDocumentStore.isDocumentIndexed('file://concurrent-first.txt'), true);
+  assert.equal(await raceDocumentStore.isDocumentIndexed('file://concurrent-second.txt'), true,
+    'an earlier embedding result must merge with the newer persisted document, not overwrite it');
+
+  // Deterministic semantic-ranking fixture: one synthetic query vector should rank its matching source first.
+  const evalStorage = makeStorage();
+  const evalEmbeddings = {
+    GEMINI_EMBEDDING_DIMENSIONS: 768,
+    GEMINI_EMBEDDING_MODEL: 'gemini-embedding-2',
+    compressEmbedding: (vector) => vector.map((value) => Math.round(value * 127)),
+    cosineSimilarityCompressed: embeddingModule.cosineSimilarityCompressed,
+    embedSearchQuery: async () => makeVector(0, 1),
+    embedDocumentChunks: async (chunks) =>
+      chunks.map((chunk) =>
+        chunk.text.toLowerCase().includes('deep sea') ? makeVector(0, 1) : makeVector(1, 0),
+      ),
+  };
+  const evaluationStore = loadTsModule(
+    'src/intelligence/rag/document-store.ts',
+    {
+      '@react-native-async-storage/async-storage': evalStorage,
+      '@/intelligence/embeddings/gemini-embeddings': evalEmbeddings,
+      '@/intelligence/retrieval/lexical': lexical,
+      '@/intelligence/observability': observabilityStub,
+    },
+  );
+  await evaluationStore.indexDocumentText({
+    name: 'Botany.pdf',
+    sourceUri: 'file://evaluation-botany.pdf',
+    text: 'Orchid petals and pollination in tropical forests.',
+  });
+  await evaluationStore.indexDocumentText({
+    name: 'Deep Sea.pdf',
+    sourceUri: 'file://evaluation-ocean.pdf',
+    text: 'Deep sea circulation moves nutrients through the ocean.',
+  });
+  await evaluationStore.indexDocumentText({
+    name: 'Geology.pdf',
+    sourceUri: 'file://evaluation-geology.pdf',
+    text: 'Granite formations cool slowly beneath mountain ranges.',
+  });
+  const evaluationResult = await evaluationStore.searchIndexedDocuments(
+    'pelagic circulation patterns',
+    3,
+  );
+  const expectedRank = evaluationResult.indexOf('Deep Sea.pdf');
+  const reciprocalRank = expectedRank >= 0 ? 1 / (expectedRank + 1) : 0;
+  assert.equal(reciprocalRank, 1,
+    'the deterministic semantic fixture should place its relevant source at rank 1 (MRR@1 = 1)');
 
   // Document store: whole-document eviction, per-document storage and management API.
   const evictionStorage = makeStorage();

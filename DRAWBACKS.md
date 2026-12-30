@@ -860,40 +860,22 @@ M. CORRECTION TO K1 (earlier in this file)
      (see M1) and K2/K3 (no runtime observability, no relevance metrics)
      still stand.
 
-[M1] [HIGH] What the regression suite does NOT cover — every one of these is
-     a bug documented above:
+[M1] [COMPLETED] [HIGH] Regression coverage now exercises retrieval contracts, storage races, corruption recovery and deterministic ranking.
+     File: scripts/test-ai-intelligence.cjs
 
-       A1  context-optimizer caps vs retrieval limits. The test at lines
-           109-118 asserts only that fitText CLIPS to 650/200/350/350. It
-           never feeds real retrieval output through it, so the ~70% data
-           loss is untested and looks like correct behaviour.
-       A2  buildFallbackHistory. Lines 101-103 call it with
-           reservedContextTokens = 1900 and assert `length === 20` and
-           `fallback[0] === fallbackInput[5]` — i.e. the test ASSERTS the
-           broken behaviour (older turns never added) as the spec. There is
-           no assertion anywhere that older turns ARE added.
-       B1  MAX_STORED_CHUNKS (500) truncation — never exercised.
-       B2  the embed-then-write lost-update race — never exercised.
-       C1  parseExtractedPdfPages with FEWER markers than pages in the
-           batch — never exercised (only happy-path, relative-renumbering,
-           no-marker and "[No readable text]" cases are covered).
-       E1/E2 phrase bonus and the stop-word list — never exercised.
-       F1  the recentMessageSources sort — never exercised.
-       H1  isSession() dropping a whole session on one bad message — never
-           exercised.
-       J1  loadMemory() failure followed by addMemory() overwriting storage —
-           never exercised.
-       D1  no assertion that a failed embedding is reported anywhere.
-
-     Also, the vector fixtures are degenerate: `embedDocumentChunks` is
-     mocked to return `makeVector(1)` for EVERY chunk and `embedSearchQuery`
-     returns the same vector (lines 221-225, 465-468), so cosine similarity
-     is 1 for everything. No test can distinguish good ranking from bad
-     ranking — there is no recall@k / MRR fixture at all, which is why
-     docs/AI_INTELLIGENCE_ENGINE.md:53's `evaluation/` package was never
-     needed to pass CI.
-
-     The suite is a good contract test. It is not a retrieval-quality test.
+     Coverage includes:
+       - A1/A2 context-part limits, citation-header preservation and older-turn fallback.
+       - B1 whole-document eviction and B2 reverse-completion concurrent indexing.
+       - C1 missing PDF page markers and C2 durable page checkpoint/resume.
+       - E1/E2 phrase matching, stop words and stemming.
+       - F1 per-session recent-source fairness.
+       - H1 malformed message recovery and J1 no writes after a failed memory read.
+       - D1 document embedding failures reaching the diagnostics callback.
+       - Local telemetry privacy, standalone retriever query embedding, indexed
+         knowledge search failures/cancellation, and PDF reset cleanup.
+     A deterministic synthetic semantic fixture checks MRR@1 = 1. This is a
+     ranking-contract test, not a substitute for evaluating live Gemini vectors
+     against a representative user-document benchmark.
 
 ================================================================================
 N. MORE FINDINGS FROM THE SECOND PASS

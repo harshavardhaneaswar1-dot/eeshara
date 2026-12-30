@@ -53,6 +53,14 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Expand RAG and storage regression coverage",
+      "points": [
+        "Added tests for concurrent document indexing, fair retrieval across saved sessions, missing PDF markers and malformed chat recovery.",
+        "Added a deterministic semantic-ranking fixture; live-model relevance benchmarking remains separate."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Add reliable on-demand indexed knowledge search",
       "points": [
         "The assistant can search user-indexed documents again when the initial excerpts are insufficient.",
@@ -231,6 +239,16 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Close remaining RAG regression coverage gaps",
+      "commit": null,
+      "points": [
+        "Added a reverse-completion document-index race test and a deterministic semantic-ranking fixture.",
+        "Added recent-session fairness, missing PDF marker and malformed chat recovery tests.",
+        "Reconciled M1 with the regression contracts now exercised; live Gemini benchmark quality remains open as a separate evaluation task."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Add reliable on-demand knowledge search and memoized Home sections",
@@ -1346,9 +1364,9 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "M. CORRECTION TO K1 (earlier in this file)",
       "severity": "HIGH",
-      "status": "open",
-      "title": "What the regression suite does NOT cover — every one of these is a bug documented above:",
-      "details": "A1  context-optimizer caps vs retrieval limits. The test at lines\n           109-118 asserts only that fitText CLIPS to 650/200/350/350. It\n           never feeds real retrieval output through it, so the ~70% data\n           loss is untested and looks like correct behaviour.\n       A2  buildFallbackHistory. Lines 101-103 call it with\n           reservedContextTokens = 1900 and assert `length === 20` and\n           `fallback[0] === fallbackInput[5]` — i.e. the test ASSERTS the\n           broken behaviour (older turns never added) as the spec. There is\n           no assertion anywhere that older turns ARE added.\n       B1  MAX_STORED_CHUNKS (500) truncation — never exercised.\n       B2  the embed-then-write lost-update race — never exercised.\n       C1  parseExtractedPdfPages with FEWER markers than pages in the\n           batch — never exercised (only happy-path, relative-renumbering,\n           no-marker and \"[No readable text]\" cases are covered).\n       E1/E2 phrase bonus and the stop-word list — never exercised.\n       F1  the recentMessageSources sort — never exercised.\n       H1  isSession() dropping a whole session on one bad message — never\n           exercised.\n       J1  loadMemory() failure followed by addMemory() overwriting storage —\n           never exercised.\n       D1  no assertion that a failed embedding is reported anywhere.\n\n     Also, the vector fixtures are degenerate: `embedDocumentChunks` is\n     mocked to return `makeVector(1)` for EVERY chunk and `embedSearchQuery`\n     returns the same vector (lines 221-225, 465-468), so cosine similarity\n     is 1 for everything. No test can distinguish good ranking from bad\n     ranking — there is no recall@k / MRR fixture at all, which is why\n     docs/AI_INTELLIGENCE_ENGINE.md:53's `evaluation/` package was never\n     needed to pass CI.\n\n     The suite is a good contract test. It is not a retrieval-quality test."
+      "status": "completed",
+      "title": "Regression coverage exercises RAG contracts, storage races, malformed data recovery and deterministic semantic ranking.",
+      "details": "The suite now covers retrieval context, fallback history, whole-document eviction, reverse-completion index races, PDF missing markers and resume, lexical relevance, per-session retrieval fairness, malformed chats, failed memory reads, embedding diagnostics and local metrics. A synthetic MRR@1 fixture is included; representative live Gemini relevance benchmarking remains a separate evaluation limitation."
     },
     {
       "id": "N1",
