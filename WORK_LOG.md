@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Add reliable on-demand knowledge search and memoized Home sections
+- Extracted local knowledge search into a tested helper with query normalization, 1–6 result bounds, diagnostics on embedding failure, lexical fallback and AbortSignal handling.
+- Connected the assistant's search_knowledge tool to the helper and added regression tests for success, limit bounds, embedding failure, empty query and cancellation.
+- Verified Home section construction uses useMemo and its FlatList render callback uses useCallback; corrected its literal newline source typo.
+
+
 ### 2026-12-30 - Report document indexing embedding failures
 - Document chunk embedding failures and incomplete vector batches now create intelligence diagnostics before the indexing error is returned.
 - Cancellation remains silent, and a failed re-index still preserves the existing document.

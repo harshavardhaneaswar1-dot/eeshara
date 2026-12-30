@@ -53,6 +53,15 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Add reliable on-demand indexed knowledge search",
+      "points": [
+        "The assistant can search user-indexed documents again when the initial excerpts are insufficient.",
+        "Search requests normalize the query, cap result counts, report embedding errors, use lexical fallback and respect cancellation.",
+        "Home section construction and its list renderer are memoized."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Report document indexing embedding failures",
       "points": [
         "Document chunk embedding failures now appear in Eeshara Nurse diagnostics.",
@@ -222,6 +231,16 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Add reliable on-demand knowledge search and memoized Home sections",
+      "commit": null,
+      "points": [
+        "Added a tested local knowledge-search helper with query normalization, bounded results, diagnostics, lexical fallback and cancellation.",
+        "Connected the assistant search_knowledge tool and added regression tests for success and failure paths.",
+        "Verified Home section useMemo and FlatList render callback useCallback; corrected the literal newline source typo."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Report document indexing embedding failures",
@@ -895,8 +914,8 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "D. PERFORMANCE",
       "severity": "MEDIUM",
-      "status": "open",
-      "title": "Home rebuilds all section elements on every render.",
+      "status": "completed",
+      "title": "Home section elements and the FlatList renderer are memoized.",
       "details": "sections is built inline each render with new objects and new ReactNode\ncontent, and renderItem is new. FlatList sees a new data array, so every\nmounted shelf re-renders whenever Home re-renders.\nFile: src/components/home/home-tab.tsx."
     },
     {
@@ -1264,9 +1283,9 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "L. ASSISTANT ORCHESTRATION (assistant-tab.tsx runChatRequest)",
       "severity": "LOW",
-      "status": "open",
-      "title": "Document results are computed at line 1564 but only ever reach the model through `appContext()` as one truncated user-message string.",
-      "details": "The model has no tool to re-query the knowledge base, so if the first\n     1400-char window (A1) misses the relevant chunk, the answer is wrong\n     and there is no second chance within the turn."
+      "status": "completed",
+      "title": "Assistant can re-query user-indexed documents with a focused query and bounded result count.",
+      "details": "search_knowledge searches local indexed documents only, returns page-labelled evidence, records embedding failures, falls back lexically and respects cancellation. Regression tests cover the helper."
     },
     {
       "id": "34",

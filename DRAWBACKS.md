@@ -394,7 +394,7 @@ File: src/components/library/library-tab.tsx.
 
 [LOW] [COMPLETED] 22. Queue grip supports tap-to-move, long-press drag and explicit screen-reader move actions.
 
-[MEDIUM] 23. Home rebuilds all section elements on every render.
+[MEDIUM] [COMPLETED] 23. Home rebuilds all section elements on every render.
 sections is built inline each render with new objects and new ReactNode
 content, and renderItem is new. FlatList sees a new data array, so every
 mounted shelf re-renders whenever Home re-renders.
@@ -782,11 +782,16 @@ L. ASSISTANT ORCHESTRATION (assistant-tab.tsx runChatRequest)
      wasted embedding call, after which searchIndexedDocuments('') and
      retrieveConversationExcerpts('') both return '' immediately.
 
-[L4] [LOW] Document results are computed at line 1564 but only ever reach
-     the model through `appContext()` as one truncated user-message string.
-     The model has no tool to re-query the knowledge base, so if the first
-     1400-char window (A1) misses the relevant chunk, the answer is wrong
-     and there is no second chance within the turn.
+[L4] [COMPLETED] [LOW] The assistant can re-query user-indexed documents with a focused query and bounded result count.
+     Files: src/api/chat-ai.ts, src/components/assistant/assistant-tab.tsx,
+            src/intelligence/rag/search-tool.ts
+
+     search_knowledge is available to the model when the initial excerpts do
+     not answer the question. It searches only local, user-indexed documents,
+     returns page/document-labelled evidence, limits results to 1–6, records
+     embedding failures, falls back to lexical retrieval, and respects request
+     cancellation. Regression tests cover normalization, limits, failure
+     visibility, lexical fallback, empty queries and cancellation.
 
 ================================================================================
 TOP 10 BY IMPACT

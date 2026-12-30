@@ -97,6 +97,55 @@ async function main() {
   assert.match(followUpQuery, /User: Explain vector databases/);
   assert.match(followUpQuery, /Current user question: What about its limitations\?/);
 
+  const knowledgeCalls = [];
+  const knowledgeIssues = [];
+  let failKnowledgeQueryEmbedding = false;
+  const knowledgeSearch = loadTsModule(
+    'src/intelligence/rag/search-tool.ts',
+    {
+      '@/intelligence/embeddings/gemini-embeddings': {
+        compressEmbedding: (vector) => vector.map((value) => Math.round(value * 10)),
+        embedSearchQuery: async (query) => {
+          if (failKnowledgeQueryEmbedding) throw new Error('simulated embedding quota failure');
+          return [0.1, 0.2, 0.3];
+        },
+      },
+      '@/intelligence/observability': {
+        recordIntelligenceIssue: (source, error) => knowledgeIssues.push({ source, error }),
+      },
+      '@/intelligence/rag/document-store': {
+        searchIndexedDocuments: async (query, limit, vector, signal) => {
+          knowledgeCalls.push({ query, limit, vector, signal });
+          return 'Indexed excerpt from Biology.pdf · page 3';
+        },
+      },
+    },
+  );
+  const knowledgeResult = await knowledgeSearch.searchIndexedKnowledge('  plant   cell structures  ', 99);
+  assert.match(knowledgeResult, /Biology\.pdf/);
+  assert.equal(knowledgeCalls[0].query, 'plant cell structures');
+  assert.equal(knowledgeCalls[0].limit, 6, 'knowledge search limits must be capped');
+  assert.deepEqual(Array.from(knowledgeCalls[0].vector), [1, 2, 3]);
+  failKnowledgeQueryEmbedding = true;
+  const lexicalKnowledgeResult = await knowledgeSearch.searchIndexedKnowledge('plant cells', 0);
+  assert.match(lexicalKnowledgeResult, /Biology\.pdf/);
+  assert.equal(knowledgeCalls[1].limit, 1, 'knowledge search limits must have a minimum of one');
+  assert.equal(knowledgeCalls[1].vector, null,
+    'embedding failures should fall back to lexical document search');
+  assert.equal(knowledgeIssues[0].source, 'Indexed knowledge query embedding');
+  const callsBeforeEmptyKnowledgeQuery = knowledgeCalls.length;
+  assert.equal(await knowledgeSearch.searchIndexedKnowledge('   '), '');
+  assert.equal(knowledgeCalls.length, callsBeforeEmptyKnowledgeQuery,
+    'an empty knowledge query should not reach the index');
+  const cancelledKnowledge = new AbortController();
+  cancelledKnowledge.abort();
+  await assert.rejects(
+    knowledgeSearch.searchIndexedKnowledge('plant cells', 4, cancelledKnowledge.signal),
+    /cancelled/i,
+  );
+  assert.equal(knowledgeCalls.length, callsBeforeEmptyKnowledgeQuery,
+    'cancelled knowledge searches must not fall back to lexical search');
+
   const metricsStorage = makeStorage();
   const aiMetrics = loadTsModule(
     'src/intelligence/metrics.ts',

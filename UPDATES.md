@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Add reliable on-demand indexed knowledge search
+- The assistant can now search user-indexed documents again when the initial excerpts are insufficient.
+- Search requests normalize the query, cap result counts, report embedding errors, use lexical fallback and respect cancellation.
+- Home section construction and its list renderer are memoized to reduce unnecessary work during unrelated updates.
+
+
 ### 2026-12-30 - Report document indexing embedding failures
 - Document chunk embedding failures now appear in Eeshara Nurse diagnostics instead of failing without an intelligence-layer record.
 - Cancellation is not reported as an error; failed indexing still preserves the existing document.

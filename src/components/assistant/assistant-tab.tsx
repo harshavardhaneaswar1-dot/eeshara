@@ -123,6 +123,7 @@ import {
 } from '@/intelligence/embeddings/gemini-embeddings';
 import { recordIntelligenceIssue } from '@/intelligence/observability';
 import { recordIntelligenceMetric } from '@/intelligence/metrics';
+import { searchIndexedKnowledge } from '@/intelligence/rag/search-tool';
 import { buildRetrievalQuery } from '@/intelligence/retrieval/query-context';
 
 type ChatMessage = ChatSessionMessage & {
@@ -1814,10 +1815,8 @@ export function AssistantTab() {
         mergePlaylists: mergePlaylistsFromChat,
         renameChat: renameChatFromHost,
         setSleepTimer: setSleepTimerFromChat,
-        searchKnowledge: async (query, limit) => {
-          const vector = await embedSearchQuery(query, controller.signal).catch(() => null);
-          return searchIndexedDocuments(query, limit, vector, controller.signal);
-        },
+        searchKnowledge: (query, limit) =>
+          searchIndexedKnowledge(query, limit, controller.signal),
         attachments: prepared,
         signal: controller.signal,
         onToolStatus: (status) => {
