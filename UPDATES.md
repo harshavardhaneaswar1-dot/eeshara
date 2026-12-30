@@ -18,6 +18,10 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - GitHub validation on master
+- Typecheck, lint and AI regression checks now run on relevant pushes to master.
+- Search suggestion layout issue is recorded as completed in Activity.
+
 ### 2026-12-30 - Search suggestions layout repair
 - Recent searches no longer create a second scroll area while suggestions are visible.
 - Verified player and Home fixes are now marked complete in the Activity checklist.

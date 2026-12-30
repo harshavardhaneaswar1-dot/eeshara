@@ -53,6 +53,14 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "GitHub validation on master",
+      "points": [
+        "Typecheck, lint and AI regression checks now run on relevant pushes to master.",
+        "Search suggestion layout issue is recorded as completed in Activity."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Search suggestions layout repair",
       "points": [
         "Recent searches no longer create a second scroll area while suggestions are visible.",
@@ -107,6 +115,16 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Enable master validation and finish Search finding",
+      "commit": null,
+      "points": [
+        "Area: Search / Settings / Activity / CI",
+        "Enabled the existing no-APK validation workflow on relevant master pushes.",
+        "Marked the Search stacked-scroll finding complete after the rendering guard was added."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Search layout and verified checklist cleanup",
@@ -440,7 +458,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "A. REAL BUGS AND BROKEN BEHAVIOR",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Search shows two scroll areas at the same time.",
       "details": "While the user types, the suggestion list (ScrollView capped at 180px)\nrenders above the recent-searches FlatList, or above old results.\nFiles: src/components/search/search-tab.tsx (suggestList, renderResults)."
     },

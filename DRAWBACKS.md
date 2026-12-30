@@ -323,7 +323,7 @@ youtube.com/watch?v=local-... links.
 Files: src/app/(tabs)/downloads.tsx; src/components/assistant/assistant-tab.tsx
 (toChatTrack, trackLink).
 
-[MEDIUM] 5. Search shows two scroll areas at the same time.
+[MEDIUM] [COMPLETED] 5. Search shows two scroll areas at the same time.
 While the user types, the suggestion list (ScrollView capped at 180px)
 renders above the recent-searches FlatList, or above old results.
 Files: src/components/search/search-tab.tsx (suggestList, renderResults).

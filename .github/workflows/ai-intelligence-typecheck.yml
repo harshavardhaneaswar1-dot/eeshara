@@ -1,6 +1,14 @@
 name: AI Intelligence Typecheck
 
 on:
+  push:
+    branches: [master]
+    paths:
+      - 'src/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/ai-intelligence-typecheck.yml'
   pull_request:
     branches: [master]
   workflow_dispatch:

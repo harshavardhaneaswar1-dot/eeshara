@@ -18,6 +18,11 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Enable master validation and finish Search finding
+- Area: Search / Settings / Activity / CI
+- Enabled the existing no-APK validation workflow on relevant master pushes.
+- Marked the Search stacked-scroll finding complete after the rendering guard was added.
+
 ### 2026-12-30 - Search layout and verified checklist cleanup
 - Area: Search, Player, Home, Settings / Activity
 - Hid the recent-search list while live suggestions are shown, removing stacked scroll areas.
