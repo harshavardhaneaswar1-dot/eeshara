@@ -18,6 +18,10 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Normalize PDF checkpoint assertions across VM contexts
+- Converted checkpoint arrays into host-runtime values before comparing them in the regression test.
+
+
 ### 2026-12-30 - Remove stale PDF index function tail
 - Removed the obsolete duplicate indexPdfDocument tail left behind during checkpoint-resume integration.
 

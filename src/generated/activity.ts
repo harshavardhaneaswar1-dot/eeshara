@@ -215,6 +215,14 @@ export const ACTIVITY_DATA: {
   "workLog": [
     {
       "date": "2026-12-30",
+      "title": "Normalize PDF checkpoint assertions across VM contexts",
+      "commit": null,
+      "points": [
+        "Converted checkpoint arrays into host-runtime values before comparing them in the regression test."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Remove stale PDF index function tail",
       "commit": null,
       "points": [

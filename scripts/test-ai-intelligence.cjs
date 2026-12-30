@@ -1128,8 +1128,11 @@ async function main() {
     /simulated page four failure/,
   );
   const progressBeforeRetry = [...resumeState.values()][0];
-  assert.deepEqual(progressBeforeRetry.coveredPages.sort((a, b) => a - b), [1, 2, 3],
-    'completed PDF pages should be checkpointed before a later page fails');
+  assert.equal(
+    Array.from(progressBeforeRetry.coveredPages).sort((a, b) => a - b).join(','),
+    '1,2,3',
+    'completed PDF pages should be checkpointed before a later page fails',
+  );
   const callsBeforeRetry = resumeCalls.length;
   const resumed = await resumeModule.indexPdfDocument({
     name: 'Resume.pdf',
