@@ -207,7 +207,7 @@ function BubbleImpl({
                 <SymbolView
                   name={{ ios: 'doc.fill', android: 'description', web: 'description' }}
                   size={14}
-                  tintColor={c.textSecondary}
+                  tintColor={tc.textSecondary}
                 />
                 <Text numberOfLines={1} style={styles.fileChipText}>
                   {file.name}
@@ -303,7 +303,7 @@ function BubbleImpl({
                           : { ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' }
                       }
                       size={14}
-                      tintColor={copied ? tc.accent : c.textSecondary}
+                      tintColor={copied ? tc.accent : tc.textSecondary}
                     />
                     <Text style={[styles.msgActionText, copied && styles.msgActionTextDone]}>
                       {copied ? 'Copied' : 'Copy'}
@@ -321,7 +321,7 @@ function BubbleImpl({
                     <SymbolView
                       name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }}
                       size={14}
-                      tintColor={c.textSecondary}
+                      tintColor={tc.textSecondary}
                     />
                     <Text style={styles.msgActionText}>Retry</Text>
                   </PressableScale>
@@ -619,7 +619,7 @@ export function ChatPanel({
               <SymbolView
                 name={{ ios: 'plus', android: 'add', web: 'add' }}
                 size={20}
-                tintColor={c.textSecondary}
+                tintColor={tc.textSecondary}
               />
             </PressableScale>
           ) : null}
@@ -627,7 +627,7 @@ export function ChatPanel({
             value={draft}
             onChangeText={updateDraft}
             placeholder={placeholder}
-            placeholderTextColor={c.textSecondary}
+            placeholderTextColor={tc.textSecondary}
             style={styles.input}
             multiline
             enterKeyHint="enter"
@@ -664,7 +664,7 @@ export function ChatPanel({
                   <SymbolView
                     name={{ ios: micActive ? 'stop.fill' : 'mic.fill', android: micActive ? 'stop' : 'mic', web: micActive ? 'stop' : 'mic' }}
                     size={18}
-                    tintColor={micActive ? tc.onAccent : c.textSecondary}
+                    tintColor={micActive ? tc.onAccent : tc.textSecondary}
                   />
                 </PressableScale>
               ) : null}
@@ -748,7 +748,7 @@ const stylesFactory = (c: ThemeColors) =>
     },
     emptyBody: {
       ...type.bodySm,
-      color: c.textSecondary,
+      color: tc.textSecondary,
       textAlign: 'center',
       maxWidth: 300,
     },
@@ -814,7 +814,7 @@ const stylesFactory = (c: ThemeColors) =>
     replyAuthor: {
       ...type.caption,
       fontFamily: fonts.bodySemiBold,
-      color: c.textSecondary,
+      color: tc.textSecondary,
       letterSpacing: 0.2,
     },
     userContent: { gap: spacing.xs },
@@ -826,7 +826,7 @@ const stylesFactory = (c: ThemeColors) =>
     gap: spacing.xs,
   },
   sourceListLabel: {
-    color: c.textSecondary,
+    color: tc.textSecondary,
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 0.8,
@@ -841,7 +841,7 @@ const stylesFactory = (c: ThemeColors) =>
     gap: 2,
   },
   sourceKind: {
-    color: c.textSecondary,
+    color: tc.textSecondary,
     fontSize: 9,
     fontWeight: '700',
     letterSpacing: 0.6,
@@ -874,7 +874,7 @@ const stylesFactory = (c: ThemeColors) =>
       backgroundColor: c.accentFaint,
       borderColor: c.accentLine,
     },
-    msgActionText: { ...type.caption, color: c.textSecondary },
+    msgActionText: { ...type.caption, color: tc.textSecondary },
     msgActionTextDone: { color: c.accent },
     msgImages: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
     msgImage: {
@@ -894,7 +894,7 @@ const stylesFactory = (c: ThemeColors) =>
       borderRadius: radius.md,
       backgroundColor: c.surface3,
     },
-    fileChipText: { ...type.bodySm, color: c.textSecondary, flex: 1 },
+    fileChipText: { ...type.bodySm, color: tc.textSecondary, flex: 1 },
     composerWrap: {
       backgroundColor: c.bg,
       paddingHorizontal: spacing.md,
