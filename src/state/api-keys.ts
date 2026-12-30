@@ -146,22 +146,49 @@ export async function getBackupKeys(id: ProviderId): Promise<(string | null)[]> 
 // that already failed.
 let slotWrite: Promise<void> = Promise.resolve();
 
+const KEY_RING_CACHE_TTL_MS = 30_000;
+const keyRingCache = new Map<ProviderId, { value: KeyRing; expiresAt: number; revision: number }>();
+const keyRingLoads = new Map<ProviderId, { revision: number; promise: Promise<KeyRing> }>();
+const keyRingRevisions = new Map<ProviderId, number>();
+
+function invalidateKeyRing(id: ProviderId): void {
+  keyRingRevisions.set(id, (keyRingRevisions.get(id) ?? 0) + 1);
+  keyRingCache.delete(id);
+}
+
 /** A provider's full key ring, primary first, plus the slot to start from. */
 export async function getKeyRing(id: ProviderId): Promise<KeyRing> {
-  // Wait for a pending cursor write so this request starts from the latest slot.
   await slotWrite.catch(() => undefined);
-  const [primary, backups, rawSlot] = await Promise.all([
-    getApiKey(id),
-    getBackupKeys(id),
-    SecureStore.getItemAsync(slotStorageKey(id)).catch(() => null),
-  ]);
-  const parsed = Number(rawSlot);
-  const activeSlot =
-    Number.isInteger(parsed) && parsed >= 1 && parsed <= KEY_SLOTS ? parsed : 1;
-  return {
-    keys: [primary, ...backups].slice(0, KEY_SLOTS),
-    activeSlot,
-  };
+  const revision = keyRingRevisions.get(id) ?? 0;
+  const cached = keyRingCache.get(id);
+  if (cached && cached.revision === revision && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+  const pending = keyRingLoads.get(id);
+  if (pending?.revision === revision) return pending.promise;
+
+  const promise = (async () => {
+    const [primary, backups, rawSlot] = await Promise.all([
+      getApiKey(id),
+      getBackupKeys(id),
+      SecureStore.getItemAsync(slotStorageKey(id)).catch(() => null),
+    ]);
+    const parsed = Number(rawSlot);
+    const value: KeyRing = {
+      keys: [primary, ...backups].slice(0, KEY_SLOTS),
+      activeSlot: Number.isInteger(parsed) && parsed >= 1 && parsed <= KEY_SLOTS ? parsed : 1,
+    };
+    if ((keyRingRevisions.get(id) ?? 0) === revision) {
+      keyRingCache.set(id, { value, revision, expiresAt: Date.now() + KEY_RING_CACHE_TTL_MS });
+    }
+    return value;
+  })();
+  keyRingLoads.set(id, { revision, promise });
+  try {
+    return await promise;
+  } finally {
+    if (keyRingLoads.get(id)?.promise === promise) keyRingLoads.delete(id);
+  }
 }
 
 // Backup edits debounce independently, so serialize the read-modify-write or
@@ -185,7 +212,10 @@ async function writeBackupKey(id: ProviderId, slot: number, key: string): Promis
  */
 export function saveBackupKey(id: ProviderId, slot: number, key: string): Promise<void> {
   if (slot < 2 || slot > KEY_SLOTS) return Promise.resolve();
-  const task = backupWrite.then(() => writeBackupKey(id, slot, key));
+  const task = backupWrite.then(async () => {
+    await writeBackupKey(id, slot, key);
+    invalidateKeyRing(id);
+  });
   backupWrite = task.catch(() => undefined);
   return task;
 }
@@ -193,6 +223,7 @@ export function saveBackupKey(id: ProviderId, slot: number, key: string): Promis
 /** Remembers the slot the next request for this provider should start from. */
 export function saveActiveSlot(id: ProviderId, slot: number): Promise<void> {
   const clamped = Math.min(KEY_SLOTS, Math.max(1, Math.round(slot)));
+  invalidateKeyRing(id);
   const task = slotWrite.then(() =>
     SecureStore.setItemAsync(slotStorageKey(id), String(clamped)),
   );
@@ -208,9 +239,11 @@ export async function saveApiKey(id: ProviderId, key: string): Promise<void> {
   const trimmed = key.trim();
   if (!trimmed) {
     await SecureStore.deleteItemAsync(storageKey(id));
+    invalidateKeyRing(id);
     return;
   }
   await SecureStore.setItemAsync(storageKey(id), trimmed);
+  invalidateKeyRing(id);
 }
 
 /**
@@ -269,4 +302,5 @@ export async function clearApiKeys(): Promise<void> {
       SecureStore.deleteItemAsync(key).catch(() => undefined),
     ),
   ]);
+  for (const provider of PROVIDERS) invalidateKeyRing(provider.id);
 }

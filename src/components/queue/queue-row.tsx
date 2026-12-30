@@ -81,6 +81,12 @@ function QueueRowImpl({
   const canMoveUp = displayIndex > 1;
   const canMoveDown = displayIndex < total;
   const drag = useReorderableDrag();
+  const handleGripPress = useCallback(() => {
+    const target = canMoveUp ? position - 1 : canMoveDown ? position + 1 : position;
+    if (target === position) return;
+    haptics.light();
+    onMove(position, target);
+  }, [canMoveDown, canMoveUp, onMove, position]);
   // Plain boolean from the reorderable cell. The library already scales the
   // dragged cell; this drives the row's own card treatment (accent border,
   // lifted shadow, highlighted grip) so "picked up" reads before first move.
@@ -195,6 +201,7 @@ function QueueRowImpl({
 
   const grip = (
     <Pressable
+      onPress={handleGripPress}
       onLongPress={() => {
         haptics.medium();
         drag();
@@ -202,8 +209,13 @@ function QueueRowImpl({
       delayLongPress={500}
       style={[styles.grip, isDragging && styles.gripDragging]}
       accessibilityRole="button"
-      accessibilityLabel={`Reorder ${track.title}`}
-      accessibilityHint="Long press and drag to reorder this song">
+      accessibilityLabel={`Move ${track.title} ${canMoveUp ? 'up' : 'down'} one position`}
+      accessibilityHint="Tap to move one position toward the top; long press and drag to choose a position."
+      accessibilityActions={[
+        ...(canMoveUp ? [{ name: 'moveUp', label: 'Move up' }] : []),
+        ...(canMoveDown ? [{ name: 'moveDown', label: 'Move down' }] : []),
+      ]}
+      onAccessibilityAction={handleAccessibilityAction}>
       <SymbolView
         name={{ ios: 'line.3.horizontal', android: 'drag_handle', web: 'drag_handle' }}
         size={18}

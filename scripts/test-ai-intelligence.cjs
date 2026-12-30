@@ -256,6 +256,39 @@ async function main() {
   assert.equal(await delayedCache.getCachedEmbedding('memory:old', 'old fact'), null,
     'a cache read already in flight must not resurrect vectors after reset');
 
+  const secureValues = new Map();
+  let secureReads = 0;
+  const secureStoreMock = {
+    getItemAsync: async (key) => {
+      secureReads += 1;
+      return secureValues.get(key) ?? null;
+    },
+    setItemAsync: async (key, value) => { secureValues.set(key, value); },
+    deleteItemAsync: async (key) => { secureValues.delete(key); },
+  };
+  const apiKeys = loadTsModule('src/state/api-keys.ts', {
+    'expo-secure-store': secureStoreMock,
+  });
+  await apiKeys.saveApiKey('gemini', 'primary-key');
+  await apiKeys.saveBackupKey('gemini', 2, 'backup-key');
+  const beforeKeyRing = secureReads;
+  const [ringA, ringB] = await Promise.all([
+    apiKeys.getKeyRing('gemini'),
+    apiKeys.getKeyRing('gemini'),
+  ]);
+  assert.deepEqual(ringA, ringB);
+  assert.equal(secureReads - beforeKeyRing, 3,
+    'concurrent key-ring reads should share the same three SecureStore reads');
+  const cachedKeyReads = secureReads;
+  await apiKeys.getKeyRing('gemini');
+  assert.equal(secureReads, cachedKeyReads, 'a warm key ring should not reread SecureStore');
+  await apiKeys.saveBackupKey('gemini', 3, 'third-key');
+  const beforeKeyRefresh = secureReads;
+  const refreshedRing = await apiKeys.getKeyRing('gemini');
+  assert.equal(secureReads - beforeKeyRefresh, 3,
+    'editing a backup key must invalidate the cached key ring');
+  assert.equal(refreshedRing.keys[2], 'third-key');
+
   const docStorage = makeStorage();
   let failDocumentEmbedding = false;
   const docEmbeddings = {
@@ -326,6 +359,19 @@ async function main() {
   const pageResult = await documentStore.searchIndexedDocuments('chlorophyll photosynthesis', 4, null);
   assert.match(pageResult, /Biology slides\.pdf · page 4/);
   assert.match(pageResult, /Chlorophyll absorbs/);
+  const overlapText =
+    'prefix '.repeat(123) + 'sharedkeyword '.repeat(10) + 'tail '.repeat(80);
+  const overlapCount = await documentStore.indexDocumentText({
+    name: 'Overlap fixture',
+    sourceUri: 'file://overlap.txt',
+    text: overlapText,
+  });
+  assert.ok(overlapCount >= 2, 'overlap fixture must produce adjacent chunks');
+  const overlapResult = await documentStore.searchIndexedDocuments('sharedkeyword', 4, null);
+  assert.equal((overlapResult.match(/\[Indexed document:/g) ?? []).length, 1,
+    'adjacent chunks that share the same matching overlap should not be returned twice');
+  await documentStore.removeIndexedDocument('file://overlap.txt');
+
   await documentStore.removeIndexedDocument('file://biology.pdf');
 
   const delayedDocumentStorage = makeDeferredReadStorage();

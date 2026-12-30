@@ -536,6 +536,24 @@ export async function searchIndexedDocuments(
     }
   }
 
+function hasAdjacentChunkOverlap(
+  left: IndexedDocumentChunk,
+  right: IndexedDocumentChunk,
+): boolean {
+  if (left.sourceUri !== right.sourceUri || Math.abs(left.chunkIndex - right.chunkIndex) !== 1) {
+    return false;
+  }
+  const earlier = left.chunkIndex < right.chunkIndex ? left : right;
+  const later = left.chunkIndex < right.chunkIndex ? right : left;
+  const maxOverlap = Math.min(240, earlier.text.length, later.text.length);
+  for (let length = maxOverlap; length >= 80; length -= 1) {
+    const suffix = earlier.text.slice(-length).replace(/\s+/g, ' ').trim();
+    const prefix = later.text.slice(0, length).replace(/\s+/g, ' ').trim();
+    if (suffix.length >= 80 && suffix === prefix) return true;
+  }
+  return false;
+}
+
   const ranked = documents
     .map((chunk) => {
       const lexical = lexicalScore(lexicalQuery, chunk.text);
@@ -552,10 +570,17 @@ export async function searchIndexedDocuments(
         item.lexical > 0 ||
         (item.semantic >= MIN_SEMANTIC_ONLY_SCORE && item.score > 0),
     )
-    .sort((a, b) => b.score - a.score || b.chunk.createdAt - a.chunk.createdAt)
-    .slice(0, limit);
+    .sort((a, b) => b.score - a.score || b.chunk.createdAt - a.chunk.createdAt);
 
-  return ranked
+  const selected: typeof ranked = [];
+  const maxResults = Math.max(0, Math.floor(limit));
+  for (const item of ranked) {
+    if (selected.some((kept) => hasAdjacentChunkOverlap(kept.chunk, item.chunk))) continue;
+    selected.push(item);
+    if (selected.length >= maxResults) break;
+  }
+
+  return selected
     .map(({ chunk }) => {
       const location =
         chunk.locator ?? `section ${chunk.chunkIndex + 1}/${chunk.totalChunks}`;

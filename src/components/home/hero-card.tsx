@@ -247,21 +247,7 @@ function HeroCardView({
   const heroScrim: [string, string] = [tc.fade.card, tc.scrim];
   const artwork = useVisibleArtwork(track.artwork);
   return (
-    <PressableScale
-      onPress={onPress}
-      disabled={!onPress}
-      style={styles.card}
-      accessibilityRole={onPress ? 'button' : undefined}
-      accessibilityLabel={
-        live
-          ? `Open player — ${track.title} by ${track.artist}`
-          : `Play today's pick${
-              slideIndex !== undefined && slideCount
-                ? ` ${slideIndex + 1} of ${slideCount}`
-                : ''
-            } — ${track.title} by ${track.artist}`
-      }
-      accessibilityHint={onPress ? (live ? 'Opens the full player' : 'Starts playback') : undefined}>
+    <View style={styles.card}>
       {artwork ? (
         <Image
           source={{ uri: artwork }}
@@ -278,8 +264,23 @@ function HeroCardView({
       )}
 
       <LinearGradient colors={heroScrim} locations={[0.3, 1]} style={StyleSheet.absoluteFill} />
+      <PressableScale
+        onPress={onPress}
+        disabled={!onPress}
+        style={StyleSheet.absoluteFill}
+        accessibilityRole={onPress ? 'button' : undefined}
+        accessibilityLabel={
+          live
+            ? `Open player — ${track.title} by ${track.artist}`
+            : `Play today's pick${
+                slideIndex !== undefined && slideCount
+                  ? ` ${slideIndex + 1} of ${slideCount}`
+                  : ''
+              } — ${track.title} by ${track.artist}`
+        }
+        accessibilityHint={onPress ? (live ? 'Opens the full player' : 'Starts playback') : undefined} />
 
-      <View style={styles.badge}>
+      <View style={styles.badge} pointerEvents="none">
         <SymbolView
           name={live ? NOW_ICON : PICK_ICON}
           size={11}
@@ -290,8 +291,8 @@ function HeroCardView({
         </Text>
       </View>
 
-      <View style={styles.body}>
-        <View style={styles.meta}>
+      <View style={styles.body} pointerEvents="box-none">
+        <View style={styles.meta} pointerEvents="none">
           <Text numberOfLines={2} style={styles.title}>
             {track.title}
           </Text>
@@ -301,9 +302,6 @@ function HeroCardView({
         </View>
         <PressableScale
           onPress={onToggle}
-          // The card itself is pressable. Without this the web click bubbles
-          // and the play button also opens the queue.
-          onPressIn={(event) => event.stopPropagation()}
           haptic={false}
           hitSlop={8}
           style={styles.play}
@@ -326,7 +324,7 @@ function HeroCardView({
       </View>
 
       {progress && <ProgressFill progress={progress} />}
-    </PressableScale>
+    </View>
   );
 }
 
