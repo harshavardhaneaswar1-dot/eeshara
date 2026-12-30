@@ -124,12 +124,9 @@ export async function embedSearchQueryForModel(
 
 /** Primary-model query helper retained for existing callers and caches. */
 export async function embedSearchQuery(query: string, signal?: AbortSignal): Promise<number[]> {
-  try {
-    return await embedSearchQueryForModel(query, GEMINI_EMBEDDING_MODEL, signal);
-  } catch (primaryError) {
-    if (signal?.aborted) throw primaryError;
-    return embedSearchQueryForModel(query, GEMINI_EMBEDDING_FALLBACK_MODEL, signal);
-  }
+  // Keep this compatibility helper pinned to the primary vector space. RAG
+  // document search explicitly queries every model space represented in storage.
+  return embedSearchQueryForModel(query, GEMINI_EMBEDDING_MODEL, signal);
 }
 
 /**
