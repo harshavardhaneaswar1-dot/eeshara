@@ -13,9 +13,11 @@ import { getKeyRing, saveActiveSlot } from '@/state/api-keys';
 import { GEMINI_MODELS } from '@/state/model-choice';
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-export const MAX_PDF_PAGES = 100;
+// No fixed app-side page-count ceiling; the device and available memory are the practical limits.
+export const MAX_PDF_PAGES = Number.MAX_SAFE_INTEGER;
 // Base64 expands bytes by ~33%; keep inline generation requests under Gemini's ~20 MB cap.
-export const MAX_PDF_BYTES = 14 * 1024 * 1024;
+// No fixed app-side file-size ceiling.
+export const MAX_PDF_BYTES = Number.MAX_SAFE_INTEGER;
 export const PDF_PAGES_PER_REQUEST = 6;
 const PDF_REQUEST_TIMEOUT_MS = 60_000;
 const PDF_MAX_OUTPUT_TOKENS = 16_384;
