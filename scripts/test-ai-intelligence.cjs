@@ -291,12 +291,16 @@ async function main() {
 
   const docStorage = makeStorage();
   let failDocumentEmbedding = false;
+  let documentQueryEmbeddingCalls = 0;
   const docEmbeddings = {
     GEMINI_EMBEDDING_DIMENSIONS: 768,
     GEMINI_EMBEDDING_MODEL: 'gemini-embedding-2',
     compressEmbedding: (vector) => vector.map((value) => Math.max(-127, Math.min(127, Math.round(value * 127)))),
     cosineSimilarityCompressed: embeddingModule.cosineSimilarityCompressed,
-    embedSearchQuery: async () => makeVector(1),
+    embedSearchQuery: async () => {
+      documentQueryEmbeddingCalls += 1;
+      return makeVector(1);
+    },
     embedDocumentChunks: async (chunks) => {
       if (failDocumentEmbedding) throw new Error('simulated offline state');
       return chunks.map(() => makeVector(1));
@@ -359,6 +363,11 @@ async function main() {
   const pageResult = await documentStore.searchIndexedDocuments('chlorophyll photosynthesis', 4, null);
   assert.match(pageResult, /Biology slides\.pdf · page 4/);
   assert.match(pageResult, /Chlorophyll absorbs/);
+  const standalonePageResult = await documentStore.searchIndexedDocuments('chlorophyll photosynthesis');
+  assert.match(standalonePageResult, /Chlorophyll absorbs/,
+    'standalone document retrieval should embed the query when no vector is supplied');
+  assert.equal(documentQueryEmbeddingCalls, 1);
+
   const overlapText =
     'prefix '.repeat(123) + 'sharedkeyword '.repeat(10) + 'tail '.repeat(80);
   const overlapCount = await documentStore.indexDocumentText({
@@ -558,10 +567,14 @@ async function main() {
     getCachedEmbedding: async () => null,
     setCachedEmbeddings: async () => undefined,
   };
+  let conversationQueryEmbeddingCalls = 0;
   const conversationEmbeddings = {
     compressEmbedding: docEmbeddings.compressEmbedding,
     cosineSimilarityCompressed: embeddingModule.cosineSimilarityCompressed,
-    embedSearchQuery: async () => makeVector(1),
+    embedSearchQuery: async () => {
+      conversationQueryEmbeddingCalls += 1;
+      return makeVector(1);
+    },
     embedDocumentChunks: async (chunks) =>
       chunks.map((chunk) => chunk.text.toLowerCase().includes('orchid') ? makeVector(1) : makeVector(0, 1)),
   };
@@ -589,8 +602,48 @@ async function main() {
   assert.equal(semanticConversation.length, 1,
     'semantic conversation retrieval must find paraphrases without shared keywords');
   assert.match(semanticConversation[0].text, /Orchid flowers/);
+  const standaloneConversation = await conversationRetriever.retrieveConversationExcerpts({
+    query: 'azure blossoms',
+    sessions: [{ id: 'active', title: 'Garden chat', messages: oldMessages }],
+    activeSessionId: 'active',
+    activeMessages: oldMessages,
+    limit: 3,
+  });
+  assert.equal(standaloneConversation.length, 1,
+    'standalone conversation retrieval should embed the query when no vector is supplied');
+  assert.equal(conversationQueryEmbeddingCalls, 1);
+
 
   const memoryStorage = makeStorage();
+  let memoryQueryEmbeddingCalls = 0;
+  const memoryRetriever = loadTsModule(
+    'src/intelligence/memory/retriever.ts',
+    {
+      '@/intelligence/embeddings/gemini-embeddings': {
+        compressEmbedding: docEmbeddings.compressEmbedding,
+        cosineSimilarityCompressed: embeddingModule.cosineSimilarityCompressed,
+        embedSearchQuery: async () => {
+          memoryQueryEmbeddingCalls += 1;
+          return makeVector(1);
+        },
+        embedDocumentChunks: async (chunks) => chunks.map(() => makeVector(1)),
+      },
+      '@/intelligence/embeddings/embedding-cache': {
+        getCachedEmbedding: async () => null,
+        setCachedEmbeddings: async () => undefined,
+      },
+      '@/intelligence/observability': observabilityStub,
+      '@/intelligence/retrieval/lexical': lexical,
+    },
+  );
+  const standaloneMemory = await memoryRetriever.retrieveRelevantMemories(
+    [{ id: 'memory-1', text: 'Orchid flowers bloom in warm forests.', createdAt: 1 }],
+    'azure blossoms',
+  );
+  assert.match(standaloneMemory, /Orchid flowers/,
+    'standalone memory retrieval should embed the query when no vector is supplied');
+  assert.equal(memoryQueryEmbeddingCalls, 1);
+
   const memoryStore = loadTsModule(
     'src/state/memory.ts',
     {

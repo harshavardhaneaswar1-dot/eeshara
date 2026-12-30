@@ -18,6 +18,11 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Verify standalone RAG query-vector fallback
+- Added tests for direct document, conversation and memory retrieval without a supplied query vector.
+- Confirmed shared-vector orchestration remains the efficient assistant path; null continues to mean lexical-only.
+
+
 ### 2026-12-30 - Clarify Downloader and compact narrow track rows
 - Renamed the torrent-client destination to Downloader so it is distinct from offline Downloads in Library.
 - Narrow track rows hide secondary source/lyrics badges while preserving that information in the row's accessibility label.

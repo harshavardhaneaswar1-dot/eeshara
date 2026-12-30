@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Verify standalone RAG query-vector fallback
+- Added regression coverage for standalone document, conversation and memory retrieval when no shared query vector is supplied.
+- Confirmed the assistant can continue supplying one shared vector to avoid duplicate query embeddings.
+- Reconciled Toast positioning and Artists count-up findings with their current implementations.
+
+
 ### 2026-12-30 - Clarify Downloader and compact narrow track rows
 - Renamed the Downloads tab and screen heading to Downloader, avoiding ambiguity with Library's offline Downloads.
 - Added a compact track-row layout below 380 dp; source and lyrics details remain in the accessibility label.

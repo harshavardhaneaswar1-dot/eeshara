@@ -53,6 +53,14 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Verify standalone RAG query-vector fallback",
+      "points": [
+        "Added tests for direct document, conversation and memory retrieval without a supplied query vector.",
+        "Confirmed shared-vector orchestration remains the efficient assistant path; null continues to mean lexical-only."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Clarify Downloader and compact narrow track rows",
       "points": [
         "Renamed the torrent-client destination to Downloader to distinguish it from offline Downloads in Library.",
@@ -177,6 +185,15 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Verify standalone RAG query-vector fallback",
+      "commit": null,
+      "points": [
+        "Added tests for standalone query embedding across document, conversation and memory retrieval.",
+        "Reconciled Toast positioning and Artists count-up findings with source."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Clarify Downloader and compact narrow track rows",
@@ -1182,7 +1199,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "L. ASSISTANT ORCHESTRATION (assistant-tab.tsx runChatRequest)",
       "severity": "LOW",
-      "status": "open",
+      "status": "completed",
       "title": "Toast position assumes a mini-player on every screen.",
       "details": "The bottom offset is insets.bottom + layout.miniPlayer + spacing.sm. On\npushed screens with no mini-player the toast floats too high; on the\nplayer screen it can sit over the deck or action pill.\nFile: src/components/toast.tsx (toast style bottom)."
     },
@@ -1191,7 +1208,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "L. ASSISTANT ORCHESTRATION (assistant-tab.tsx runChatRequest)",
       "severity": "LOW",
-      "status": "open",
+      "status": "completed",
       "title": "Stats \"Artists\" is the only hero number that does not animate.",
       "details": "Plays and Songs use CountUp; Artists is plain text, so one number jumps\nwhile the others count up.\nFile: src/app/stats.tsx (heroStats)."
     },
@@ -1236,9 +1253,9 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "N. MORE FINDINGS FROM THE SECOND PASS",
       "severity": "MEDIUM",
-      "status": "open",
-      "title": "The internal query-embedding paths in all three retrievers are dead code in production.",
-      "details": "- document-store.ts:256   `suppliedQueryVector === undefined`\n     - conversation-retriever.ts:133 `args.queryVector === undefined`\n     - memory/retriever.ts:45  `suppliedQueryVector === undefined`\n\n     assistant-tab.tsx:1542-1564 always passes a `number[] | null`, never\n     `undefined`. So:\n       - the fallback \"embed the query myself\" logic never runs,\n       - the guard `documents.some((chunk) => chunk.embedding?.length === 768)`\n         (document-store.ts:257-259) is pointless — it is checked but the\n         branch it guards can never be taken,\n       - if the caller ever forgets the third argument, behaviour silently\n         changes from \"lexical only\" to \"does its own network call\".\n\n     `null` and `undefined` mean different things here (lexical vs. embed)\n     and that distinction is invisible at the call site."
+      "status": "completed",
+      "title": "Optional query-vector fallback is a supported standalone retriever API, not dead code.",
+      "details": "The assistant supplies one shared query vector to avoid duplicate requests. Standalone callers can omit the vector to let a retriever embed its own query; null explicitly selects lexical-only search. Regression tests cover all three retrievers."
     },
     {
       "id": "N4",

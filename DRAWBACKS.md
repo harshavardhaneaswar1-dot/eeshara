@@ -867,13 +867,13 @@ flex: 1. A final row with one or two items expands those tiles to fill the
 row, so they are wider than every other tile.
 File: src/components/files/media-tab.tsx (tile style, FlatList).
 
-[LOW] 37. Toast position assumes a mini-player on every screen.
+[LOW] [COMPLETED] 37. Toast position assumes a mini-player on every screen.
 The bottom offset is insets.bottom + layout.miniPlayer + spacing.sm. On
 pushed screens with no mini-player the toast floats too high; on the
 player screen it can sit over the deck or action pill.
 File: src/components/toast.tsx (toast style bottom).
 
-[LOW] 38. Stats "Artists" is the only hero number that does not animate.
+[LOW] [COMPLETED] 38. Stats "Artists" is the only hero number that does not animate.
 Plays and Songs use CountUp; Artists is plain text, so one number jumps
 while the others count up.
 File: src/app/stats.tsx (heroStats).
@@ -983,23 +983,16 @@ N. MORE FINDINGS FROM THE SECOND PASS
      constraint in `searchIndexedDocuments`, `retrieveConversationExcerpts`
      or `retrieveRelevantMemories`.
 
-[N3] [MEDIUM] The internal query-embedding paths in all three retrievers are
-     dead code in production.
-     - document-store.ts:256   `suppliedQueryVector === undefined`
-     - conversation-retriever.ts:133 `args.queryVector === undefined`
-     - memory/retriever.ts:45  `suppliedQueryVector === undefined`
+[N3] [COMPLETED] [MEDIUM] Optional query-vector fallback is a supported standalone retriever API, not dead code.
+     - document-store.ts
+     - conversation-retriever.ts
+     - memory/retriever.ts
 
-     assistant-tab.tsx:1542-1564 always passes a `number[] | null`, never
-     `undefined`. So:
-       - the fallback "embed the query myself" logic never runs,
-       - the guard `documents.some((chunk) => chunk.embedding?.length === 768)`
-         (document-store.ts:257-259) is pointless — it is checked but the
-         branch it guards can never be taken,
-       - if the caller ever forgets the third argument, behaviour silently
-         changes from "lexical only" to "does its own network call".
-
-     `null` and `undefined` mean different things here (lexical vs. embed)
-     and that distinction is invisible at the call site.
+     The assistant supplies one shared vector to avoid duplicate query calls.
+     Direct callers can intentionally omit the vector to let each retriever
+     embed its own query; passing null explicitly selects lexical-only search.
+     Regression tests now exercise standalone document, conversation and
+     memory retrieval without a supplied vector.
 
 [N4] [LOW] `IndexedDocumentChunk.id` is vestigial.
      `id` / `documentId` are written (document-store.ts:145-149) and
