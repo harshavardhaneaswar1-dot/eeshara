@@ -1,3 +1,4 @@
+import { RouteErrorFallback } from '@/components/route-error-fallback';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -533,3 +534,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     color: c.accent,
   },
 });
+
+
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
+  return <RouteErrorFallback error={error} retry={retry} screen="artist" />;
+}
