@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Report document indexing embedding failures
+- Document chunk embedding failures and incomplete vector batches now create intelligence diagnostics before the indexing error is returned.
+- Cancellation remains silent, and a failed re-index still preserves the existing document.
+- Added a regression assertion that document embedding failure reaches the diagnostics callback.
+
+
 ### 2026-12-30 - Normalize PDF checkpoint assertions across VM contexts
 - Converted checkpoint arrays into host-runtime values before comparing them in the regression test.
 

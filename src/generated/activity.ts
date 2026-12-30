@@ -53,6 +53,15 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Report document indexing embedding failures",
+      "points": [
+        "Document chunk embedding failures now appear in Eeshara Nurse diagnostics.",
+        "Cancellation is not reported as an error; failed indexing preserves the existing document.",
+        "Added a regression assertion for indexing-failure observability."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Add local AI request telemetry",
       "points": [
         "Assistant requests record estimated tokens, summary savings, retrieval/total latency, provider attempts, retrieval counts/relevance and failure categories.",
@@ -213,6 +222,16 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Report document indexing embedding failures",
+      "commit": null,
+      "points": [
+        "Document chunk embedding failures and incomplete embedding batches now create intelligence diagnostics.",
+        "Failed re-index still preserves existing knowledge; cancellation is not logged as failure.",
+        "Added regression coverage for the diagnostics callback."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Normalize PDF checkpoint assertions across VM contexts",

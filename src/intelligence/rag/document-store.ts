@@ -440,16 +440,26 @@ async function embedAndStoreDocument(args: {
 
   // Build every vector before touching the stored index. If Gemini fails, the
   // previous working index remains intact.
-  const vectors = await embedDocumentChunks(
-    args.pieces.map((piece) => ({
-      title: piece.locator ? `${args.name} (${piece.locator})` : args.name,
-      text: piece.text,
-    })),
-    args.signal,
-  );
+  let vectors: number[][];
+  try {
+    vectors = await embedDocumentChunks(
+      args.pieces.map((piece) => ({
+        title: piece.locator ? args.name + ' (' + piece.locator + ')' : args.name,
+        text: piece.text,
+      })),
+      args.signal,
+    );
+  } catch (error) {
+    if (!args.signal?.aborted && !(error instanceof Error && /cancelled/i.test(error.message))) {
+      recordIntelligenceIssue('Document chunk embeddings', error);
+    }
+    throw error;
+  }
   if (args.signal?.aborted) throw new Error('Document indexing was cancelled.');
   if (vectors.length !== args.pieces.length) {
-    throw new Error('Gemini did not return an embedding for every document section.');
+    const error = new Error('Gemini did not return an embedding for every document section.');
+    recordIntelligenceIssue('Document embedding validation', error);
+    throw error;
   }
   if (revision !== loadRevision) {
     throw new Error('Document indexing was cancelled because the app data was reset.');

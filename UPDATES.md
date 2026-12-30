@@ -18,6 +18,11 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Report document indexing embedding failures
+- Document chunk embedding failures now appear in Eeshara Nurse diagnostics instead of failing without an intelligence-layer record.
+- Cancellation is not reported as an error; failed indexing still preserves the existing document.
+
+
 ### 2026-12-30 - Add local AI request telemetry
 - Assistant requests now record estimated prompt/retrieved/completion tokens, summary savings, retrieval/total latency, provider attempts, retrieval counts/relevance and failure categories.
 - Eeshara Nurse displays averages and success rate, exports the numeric records and clears them with diagnostic history.

@@ -351,6 +351,10 @@ async function main() {
   assert.equal(refreshedRing.keys[2], 'third-key');
 
   const docStorage = makeStorage();
+  const documentIssues = [];
+  const documentObservability = {
+    recordIntelligenceIssue: (source, error) => documentIssues.push({ source, error }),
+  };
   let failDocumentEmbedding = false;
   let documentQueryEmbeddingCalls = 0;
   const docEmbeddings = {
@@ -373,7 +377,7 @@ async function main() {
       '@react-native-async-storage/async-storage': docStorage,
       '@/intelligence/embeddings/gemini-embeddings': docEmbeddings,
       '@/intelligence/retrieval/lexical': lexical,
-      '@/intelligence/observability': observabilityStub,
+      '@/intelligence/observability': documentObservability,
     },
   );
   const indexedCount = await documentStore.indexDocumentText({
@@ -400,6 +404,8 @@ async function main() {
   );
   assert.equal(await documentStore.isDocumentIndexed('file://botany.txt'), true,
     'failed re-indexing must preserve the previous working index');
+  assert.ok(documentIssues.some((issue) => issue.source === 'Document chunk embeddings'),
+    'a failed document embedding must be visible in the intelligence diagnostics');
   failDocumentEmbedding = false;
   await documentStore.removeIndexedDocument('file://botany.txt');
   assert.equal(await documentStore.isDocumentIndexed('file://botany.txt'), false);

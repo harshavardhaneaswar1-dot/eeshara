@@ -222,16 +222,16 @@ C. PDF INGESTION
 D. SEMANTIC LAYER — SILENT DEGRADATION
 ================================================================================
 
-[D1] [COMPLETED] [HIGH] Every semantic failure is swallowed with an empty catch — the app
-     silently falls back to lexical search with zero diagnostics.
-     Files: document-store.ts:262-264, conversation-retriever.ts:181,
-            memory/retriever.ts:91, assistant-tab.tsx:1545
+[D1] [COMPLETED] [HIGH] Semantic fallback and document-index embedding failures are reported to Eeshara Nurse.
+     Files: src/intelligence/rag/document-store.ts,
+            conversation-retriever.ts, memory/retriever.ts, assistant-tab.tsx
 
-     grep for `recordError(` returns 28 call sites, NONE of them in
-     src/intelligence/. So if the embedding model name is wrong, the API key
-     is out of quota, `output_dimensionality: 768` is rejected, or the network
-     is down, RAG quietly becomes keyword matching and nobody — not the user,
-     not the diagnostics screen — ever finds out.
+     Query-embedding failures in document, conversation and memory retrieval are
+     recorded before lexical fallback. Assistant-level retrieval failures are
+     recorded as well. Document indexing now records failed chunk embedding
+     calls and incomplete embedding batches before rethrowing, without changing
+     the existing working index. Regression coverage asserts the indexing
+     failure appears in the intelligence diagnostics callback.
 
 [D2] [COMPLETED] [HIGH] `normalize()` hard-fails if the vector is not exactly 768 dims.
      File: gemini-embeddings.ts:24-35
