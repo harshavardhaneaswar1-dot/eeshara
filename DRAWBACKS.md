@@ -271,7 +271,7 @@ D. SEMANTIC LAYER — SILENT DEGRADATION
      searchIndexedDocuments('') and retrieveConversationExcerpts('')
      immediately return ''. Pure quota waste.
 
-[D6] [LOW] Query = the last user message only, with no query rewriting.
+[D6] [COMPLETED] [LOW] Query = the last user message only, with no query rewriting.
      File: assistant-tab.tsx:1527-1528
 
      Follow-ups like "and what about the second one?" become the entire

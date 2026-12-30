@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Improve retrieval for short follow-up questions
+- Short or referential follow-up questions now include a bounded recent-turn context when building the shared retrieval query.
+- Standalone longer questions remain unchanged to avoid adding irrelevant history.
+- Added regression tests for both query paths.
+
+
 ### 2026-12-30 - Reduce embedding and document-index overhead
 - PDF extraction only persists a Gemini key-slot change when fallback actually changes the active slot.
 - Document text normalization collapses excessive blank lines before chunking.

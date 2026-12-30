@@ -122,6 +122,7 @@ import {
   embedSearchQuery,
 } from '@/intelligence/embeddings/gemini-embeddings';
 import { recordIntelligenceIssue } from '@/intelligence/observability';
+import { buildRetrievalQuery } from '@/intelligence/retrieval/query-context';
 
 type ChatMessage = ChatSessionMessage & {
   /** Transient UI flag: this reply should reveal letter by letter. */
@@ -1621,6 +1622,7 @@ export function AssistantTab() {
             session.id !== activeSessionId &&
             (session.messages.length > 0 || Boolean(session.summary?.text)),
         );
+      const retrievalQuery = buildRetrievalQuery(lastUserText, history.slice(0, -1));
       const hasQuery = lastUserText.length > 0;
       const hasSemanticSources =
         hasQuery &&
@@ -1631,7 +1633,7 @@ export function AssistantTab() {
       if (hasSemanticSources) {
         try {
           queryVector = compressEmbedding(
-            await embedSearchQuery(lastUserText, controller.signal),
+            await embedSearchQuery(retrievalQuery, controller.signal),
           );
         } catch (error) {
           if (!controller.signal.aborted) {
@@ -1649,7 +1651,7 @@ export function AssistantTab() {
         ? await Promise.all([
             retrieveRelevantMemories(
               memoryNotes,
-              lastUserText,
+              retrievalQuery,
               5,
               queryVector,
               controller.signal,
@@ -1658,7 +1660,7 @@ export function AssistantTab() {
               return '';
             }),
             retrieveConversationExcerpts({
-              query: lastUserText,
+              query: retrievalQuery,
               sessions: sessionsForRetrieval,
               activeSessionId,
               activeMessages: history,
@@ -1671,7 +1673,7 @@ export function AssistantTab() {
               return [];
             }),
             searchIndexedDocuments(
-              lastUserText,
+              retrievalQuery,
               4,
               queryVector,
               controller.signal,

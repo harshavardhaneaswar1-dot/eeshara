@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Add contextual retrieval query construction
+- Added a bounded recent-turn query builder for short follow-up questions.
+- Shared the contextual query across memory, conversation and document retrieval and query embedding.
+- Added tests for follow-up and standalone query behavior.
+
+
 ### 2026-12-30 - Trim retrieval indexing overhead
 - Avoided redundant SecureStore active-slot writes for successful PDF requests using the already active key.
 - Collapsed excessive blank-line runs before document chunking.

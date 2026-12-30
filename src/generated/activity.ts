@@ -53,6 +53,15 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Improve retrieval for short follow-up questions",
+      "points": [
+        "Short follow-ups include bounded recent-turn context in the shared retrieval query.",
+        "Standalone longer questions remain unchanged.",
+        "Added regression tests for both query paths."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Reduce embedding and document-index overhead",
       "points": [
         "PDF extraction writes the active Gemini key slot only when fallback changes it.",
@@ -141,6 +150,16 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Add contextual retrieval query construction",
+      "commit": null,
+      "points": [
+        "Added a bounded recent-turn query builder for short follow-ups.",
+        "Shared the contextual query across memory, conversation and document retrieval and query embedding.",
+        "Added follow-up and standalone query tests."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Trim retrieval indexing overhead",
@@ -468,7 +487,7 @@ export const ACTIVITY_DATA: {
       "group": "RAG",
       "section": "D. SEMANTIC LAYER — SILENT DEGRADATION",
       "severity": "LOW",
-      "status": "open",
+      "status": "completed",
       "title": "Query = the last user message only, with no query rewriting.",
       "details": "File: assistant-tab.tsx:1527-1528\n\n     Follow-ups like \"and what about the second one?\" become the entire\n     retrieval query, so retrieval returns near-random results for\n     anaphoric/elliptical turns. Stop-word stripping makes it worse: a query\n     made only of stop words yields queryTerms = [] -> lexicalScore 0 ->\n     if the embedding also failed, no results at all."
     },

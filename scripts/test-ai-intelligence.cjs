@@ -83,6 +83,19 @@ function makeDeferredReadStorage() {
 }
 
 async function main() {
+  const retrievalQueryBuilder = loadTsModule('src/intelligence/retrieval/query-context.ts');
+  assert.equal(
+    retrievalQueryBuilder.buildRetrievalQuery('Explain vector databases and embeddings in detail.', []),
+    'Explain vector databases and embeddings in detail.',
+    'standalone questions should not be padded with unrelated history',
+  );
+  const followUpQuery = retrievalQueryBuilder.buildRetrievalQuery('What about its limitations?', [
+    { role: 'user', text: 'Explain vector databases.' },
+    { role: 'assistant', text: 'They store vector representations for similarity search.' },
+  ]);
+  assert.match(followUpQuery, /User: Explain vector databases/);
+  assert.match(followUpQuery, /Current user question: What about its limitations\?/);
+
   const budget = loadTsModule('src/intelligence/compression/context-budget.ts');
   const messages = (count, size = 16) =>
     Array.from({ length: count }, (_, index) => ({
