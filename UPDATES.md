@@ -18,6 +18,15 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Add Gemini embedding model failover
+- Added Gemini Embedding 2 as the primary document-embedding model and Gemini Embedding 001 as the automatic fallback.
+- Added independent API-key rotation for each model and record the actual model and vector dimensions on indexed chunks.
+- Retrieval now builds a query vector for each stored model space and compares only compatible vectors.
+- Removed former fixed document and PDF size/page caps while retaining existing PDF extraction checkpoints; device memory and storage remain practical limits.
+- Added a regression fixture for primary-key exhaustion and fallback selection. Full regression, TypeScript and lint verification is still pending.
+- Android APK build remains disabled for ordinary pushes.
+
+
 ### 2026-12-30 - Complete UI and RAG audit follow-through
 - Standardized player sheet control dimensions and rounded styling.
 - Added route-level recovery boundaries to the catch-all and native tab layout.
