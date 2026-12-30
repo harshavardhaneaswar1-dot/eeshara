@@ -349,7 +349,7 @@ filtered out by supportedFiles, the list shows "Recent files - 0 files"
 and filters, with no message and no "Show all" action for filter "all".
 File: src/components/files/files-tab.tsx:522-616.
 
-[MEDIUM] 10. Chat history images/files point at cache or picker URIs.
+[MEDIUM] [COMPLETED] 10. Chat history images/files point at cache or picker URIs.
 prepareChatAttachment returns asset.uri unchanged and the session saves
 that string. When the picker cache is cleared or SAF permission is gone,
 old chat bubbles show broken images and dead file chips.

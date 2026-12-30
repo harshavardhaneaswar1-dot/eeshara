@@ -18,6 +18,10 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Keep chat attachments available in history
+- Text attachments are now copied into app storage before being saved with a chat.
+- If an attachment cannot be copied, the app reports the problem instead of saving a temporary picker link.
+
 ### 2026-12-30 - GitHub validation on master
 - Typecheck, lint and AI regression checks now run on relevant pushes to master.
 - Search suggestion layout issue is recorded as completed in Activity.

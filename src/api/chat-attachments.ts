@@ -185,8 +185,8 @@ async function persistChatAttachment(
     target.write(new Uint8Array(buffer));
     return target.uri;
   } catch {
-    // If copying fails (for example on web), keep the original URI.
-    return asset.uri;
+    // Never persist a temporary picker URI as if it were a durable chat attachment.
+    throw new Error(`${asset.name || 'This attachment'} could not be saved for chat history. Try choosing the file again.`);
   }
 }
 
@@ -198,12 +198,14 @@ export async function prepareChatAttachment(
   const size = typeof asset.size === 'number' ? asset.size : undefined;
 
   if (isTextMime(mime)) {
-    const text = await file.text();
+    const buffer = await file.arrayBuffer();
+    const persistentUri = await persistChatAttachment(asset, buffer);
+    const text = new TextDecoder().decode(buffer);
     return {
-      uri: asset.uri,
+      uri: persistentUri,
       name: asset.name,
       mimeType: mime,
-      size,
+      size: size ?? buffer.byteLength,
       text: text.slice(0, MAX_TEXT_CHARS),
     };
   }

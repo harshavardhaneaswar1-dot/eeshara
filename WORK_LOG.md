@@ -18,6 +18,11 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Make chat attachment history durable
+- Area: Chat / Files
+- Persisted text attachments in app document storage, matching the existing image and PDF handling.
+- Attachment-copy failures now stop the send flow with a clear error rather than saving an unreliable temporary URI.
+
 ### 2026-12-30 - Enable master validation and finish Search finding
 - Area: Search / Settings / Activity / CI
 - Enabled the existing no-APK validation workflow on relevant master pushes.

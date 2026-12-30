@@ -53,6 +53,14 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Keep chat attachments available in history",
+      "points": [
+        "Text attachments are now copied into app storage before being saved with a chat.",
+        "If an attachment cannot be copied, the app reports the problem instead of saving a temporary picker link."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "GitHub validation on master",
       "points": [
         "Typecheck, lint and AI regression checks now run on relevant pushes to master.",
@@ -115,6 +123,16 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Make chat attachment history durable",
+      "commit": null,
+      "points": [
+        "Area: Chat / Files",
+        "Persisted text attachments in app document storage, matching the existing image and PDF handling.",
+        "Attachment-copy failures now stop the send flow with a clear error rather than saving an unreliable temporary URI."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Enable master validation and finish Search finding",
@@ -503,7 +521,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "A. REAL BUGS AND BROKEN BEHAVIOR",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Chat history images/files point at cache or picker URIs.",
       "details": "prepareChatAttachment returns asset.uri unchanged and the session saves\nthat string. When the picker cache is cleared or SAF permission is gone,\nold chat bubbles show broken images and dead file chips.\nFiles: src/api/chat-attachments.ts; src/state/chat-sessions.ts:8-13;\nsrc/components/chat/chat-panel.tsx."
     },
