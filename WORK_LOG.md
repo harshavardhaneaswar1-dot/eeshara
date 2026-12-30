@@ -18,6 +18,13 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-31 - Validate AI intelligence and request Android APK build
+- Area: CI / Android build
+- Confirmed AI intelligence regression tests, TypeScript typecheck and lint all passed on master at commit 36ea6a5.
+- Triggered the Android APK workflow after the validation gate; build result and artifact availability must be confirmed from GitHub Actions.
+
+
+
 ### 2026-12-30 - Implement Gemini embedding failover and model-aware retrieval
 - Area: RAG / Gemini embeddings / GitHub CI
 - Added Embedding 2 primary and Embedding 001 fallback paths with independent in-process API-key cursors.
