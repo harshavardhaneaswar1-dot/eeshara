@@ -328,7 +328,7 @@ While the user types, the suggestion list (ScrollView capped at 180px)
 renders above the recent-searches FlatList, or above old results.
 Files: src/components/search/search-tab.tsx (suggestList, renderResults).
 
-[MEDIUM] 6. Library loses scroll position on every segment switch.
+[MEDIUM] [COMPLETED] 6. Library loses scroll position on every segment switch.
 Panes render with conditionals ({segment === 'x' && <Pane />}), so each
 switch unmounts the FlatList and rebuilds it at the top.
 File: src/components/library/library-tab.tsx.
@@ -343,7 +343,7 @@ refreshHome() reloads trending, allTrending and moods only. Picks,
 artists, history, favourites and downloads stay as they were.
 File: src/components/home/home-tab.tsx (refreshHome).
 
-[MEDIUM] 9. Files tab shows a blank list when all device files are unsupported.
+[MEDIUM] [COMPLETED] 9. Files tab shows a blank list when all device files are unsupported.
 The empty state runs on files.length === 0. If files exist but all are
 filtered out by supportedFiles, the list shows "Recent files - 0 files"
 and filters, with no message and no "Show all" action for filter "all".
@@ -356,7 +356,7 @@ old chat bubbles show broken images and dead file chips.
 Files: src/api/chat-attachments.ts; src/state/chat-sessions.ts:8-13;
 src/components/chat/chat-panel.tsx.
 
-[MEDIUM] 11. Chat history save failures are silent.
+[MEDIUM] [COMPLETED] 11. Chat history save failures are silent.
 saveChatSession catches every AsyncStorage error and returns the in-memory
 list. The UI says nothing, so a chat can be gone after reload.
 File: src/state/chat-sessions.ts:168-173, 198-202, 210-214.

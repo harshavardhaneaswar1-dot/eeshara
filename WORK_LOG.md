@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Repair chat-history storage failure handling
+- Failed save, pin and delete writes preserve the last durable chat snapshot.
+- Rename, duplicate, pin, delete and assistant-driven rename report storage errors.
+- Added regression checks for storage-full failures.
+
+
 ### 2026-12-30 - Make chat attachment history durable
 - Area: Chat / Files
 - Persisted text attachments in app document storage, matching the existing image and PDF handling.

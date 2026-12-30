@@ -53,6 +53,15 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Keep chat history consistent when storage fails",
+      "points": [
+        "Failed chat actions now report storage errors instead of showing false success.",
+        "Failed writes preserve the last durable chat list.",
+        "Added regression coverage for simulated storage-full failures."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Keep chat attachments available in history",
       "points": [
         "Text attachments are now copied into app storage before being saved with a chat.",
@@ -123,6 +132,15 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Repair chat-history storage failure handling",
+      "commit": null,
+      "points": [
+        "Failed save, pin and delete writes preserve the last durable chat snapshot.",
+        "Rename, duplicate, pin, delete and assistant-driven rename report storage errors."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Make chat attachment history durable",
@@ -485,7 +503,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "A. REAL BUGS AND BROKEN BEHAVIOR",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Library loses scroll position on every segment switch.",
       "details": "Panes render with conditionals ({segment === 'x' && <Pane />}), so each\nswitch unmounts the FlatList and rebuilds it at the top.\nFile: src/components/library/library-tab.tsx."
     },
@@ -512,7 +530,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "A. REAL BUGS AND BROKEN BEHAVIOR",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Files tab shows a blank list when all device files are unsupported.",
       "details": "The empty state runs on files.length === 0. If files exist but all are\nfiltered out by supportedFiles, the list shows \"Recent files - 0 files\"\nand filters, with no message and no \"Show all\" action for filter \"all\".\nFile: src/components/files/files-tab.tsx:522-616."
     },
@@ -530,7 +548,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "A. REAL BUGS AND BROKEN BEHAVIOR",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Chat history save failures are silent.",
       "details": "saveChatSession catches every AsyncStorage error and returns the in-memory\nlist. The UI says nothing, so a chat can be gone after reload.\nFile: src/state/chat-sessions.ts:168-173, 198-202, 210-214."
     },

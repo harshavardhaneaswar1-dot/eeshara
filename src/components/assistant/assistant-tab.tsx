@@ -549,7 +549,10 @@ export function AssistantTab() {
       chatSaveFailedRef.current = true;
       toast('This chat could not be saved on this device. Free up some storage and try again.', 'error');
     }).then((sessions) => {
-      chatSaveFailedRef.current = false;
+      if (chatSaveFailedRef.current) {
+        chatSaveFailedRef.current = false;
+        return;
+      }
       setRecentSessions(sessions);
     });
   }, [toast]);
@@ -702,9 +705,12 @@ export function AssistantTab() {
     if (!ok) return;
     haptics.light();
     if (session.id === activeSessionId) cancelPendingChatSave();
+    let failed = false;
     const sessions = await deleteChatSession(session.id, () => {
+      failed = true;
       toast('That chat could not be deleted from storage.', 'error');
     });
+    if (failed) return;
     renamedTitlesRef.current.delete(session.id);
     setRecentSessions(sessions);
     if (session.id === activeSessionId) resetConversation();
@@ -728,7 +734,12 @@ export function AssistantTab() {
       cancelRename();
       return;
     }
-    const sessions = await saveChatSession({ ...session, title });
+    let failed = false;
+    const sessions = await saveChatSession({ ...session, title }, () => {
+      failed = true;
+      toast('That chat could not be renamed because storage is unavailable.', 'error');
+    });
+    if (failed) return;
     renamedTitlesRef.current.set(session.id, title);
     setRecentSessions(sessions);
     setHistoryQuery('');
@@ -741,14 +752,24 @@ export function AssistantTab() {
     haptics.light();
     const copy = copyChatSession(session);
     renamedTitlesRef.current.set(copy.id, copy.title);
-    const sessions = await saveChatSession(copy);
+    let failed = false;
+    const sessions = await saveChatSession(copy, () => {
+      failed = true;
+      toast('That chat could not be duplicated because storage is unavailable.', 'error');
+    });
+    if (failed) return;
     setRecentSessions(sessions);
     toast('Chat duplicated');
   };
 
   const togglePin = async (session: ChatSession) => {
     haptics.light();
-    const sessions = await setChatSessionPinned(session.id, !session.pinned);
+    let failed = false;
+    const sessions = await setChatSessionPinned(session.id, !session.pinned, () => {
+      failed = true;
+      toast('That chat setting could not be saved on this device.', 'error');
+    });
+    if (failed) return;
     setRecentSessions(sessions);
     toast(session.pinned ? 'Chat unpinned' : 'Chat pinned');
   };
@@ -1498,13 +1519,23 @@ export function AssistantTab() {
         detail: 'Nothing saved to rename yet — send a message first.',
       };
     }
+    let failed = false;
     const sessions = await saveChatSession({
       id: activeSessionId,
       title,
       messages,
       summary: summary ?? undefined,
       updatedAt: Date.now(),
+    }, () => {
+      failed = true;
     });
+    if (failed) {
+      return {
+        action: 'rename_chat',
+        ok: false,
+        detail: 'The chat title could not be saved because device storage is unavailable.',
+      };
+    }
     renamedTitlesRef.current.set(activeSessionId, title);
     setRecentSessions(sessions);
     return {

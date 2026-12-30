@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Keep chat history consistent when storage fails
+- Failed chat saves, renames, duplicates, pins and deletes now report the failure instead of showing a false success.
+- Failed writes preserve the last durable chat list rather than replacing the in-memory cache.
+- Added regression coverage for simulated storage-full failures.
+
+
 ### 2026-12-30 - Keep chat attachments available in history
 - Text attachments are now copied into app storage before being saved with a chat.
 - If an attachment cannot be copied, the app reports the problem instead of saving a temporary picker link.

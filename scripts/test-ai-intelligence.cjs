@@ -599,6 +599,34 @@ async function main() {
   assert.ok(evictedEmbeddingPrefixes.includes('conversation-message:session-0:'));
   assert.ok(evictedEmbeddingPrefixes.includes('conversation-summary:session-0'));
 
+  // Failed chat writes must not replace the last durable in-memory snapshot.
+  const originalChatSetItem = chatStorage.setItem.bind(chatStorage);
+  let failChatWrites = false;
+  chatStorage.setItem = async (key, value) => {
+    if (failChatWrites) throw new Error('simulated storage full');
+    return originalChatSetItem(key, value);
+  };
+  failChatWrites = true;
+  let saveReported = false;
+  const failedSaveResult = await chatStore.saveChatSession({
+    id: 'session-new', title: 'Unsaved title',
+    messages: [{ role: 'user', text: 'Unsaved update' }], updatedAt: 99,
+  }, () => { saveReported = true; });
+  assert.equal(saveReported, true, 'failed chat saves must notify the caller');
+  assert.equal(failedSaveResult.find((item) => item.id === 'session-new').title, 'Newest session');
+  assert.equal((await chatStore.loadChatSessions()).find((item) => item.id === 'session-new').title, 'Newest session',
+    'failed chat saves must preserve the last durable cache');
+  let pinReported = false;
+  await chatStore.setChatSessionPinned('session-new', true, () => { pinReported = true; });
+  assert.equal(pinReported, true, 'failed pin writes must notify the caller');
+  assert.equal((await chatStore.loadChatSessions()).find((item) => item.id === 'session-new').pinned, undefined);
+  let deleteReported = false;
+  await chatStore.deleteChatSession('session-new', () => { deleteReported = true; });
+  assert.equal(deleteReported, true, 'failed delete writes must notify the caller');
+  assert.ok((await chatStore.loadChatSessions()).some((item) => item.id === 'session-new'),
+    'failed delete must not remove the session from the durable cache');
+  failChatWrites = false;
+
   let summaryRequestOptions = null;
   let summaryPrompt = '';
   const summaryGenerator = loadTsModule(

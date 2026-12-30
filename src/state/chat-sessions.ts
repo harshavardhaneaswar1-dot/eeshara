@@ -277,13 +277,12 @@ export async function saveChatSession(
       reportStorageError('Saving chat', error);
       onError?.(error);
     }
-    if (revision !== sessionsRevision) return sessionsCache ?? next;
+    if (revision !== sessionsRevision) return sessionsCache ?? sessions;
+    if (!persisted) return sessions;
     sessionsCache = next;
-    if (persisted) {
-      const retainedIds = new Set(next.map((item) => item.id));
-      const evicted = sessions.filter((item) => !retainedIds.has(item.id));
-      if (evicted.length > 0) await evictSessionEmbeddings(evicted);
-    }
+    const retainedIds = new Set(next.map((item) => item.id));
+    const evicted = sessions.filter((item) => !retainedIds.has(item.id));
+    if (evicted.length > 0) await evictSessionEmbeddings(evicted);
     return next;
   });
 }
@@ -314,6 +313,7 @@ export async function setChatSessionPinned(
     } catch (error) {
       reportStorageError('Updating chat pin', error);
       onError?.(error);
+      return sessions;
     }
     if (revision === sessionsRevision) sessionsCache = next;
     return next;
@@ -342,16 +342,15 @@ export async function deleteChatSession(
       reportStorageError('Deleting chat', error);
       onError?.(error);
     }
-    if (revision !== sessionsRevision) return sessionsCache ?? next;
+    if (revision !== sessionsRevision) return sessionsCache ?? sessions;
+    if (!persisted) return sessions;
     sessionsCache = next;
-    if (persisted) {
-      await removeCachedEmbeddingsByPrefix(`conversation-message:${id}:`).catch(
-        () => undefined,
-      );
-      await removeCachedEmbeddingsByPrefix(`conversation-summary:${id}`).catch(
-        () => undefined,
-      );
-    }
+    await removeCachedEmbeddingsByPrefix(`conversation-message:${id}:`).catch(
+      () => undefined,
+    );
+    await removeCachedEmbeddingsByPrefix(`conversation-summary:${id}`).catch(
+      () => undefined,
+    );
     return next;
   });
 }
