@@ -18,6 +18,13 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Implement content-free AI observability
+- Added a bounded local AI metrics store and a provider-attempt callback.
+- Instrumented assistant requests for estimated tokens, summary savings, total/retrieval latency, source counts, relevance, model attempts and failures.
+- Added telemetry panels to Eeshara Nurse, included records in export and cleared telemetry with diagnostics.
+- Added regression tests for persistence, retrieval, clearing and exclusion of sensitive/unrecognized fields.
+
+
 ### 2026-12-30 - Make PDF checkpoint test cross-runtime safe
 - Compared checkpoint page values without relying on array prototype identity across the test VM boundary.
 

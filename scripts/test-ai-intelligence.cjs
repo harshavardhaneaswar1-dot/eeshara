@@ -97,6 +97,66 @@ async function main() {
   assert.match(followUpQuery, /User: Explain vector databases/);
   assert.match(followUpQuery, /Current user question: What about its limitations\?/);
 
+  const metricsStorage = makeStorage();
+  const aiMetrics = loadTsModule(
+    'src/intelligence/metrics.ts',
+    { '@react-native-async-storage/async-storage': metricsStorage },
+  );
+  await aiMetrics.recordIntelligenceMetric({
+    success: true,
+    durationMs: 1200,
+    retrievalMs: 180,
+    promptTokensEstimate: 540,
+    retrievedTokensEstimate: 120,
+    summarySavingsTokensEstimate: 80,
+    completionTokensEstimate: 90,
+    providerAttempts: [
+      { provider: 'gemini', model: 'gemini-3.5-flash-lite' },
+      { provider: 'freeai', model: 'backup-route' },
+    ],
+    model: 'gemini-3.5-flash-lite',
+    memoryFacts: 2,
+    conversationExcerpts: 1,
+    documentChunks: 3,
+    conversationRelevance: 0.72,
+    attachmentCount: 0,
+    // Unknown or sensitive fields must be dropped by the storage normalizer.
+    promptText: 'private user prompt must not be stored',
+    apiKey: 'secret-test-key',
+    rawError: 'provider response with private content',
+  });
+  const storedMetrics = await aiMetrics.getIntelligenceMetrics();
+  assert.equal(storedMetrics.length, 1);
+  assert.equal(storedMetrics[0].success, true);
+  assert.equal(storedMetrics[0].promptTokensEstimate, 540);
+  assert.equal(storedMetrics[0].providerAttempts.length, 2);
+  assert.equal(storedMetrics[0].conversationRelevance, 0.72);
+  assert.equal(Object.prototype.hasOwnProperty.call(storedMetrics[0], 'promptText'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(storedMetrics[0], 'apiKey'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(storedMetrics[0], 'rawError'), false);
+  await aiMetrics.recordIntelligenceMetric({
+    success: false,
+    durationMs: 300,
+    retrievalMs: 80,
+    promptTokensEstimate: 200,
+    retrievedTokensEstimate: 0,
+    summarySavingsTokensEstimate: 0,
+    completionTokensEstimate: 0,
+    providerAttempts: [{ provider: 'gemini', model: 'gemini-3.5-flash-lite' }],
+    memoryFacts: 0,
+    conversationExcerpts: 0,
+    documentChunks: 0,
+    conversationRelevance: null,
+    attachmentCount: 0,
+    failureKind: 'request_error',
+  });
+  const newestMetrics = await aiMetrics.getIntelligenceMetrics();
+  assert.equal(newestMetrics.length, 2);
+  assert.equal(newestMetrics[0].failureKind, 'request_error');
+  await aiMetrics.clearIntelligenceMetrics();
+  assert.equal((await aiMetrics.getIntelligenceMetrics()).length, 0,
+    'clearing AI telemetry must remove all local metrics');
+
   const budget = loadTsModule('src/intelligence/compression/context-budget.ts');
   const messages = (count, size = 16) =>
     Array.from({ length: count }, (_, index) => ({

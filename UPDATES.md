@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Add local AI request telemetry
+- Assistant requests now record estimated prompt/retrieved/completion tokens, summary savings, retrieval/total latency, provider attempts, retrieval counts/relevance and failure categories.
+- Eeshara Nurse displays averages and success rate, exports the numeric records and clears them with diagnostic history.
+- Local telemetry is capped at 200 records and excludes prompt text, retrieved content, file names, API keys and raw provider errors.
+
+
 ### 2026-12-30 - Resume PDF extraction from durable page checkpoints
 - Successfully extracted PDF pages are checkpointed locally by content hash.
 - Re-importing the same PDF resumes from missing pages rather than repeating completed page requests.

@@ -53,6 +53,15 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Add local AI request telemetry",
+      "points": [
+        "Assistant requests record estimated tokens, summary savings, retrieval/total latency, provider attempts, retrieval counts/relevance and failure categories.",
+        "Eeshara Nurse displays the metrics and includes them in export; the newest 200 records are kept locally.",
+        "Prompt/retrieved text, file names, API keys and raw provider errors are excluded."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Resume PDF extraction from durable page checkpoints",
       "points": [
         "Successfully extracted PDF pages are checkpointed locally by content hash.",
@@ -204,6 +213,16 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Implement content-free AI observability",
+      "commit": null,
+      "points": [
+        "Added a bounded local AI metrics store and provider-attempt callback.",
+        "Instrumented assistant requests for estimated tokens, summary savings, latency, source counts, relevance, attempts and failures.",
+        "Added an Eeshara Nurse metrics panel, export/clear support and regression tests for sensitive-field exclusion."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Make PDF checkpoint test cross-runtime safe",
@@ -1165,9 +1184,9 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "K. OBSERVABILITY, TESTS AND DOC DRIFT",
       "severity": "HIGH",
-      "status": "open",
-      "title": "Promised metrics are not implemented.",
-      "details": "docs/AI_INTELLIGENCE_ENGINE.md:113 requires measuring \"prompt tokens,\n     retrieved context size, summary savings, latency, provider attempts,\n     retrieval relevance, and failures\". None of these are collected.\n     There is no way to tell whether retrieval is helping at all."
+      "status": "completed",
+      "title": "Content-free AI request metrics are recorded locally and displayed in Eeshara Nurse.",
+      "details": "The last 200 requests include estimated prompt/retrieved/completion tokens, summary savings, retrieval/total latency, provider attempts, source counts/relevance and failure category. Export and clear are supported. Prompt text, retrieved content, filenames, API keys and raw provider error messages are excluded."
     },
     {
       "id": "K4",

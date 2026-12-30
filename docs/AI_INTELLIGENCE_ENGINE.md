@@ -110,7 +110,7 @@ Do not label live Tavily web search as private RAG. External web results remain 
 - Async summary and memory work after the answer where safe.
 - Incremental indexing and bounded caches with invalidation.
 - Retry/timeout behavior that does not duplicate side-effecting music tools.
-- Measure prompt tokens, retrieved context size, summary savings, latency, provider attempts, retrieval relevance, and failures.
+- Record content-free local AI telemetry: estimated prompt/retrieved/completion tokens, summary savings, retrieval and total latency, provider/model attempts, retrieval counts/relevance and failure category. Keep the newest 200 records and expose them in Eeshara Nurse; never store prompt/retrieved text, file names, API keys or raw error messages.
 - Keep API keys in SecureStore; never log keys or full sensitive prompt contents.
 
 ## Implementation sequence

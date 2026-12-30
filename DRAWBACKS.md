@@ -728,11 +728,17 @@ K. OBSERVABILITY, TESTS AND DOC DRIFT
      failure, summary validation failure — is invisible to the user AND to
      the Diagnostics screen.
 
-[K3] [HIGH] Promised metrics are not implemented.
-     docs/AI_INTELLIGENCE_ENGINE.md:113 requires measuring "prompt tokens,
-     retrieved context size, summary savings, latency, provider attempts,
-     retrieval relevance, and failures". None of these are collected.
-     There is no way to tell whether retrieval is helping at all.
+[K3] [COMPLETED] [HIGH] Content-free AI request metrics are recorded locally and displayed in Eeshara Nurse.
+     Files: src/intelligence/metrics.ts, src/api/chat-ai.ts,
+     src/components/assistant/assistant-tab.tsx, src/app/diagnostics.tsx
+
+     Each request records approximate prompt/retrieved/completion token counts,
+     summary savings, retrieval latency, total latency, provider/model attempts,
+     memory/conversation/document result counts, conversation relevance and
+     failure category. Metrics are bounded to the newest 200 records, included
+     in the diagnostics export and can be cleared with the Nurse records.
+     Prompt text, retrieved content, file names, API keys and raw error messages
+     are not stored. Token counts are estimates rather than provider billing data.
 
 [K4] [MEDIUM] Documented acceptance criteria that the code does not meet:
      :38  "Retrieval must return source message/document references"
