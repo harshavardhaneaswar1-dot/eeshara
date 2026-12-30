@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Improve Library navigation and reconcile UI findings
+- The Library segment strip now scrolls the selected segment into view on narrow screens.
+- Added an explicit accessibility label and permission-focused hint to the magnet input.
+- Reconciled existing fixes for the unused player component, torrent data-use notice, Files/Library labels, mini-player actions, reset warning, settings navigation, all-time stats, Downloads mini-player and media tile sizing.
+
+
 ### 2026-12-30 - Recover PDF extraction from failed multi-page batches
 - Failed multi-page PDF requests now retry as smaller page ranges down to individual pages.
 - Cancellation is never retried, and a failed single page still reports an error rather than silently indexing incomplete content.

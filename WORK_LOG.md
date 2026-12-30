@@ -18,6 +18,13 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Finish Library and UI audit follow-through
+- Added selected-segment auto-scroll for narrow Library layouts.
+- Added accessible labeling to the magnet input.
+- Verified and closed UI findings already addressed in source: player component cleanup, torrent notice, Files/Library labels, mini-player actions, reset scope, settings back/save behavior, all-time stats, Downloads mini-player and fixed media tile widths.
+- Corrected the H4 false positive: embedding eviction is intentionally tied to successful durable session removal.
+
+
 ### 2026-12-30 - Add PDF batch recovery
 - Multi-page PDF batch failures now split into smaller ranges and retry down to individual pages.
 - Added a regression scenario where multi-page requests fail but single-page extraction succeeds.

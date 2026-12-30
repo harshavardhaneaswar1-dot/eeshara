@@ -3,7 +3,7 @@ import { File } from 'expo-file-system';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   FlatList,
   ScrollView,
@@ -110,6 +110,8 @@ export function LibraryTab() {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const [segment, setSegment] = useState<Segment>('playlists');
+  const segmentScrollRef = useRef<ScrollView>(null);
+  const segmentOffsets = useRef<Partial<Record<Segment, number>>>({});
   const { playlists } = useSavedPlaylists();
   const { favorites } = useFavorites();
   const { downloadedTracks, activeTracks } = useDownloadsShelf();
@@ -123,9 +125,20 @@ export function LibraryTab() {
     stats: null,
   };
 
+  useEffect(() => {
+    const offset = segmentOffsets.current[segment];
+    if (offset !== undefined) {
+      segmentScrollRef.current?.scrollTo({
+        x: Math.max(0, offset - spacing.md),
+        animated: true,
+      });
+    }
+  }, [segment]);
+
   return (
     <View style={styles.wrap}>
       <ScrollView
+        ref={segmentScrollRef}
         horizontal
         style={styles.segmentScroll}
         showsHorizontalScrollIndicator={false}
@@ -138,6 +151,9 @@ export function LibraryTab() {
           return (
             <PressableScale
               key={item.key}
+              onLayout={(event) => {
+                segmentOffsets.current[item.key] = event.nativeEvent.layout.x;
+              }}
               onPress={() => setSegment(item.key)}
               style={[styles.segment, active && styles.segmentActive]}
               accessibilityRole="tab"

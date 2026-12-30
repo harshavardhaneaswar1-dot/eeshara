@@ -361,7 +361,7 @@ saveChatSession catches every AsyncStorage error and returns the in-memory
 list. The UI says nothing, so a chat can be gone after reload.
 File: src/state/chat-sessions.ts:168-173, 198-202, 210-214.
 
-[LOW] 12. Dead full-screen player component.
+[LOW] [COMPLETED] 12. Dead full-screen player component.
 src/components/player/fullscreen-player.tsx (292 lines) is not imported
 anywhere. It is a second player UI that will drift from the real player.
 
@@ -376,16 +376,16 @@ streaming tracks. The README never mentions torrents or magnet links.
 Files: src/app/(tabs)/downloads.tsx; src/components/library/library-tab.tsx;
 README.md.
 
-[MEDIUM] 14. Torrent client sits inside a music app with no visible limits.
+[MEDIUM] [COMPLETED] 14. Torrent client sits inside a music app with no visible limits.
 The Downloads tab starts magnet downloads and writes files to shared
 storage, but no copy explains data use, bandwidth or the legal side.
 This also conflicts with the DISCLAIMER story.
 
-[LOW] 15. Files filter label "Xls" is not a user word.
+[LOW] [COMPLETED] 15. Files filter label "Xls" is not a user word.
 The other filters use Docs, PDF, Images, Videos. "Xls" is a file extension.
 File: src/components/files/files-tab.tsx (FILTERS).
 
-[LOW] 16. Library header omits part of the tab.
+[LOW] [COMPLETED] 16. Library header omits part of the tab.
 It says "Playlists, downloads and listening stats" but the tab also holds
 Favourites and History.
 File: src/app/(tabs)/library.tsx.
@@ -394,7 +394,7 @@ File: src/app/(tabs)/library.tsx.
 C. ACCESSIBILITY AND TOUCH
 ----------------------------------------------------------------------
 
-[MEDIUM] 17. Mini-player gestures have no accessibility actions.
+[MEDIUM] [COMPLETED] 17. Mini-player gestures have no accessibility actions.
 Next, previous and stop are reachable only by swiping. There are no
 accessibilityActions and no buttons for them.
 File: src/components/now-playing-bubble.tsx.
@@ -410,12 +410,12 @@ A 64px row carries 48px art, title/artist, optional "Lyrics" badge,
 "YT"/"Jio" badge, duration and a 44dp menu button.
 File: src/components/track-row.tsx.
 
-[LOW] 20. Files rows carry a second "Details" chip on every row.
+[LOW] [COMPLETED] 20. Files rows carry a second "Details" chip on every row.
 The main pressable, the Details chip and long-press all open the same
 sheet, and the chip takes width from the file name.
 File: src/components/files/files-tab.tsx (FileRow).
 
-[LOW] 21. Library segment strip hides tabs off-screen.
+[LOW] [COMPLETED] 21. Library segment strip hides tabs off-screen.
 Five chips in a horizontal ScrollView; later chips are clipped with no
 scroll cue and the selected tab is not scrolled into view.
 File: src/components/library/library-tab.tsx.
@@ -467,32 +467,32 @@ File: src/app/_layout.tsx:355.
 MORE UI FAULTS - batch 2 (items 29-38)
 ======================================================================
 
-[HIGH] 29. Reset dialog understates what is deleted.
+[HIGH] [COMPLETED] 29. Reset dialog understates what is deleted.
 The confirm says it erases name, language, region, search history, play
 history and favorites. resetAppData also wipes playlists, the download
 index AND the downloaded files, chat sessions, memory, API keys from
 SecureStore, RAG documents and the embedding cache.
 Files: src/app/settings.tsx (resetApp message); src/state/reset.ts.
 
-[MEDIUM] 30. iOS swipe-back skips the unsaved-changes prompt.
+[MEDIUM] [COMPLETED] 30. iOS swipe-back skips the unsaved-changes prompt.
 Only an Android BackHandler is registered. There is no navigation
 beforeRemove listener, so the iOS edge-swipe gesture leaves Settings and
 silently discards name and region edits.
 File: src/app/settings.tsx (BackHandler effect, close()).
 
-[MEDIUM] 31. Stats "TOTAL TIME" counts only the top 50.
+[MEDIUM] [COMPLETED] 31. Stats "TOTAL TIME" counts only the top 50.
 allTimeListenedSeconds is totalListeningSeconds(topTracks, counts), and
 topTracks is capped at 50. Plays and Songs are all-time totals. The hero
 mixes two scopes.
 Files: src/app/stats.tsx; src/state/play-stats.tsx:22-23, 205.
 
-[MEDIUM] 32. Settings search filters whole sections, not rows.
+[MEDIUM] [COMPLETED] 32. Settings search filters whole sections, not rows.
 Typing a keyword shows the whole section and full profile forms. If the
 user edits the name and filters to another section, "Save changes" is
 filtered out while edits stay dirty.
 File: src/app/settings.tsx (SETTINGS_SECTIONS, shows(), save button).
 
-[MEDIUM] 33. The Downloads tab has no mini-player.
+[MEDIUM] [COMPLETED] 33. The Downloads tab has no mini-player.
 It is the only tab that passes showMiniPlayer={false}. A song can be
 playing, but the tab shows no playback control or now-playing card.
 File: src/app/(tabs)/downloads.tsx (TabScreen).
@@ -689,9 +689,11 @@ File: src/state/chat-sessions.ts
      opening another chat within that second loses the message — and with it
      any chance of it ever being retrieved.
 
-[H4] [LOW] Embedding-cache eviction only runs `if (persisted)` (line 174).
-     If the AsyncStorage write fails, the evicted sessions' cache entries
-     leak (they are unreachable, but they still occupy the 600-entry budget).
+[H4] [COMPLETED] [LOW] Embedding-cache eviction is correctly conditional on durable session removal.
+     A failed AsyncStorage write leaves the old session in storage and in the
+     in-memory snapshot, so its embeddings remain reachable. Evicting them on
+     a failed write would instead break retrieval for a session that still exists.
+     This was a false-positive finding; no code change was needed.
 
 ================================================================================
 I. PROMPT-INJECTION GUARD IS OPTIONAL
@@ -858,7 +860,7 @@ The rest of the app uses themed sheets, confirms and toasts. The system
 dialog ignores the app theme.
 File: src/app/(tabs)/downloads.tsx (Alert.alert calls).
 
-[MEDIUM] 36. The media grid stretches the last row.
+[MEDIUM] [COMPLETED] 36. The media grid stretches the last row.
 MediaTab uses numColumns 3 (images) or 2 (videos) with a tile style of
 flex: 1. A final row with one or two items expands those tiles to fill the
 row, so they are wider than every other tile.

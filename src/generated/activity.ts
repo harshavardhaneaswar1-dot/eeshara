@@ -53,6 +53,15 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Improve Library navigation and reconcile UI findings",
+      "points": [
+        "The Library segment strip scrolls the selected segment into view on narrow screens.",
+        "Added an accessible label and permission-focused hint to the magnet input.",
+        "Reconciled existing fixes for the unused player component, torrent notice, Files/Library labels, mini-player actions, reset warning, settings navigation, all-time stats, Downloads mini-player and media tile sizing."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Recover PDF extraction from failed multi-page batches",
       "points": [
         "Failed multi-page PDF requests retry as smaller page ranges down to individual pages.",
@@ -159,6 +168,16 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Finish Library and UI audit follow-through",
+      "commit": null,
+      "points": [
+        "Added selected-segment auto-scroll for narrow Library layouts.",
+        "Added accessible labeling to the magnet input.",
+        "Verified existing UI fixes and corrected the H4 false-positive finding."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Add PDF batch recovery",
@@ -614,7 +633,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "A. REAL BUGS AND BROKEN BEHAVIOR",
       "severity": "LOW",
-      "status": "open",
+      "status": "completed",
       "title": "Dead full-screen player component.",
       "details": "src/components/player/fullscreen-player.tsx (292 lines) is not imported\nanywhere. It is a second player UI that will drift from the real player."
     },
@@ -632,7 +651,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "B. INFORMATION ARCHITECTURE",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Torrent client sits inside a music app with no visible limits.",
       "details": "The Downloads tab starts magnet downloads and writes files to shared\nstorage, but no copy explains data use, bandwidth or the legal side.\nThis also conflicts with the DISCLAIMER story."
     },
@@ -641,7 +660,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "B. INFORMATION ARCHITECTURE",
       "severity": "LOW",
-      "status": "open",
+      "status": "completed",
       "title": "Files filter label \"Xls\" is not a user word.",
       "details": "The other filters use Docs, PDF, Images, Videos. \"Xls\" is a file extension.\nFile: src/components/files/files-tab.tsx (FILTERS)."
     },
@@ -650,7 +669,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "B. INFORMATION ARCHITECTURE",
       "severity": "LOW",
-      "status": "open",
+      "status": "completed",
       "title": "Library header omits part of the tab.",
       "details": "It says \"Playlists, downloads and listening stats\" but the tab also holds\nFavourites and History.\nFile: src/app/(tabs)/library.tsx."
     },
@@ -659,7 +678,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Mini-player gestures have no accessibility actions.",
       "details": "Next, previous and stop are reachable only by swiping. There are no\naccessibilityActions and no buttons for them.\nFile: src/components/now-playing-bubble.tsx."
     },
@@ -686,7 +705,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "LOW",
-      "status": "open",
+      "status": "completed",
       "title": "Files rows carry a second \"Details\" chip on every row.",
       "details": "The main pressable, the Details chip and long-press all open the same\nsheet, and the chip takes width from the file name.\nFile: src/components/files/files-tab.tsx (FileRow)."
     },
@@ -695,7 +714,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "LOW",
-      "status": "open",
+      "status": "completed",
       "title": "Library segment strip hides tabs off-screen.",
       "details": "Five chips in a horizontal ScrollView; later chips are clipped with no\nscroll cue and the selected tab is not scrolled into view.\nFile: src/components/library/library-tab.tsx."
     },
@@ -767,7 +786,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "E. SMALLER CONSISTENCY ISSUES",
       "severity": "HIGH",
-      "status": "open",
+      "status": "completed",
       "title": "Reset dialog understates what is deleted.",
       "details": "The confirm says it erases name, language, region, search history, play\nhistory and favorites. resetAppData also wipes playlists, the download\nindex AND the downloaded files, chat sessions, memory, API keys from\nSecureStore, RAG documents and the embedding cache.\nFiles: src/app/settings.tsx (resetApp message); src/state/reset.ts."
     },
@@ -776,7 +795,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "E. SMALLER CONSISTENCY ISSUES",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "iOS swipe-back skips the unsaved-changes prompt.",
       "details": "Only an Android BackHandler is registered. There is no navigation\nbeforeRemove listener, so the iOS edge-swipe gesture leaves Settings and\nsilently discards name and region edits.\nFile: src/app/settings.tsx (BackHandler effect, close())."
     },
@@ -785,7 +804,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "E. SMALLER CONSISTENCY ISSUES",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Stats \"TOTAL TIME\" counts only the top 50.",
       "details": "allTimeListenedSeconds is totalListeningSeconds(topTracks, counts), and\ntopTracks is capped at 50. Plays and Songs are all-time totals. The hero\nmixes two scopes.\nFiles: src/app/stats.tsx; src/state/play-stats.tsx:22-23, 205."
     },
@@ -794,7 +813,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "E. SMALLER CONSISTENCY ISSUES",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Settings search filters whole sections, not rows.",
       "details": "Typing a keyword shows the whole section and full profile forms. If the\nuser edits the name and filters to another section, \"Save changes\" is\nfiltered out while edits stay dirty.\nFile: src/app/settings.tsx (SETTINGS_SECTIONS, shows(), save button)."
     },
@@ -803,7 +822,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "E. SMALLER CONSISTENCY ISSUES",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "The Downloads tab has no mini-player.",
       "details": "It is the only tab that passes showMiniPlayer={false}. A song can be\nplaying, but the tab shows no playback control or now-playing card.\nFile: src/app/(tabs)/downloads.tsx (TabScreen)."
     },
@@ -974,9 +993,9 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "H. SESSION STORE — SILENT CONVERSATION LOSS (affects retrieval too)",
       "severity": "LOW",
-      "status": "open",
-      "title": "Embedding-cache eviction only runs `if (persisted)` (line 174).",
-      "details": "If the AsyncStorage write fails, the evicted sessions' cache entries\n     leak (they are unreachable, but they still occupy the 600-entry budget)."
+      "status": "completed",
+      "title": "Embedding-cache eviction is correctly conditional on durable session removal; failed writes keep the previous session and its embeddings reachable.",
+      "details": "False-positive finding. No code change needed: eviction only happens after the session is successfully removed from durable storage."
     },
     {
       "id": "I1",
@@ -1109,7 +1128,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "L. ASSISTANT ORCHESTRATION (assistant-tab.tsx runChatRequest)",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "The media grid stretches the last row.",
       "details": "MediaTab uses numColumns 3 (images) or 2 (videos) with a tile style of\nflex: 1. A final row with one or two items expands those tiles to fill the\nrow, so they are wider than every other tile.\nFile: src/components/files/media-tab.tsx (tile style, FlatList)."
     },

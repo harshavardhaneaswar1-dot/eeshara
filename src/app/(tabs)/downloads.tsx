@@ -562,6 +562,8 @@ export default function DownloadsRoute() {
           <TextInput
             value={magnet}
             onChangeText={setMagnet}
+            accessibilityLabel="Magnet link"
+            accessibilityHint="Paste a magnet link for content you have permission to download."
             placeholder="magnet:?xt=urn:btih:..."
             placeholderTextColor={c.textSecondary}
             autoCapitalize="none"
