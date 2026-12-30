@@ -170,16 +170,16 @@ C. PDF INGESTION
      with no error and the PDF reports success:
          "Eeshara indexed N text sections from M PDF pages."
 
-[C2] [HIGH] PDF extraction now retries failed multi-page batches as smaller ranges, but extracted pages are still held only in memory until every page succeeds. One unrecoverable page late in a long PDF still forces the user to retry the whole extraction; no durable partial-progress checkpoint or resume exists.
-     File: pdf-document.ts:324-341
+[C2] [COMPLETED] [HIGH] PDF extraction checkpoints successful pages and resumes without repeating completed batches.
+     File: src/intelligence/rag/pdf-document.ts; src/intelligence/rag/document-store.ts
 
-       for (batch of batches) { raw = await requestPdfBatch(batch); ... }
-
-     A 100-page PDF = 17 sequential Gemini calls (6 pages each), each with a
-     60s timeout -> up to ~17 minutes with NO AbortSignal anywhere in the
-     chain (indexPdfDocument takes no `signal`). The user cannot cancel, and
-     if batch 14 fails, all 13 successfully extracted batches are thrown
-     away — nothing is persisted, nothing is retried.
+     Each successfully extracted page range is persisted locally using the
+     PDF content hash. Re-importing the same PDF loads the checkpoint and
+     requests only uncovered pages. Completed checkpoints are removed after
+     the indexed document is durable; app reset also clears unfinished
+     checkpoints. Retention is bounded to the newest eight partial imports.
+     Regression coverage simulates a failure on page 4 and verifies pages 1–3
+     are not requested again on retry.
 
 [C3] [COMPLETED] [MEDIUM] Network errors abort the model/key fallback loop.
      File: pdf-document.ts:247-276

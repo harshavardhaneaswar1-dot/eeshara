@@ -18,6 +18,13 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Complete durable PDF extraction resume
+- Added content-addressed PDF extraction checkpoints with serialized merge writes and bounded retention.
+- Saved each completed page range and made retries request only uncovered pages.
+- Cleared checkpoints after successful indexing; app reset also removes abandoned checkpoints.
+- Added regression coverage for mid-document failure, resume and reset cleanup.
+
+
 ### 2026-12-30 - Remove vestigial document chunk identifiers
 - Removed the unused per-chunk id from new document chunks and relaxed validation to keep older stored chunks readable.
 - Added a regression assertion that documentId persists and the unused chunk id is not written.

@@ -18,6 +18,13 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Resume PDF extraction from durable page checkpoints
+- Successfully extracted PDF pages are checkpointed locally by content hash.
+- Re-importing the same PDF resumes from missing pages rather than repeating completed page requests.
+- Checkpoints are removed after successful indexing, bounded to eight recent partial imports, and removed on app reset.
+- Added a regression scenario for a failure after the first three pages and a successful resume.
+
+
 ### 2026-12-30 - Remove vestigial document chunk identifiers
 - Removed the unused per-chunk id field; documentId remains for persistence and grouping.
 - Existing stored chunks with the old extra id field remain compatible.

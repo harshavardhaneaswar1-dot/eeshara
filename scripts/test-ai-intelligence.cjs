@@ -65,6 +65,7 @@ function makeStorage() {
     async removeItem(key) { values.delete(key); },
     async multiRemove(keys) { keys.forEach((key) => values.delete(key)); },
     async multiGet(keys) { return keys.map((key) => [key, values.has(key) ? values.get(key) : null]); },
+    async getAllKeys() { return [...values.keys()]; },
   };
 }
 
@@ -350,6 +351,22 @@ async function main() {
   await documentStore.clearIndexedDocuments();
   assert.equal(await documentStore.isDocumentIndexed('file://reset.txt'), false,
     'app reset must clear the in-memory document index');
+  await documentStore.savePdfExtractionCheckpoint(
+    'checkpoint-fixture',
+    2,
+    [{ locator: 'page 1', text: 'Saved PDF progress.' }],
+    [1],
+  );
+  const savedPdfCheckpoint = await documentStore.loadPdfExtractionCheckpoint('checkpoint-fixture', 2);
+  assert.deepEqual(savedPdfCheckpoint.coveredPages, [1]);
+  assert.match(savedPdfCheckpoint.sections[0].text, /Saved PDF progress/);
+  await documentStore.clearIndexedDocuments();
+  assert.equal(
+    await documentStore.loadPdfExtractionCheckpoint('checkpoint-fixture', 2),
+    null,
+    'a full app reset must remove partial PDF extraction checkpoints',
+  );
+
 
   const sectionCount = await documentStore.indexDocumentSections({
     name: 'Biology slides.pdf',
@@ -963,6 +980,115 @@ async function main() {
   assert.ok(resilientPdfCalls.some(([start, end]) => start === 1 && end === 1));
   assert.ok(resilientPdfCalls.some(([start, end]) => start === 2 && end === 2));
   assert.ok(resilientPdfCalls.some(([start, end]) => start === 3 && end === 3));
+
+  // A failed late PDF page leaves durable progress and the next attempt skips completed pages.
+  const resumeCalls = [];
+  const resumeIndexed = [];
+  const resumeState = new Map();
+  let failPageFour = true;
+  const resumeStore = {
+    loadPdfExtractionCheckpoint: async (fingerprint, pageCount) => {
+      const saved = resumeState.get(fingerprint);
+      return saved && saved.pageCount === pageCount
+        ? { sections: [...saved.sections], coveredPages: [...saved.coveredPages] }
+        : null;
+    },
+    savePdfExtractionCheckpoint: async (fingerprint, pageCount, sections, coveredPages) => {
+      const saved = resumeState.get(fingerprint);
+      const byPage = new Map((saved?.sections ?? []).map((item) => [item.locator, item]));
+      for (const section of sections) byPage.set(section.locator, section);
+      const pages = new Set(saved?.coveredPages ?? []);
+      coveredPages.forEach((page) => pages.add(page));
+      resumeState.set(fingerprint, { pageCount, sections: [...byPage.values()], coveredPages: [...pages] });
+    },
+    clearPdfExtractionCheckpoint: async (fingerprint) => { resumeState.delete(fingerprint); },
+    indexDocumentSections: async (args) => {
+      resumeIndexed.push(args);
+      return args.sections.length;
+    },
+  };
+  const resumeModule = loadTsModule(
+    'src/intelligence/rag/pdf-document.ts',
+    {
+      'pdf-lib': { PDFDocument },
+      'crypto-js': CryptoJS,
+      '@/state/api-keys': pdfKeys,
+      '@/state/model-choice': pdfModels,
+      '@/intelligence/rag/document-store': resumeStore,
+      '@/intelligence/observability': observabilityStub,
+    },
+    {
+      Array, Uint8Array, ArrayBuffer,
+      fetch: async (url, init) => {
+        const prompt = JSON.parse(init.body).contents[0].parts[0].text;
+        const range = prompt.match(/original pages (\d+) through (\d+)/);
+        const start = Number(range[1]);
+        const end = Number(range[2]);
+        resumeCalls.push([start, end]);
+        if (start === 1 && end === 6) {
+          const firstPages = [1, 2, 3]
+            .map((page) => '--- PAGE ' + page + ' ---\nSaved page ' + page + ' content.')
+            .join('\n');
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({
+              candidates: [{ content: { parts: [{ text: firstPages }] }, finishReason: 'STOP' }],
+            }),
+          };
+        }
+        if (start === 4 && end === 4 && failPageFour) {
+          failPageFour = false;
+          return {
+            ok: false,
+            status: 400,
+            text: async () => JSON.stringify({ error: { message: 'simulated page four failure' } }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            candidates: [{
+              content: { parts: [{ text: '--- PAGE ' + start + ' ---\nSaved page ' + start + ' content.' }] },
+              finishReason: 'STOP',
+            }],
+          }),
+        };
+      },
+    },
+  );
+  const resumeBytes = await makePdf(6);
+  await assert.rejects(
+    resumeModule.indexPdfDocument({
+      name: 'Resume.pdf',
+      sourceUri: 'file://resume.pdf',
+      bytes: resumeBytes,
+    }),
+    /simulated page four failure/,
+  );
+  const progressBeforeRetry = [...resumeState.values()][0];
+  assert.deepEqual(progressBeforeRetry.coveredPages.sort((a, b) => a - b), [1, 2, 3],
+    'completed PDF pages should be checkpointed before a later page fails');
+  const callsBeforeRetry = resumeCalls.length;
+  const resumed = await resumeModule.indexPdfDocument({
+    name: 'Resume.pdf',
+    sourceUri: 'file://resume.pdf',
+    bytes: resumeBytes,
+  });
+  assert.equal(resumed.pageCount, 6);
+  assert.equal(resumeIndexed.length, 1);
+  assert.deepEqual(
+    resumeIndexed[0].sections.map((section) => section.locator),
+    ['page 1', 'page 2', 'page 3', 'page 4', 'page 5', 'page 6'],
+  );
+  assert.equal(
+    resumeCalls.slice(callsBeforeRetry).some(([start]) => start <= 3),
+    false,
+    'resume must not re-request pages already present in the checkpoint',
+  );
+  assert.equal(resumeState.size, 0,
+    'successful indexing must clear the PDF extraction checkpoint');
 
   const cancelPdfController = new AbortController();
   cancelPdfController.abort();

@@ -53,6 +53,16 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Resume PDF extraction from durable page checkpoints",
+      "points": [
+        "Successfully extracted PDF pages are checkpointed locally by content hash.",
+        "Re-importing the same PDF resumes from missing pages rather than repeating completed requests.",
+        "Checkpoints are removed after successful indexing and app reset, with retention bounded to eight partial imports.",
+        "Added a regression for a failure after the first three pages and a successful resume."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Remove vestigial document chunk identifiers",
       "points": [
         "Removed the unused per-chunk id field; documentId remains for persistence and grouping.",
@@ -194,6 +204,16 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Complete durable PDF extraction resume",
+      "commit": null,
+      "points": [
+        "Added content-addressed PDF checkpoints with serialized merge writes and bounded retention.",
+        "Saved completed page ranges and resumed only uncovered pages.",
+        "Added regression coverage for mid-document failure, resume and app-reset cleanup."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Remove vestigial document chunk identifiers",
@@ -507,9 +527,9 @@ export const ACTIVITY_DATA: {
       "group": "RAG",
       "section": "C. PDF INGESTION",
       "severity": "HIGH",
-      "status": "open",
-      "title": "PDF extraction retries failed multi-page batches as smaller ranges, but successful earlier batches are not durably checkpointed. A later unrecoverable page still forces the full extraction to be repeated.",
-      "details": "Failed multi-page requests now split recursively down to individual pages, except when the user cancels. However, extracted sections are held in memory until all pages succeed. Durable partial-progress checkpoints and resume are not implemented."
+      "status": "completed",
+      "title": "PDF extraction checkpoints successful pages and resumes without repeating completed batches.",
+      "details": "Each successfully extracted page range is persisted locally using the PDF content hash. Re-importing the same PDF resumes only uncovered pages. Checkpoints are cleared after indexing and app reset; retention is bounded."
     },
     {
       "id": "C3",
