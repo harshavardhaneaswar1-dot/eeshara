@@ -403,6 +403,34 @@ async function main() {
     embeddingModule.compressEmbedding(makeVector(0, 1)),
   ), 0);
 
+  const failoverCalls = [];
+  const failoverModule = loadTsModule(
+    'src/intelligence/embeddings/gemini-embeddings.ts',
+    { '@/state/api-keys': { getKeyRing: async () => ({ keys: ['key-a', 'key-b', 'key-c'], activeSlot: 1 }) } },
+    {
+      fetch: async (url, init) => {
+        failoverCalls.push({ url, key: init.headers['x-goog-api-key'] });
+        if (url.includes('/gemini-embedding-2:')) {
+          return { ok: false, status: 503, text: async () => JSON.stringify({ error: { message: 'primary unavailable' } }) };
+        }
+        const requests = JSON.parse(init.body).requests;
+        return { ok: true, status: 200, text: async () => JSON.stringify({
+          embeddings: requests.map(() => ({ values: makeVector(0.5, 0.25) })),
+        }) };
+      },
+    },
+  );
+  const failoverVectors = await failoverModule.embedDocumentChunksWithModel([
+    { title: 'Failover fixture', text: 'fallback chunk' },
+  ]);
+  assert.equal(failoverVectors.length, 1);
+  assert.equal(failoverVectors[0].model, 'gemini-embedding-001',
+    'all primary-key failures must transfer pending chunks to the fallback model');
+  assert.deepEqual(failoverCalls.slice(0, 3).map((call) => call.key), ['key-a', 'key-b', 'key-c'],
+    'the primary model must try every configured key before failing over');
+  assert.ok(failoverCalls[3].url.includes('/gemini-embedding-001:'),
+    'the fallback model must use its own model endpoint');
+
   const cache = loadTsModule(
     'src/intelligence/embeddings/embedding-cache.ts',
     {
@@ -482,16 +510,22 @@ async function main() {
   const docEmbeddings = {
     GEMINI_EMBEDDING_DIMENSIONS: 768,
     GEMINI_EMBEDDING_MODEL: 'gemini-embedding-2',
+    GEMINI_EMBEDDING_FALLBACK_MODEL: 'gemini-embedding-001',
     compressEmbedding: (vector) => vector.map((value) => Math.max(-127, Math.min(127, Math.round(value * 127)))),
     cosineSimilarityCompressed: embeddingModule.cosineSimilarityCompressed,
     embedSearchQuery: async () => {
       documentQueryEmbeddingCalls += 1;
       return makeVector(1);
     },
-    embedDocumentChunks: async (chunks) => {
-      if (failDocumentEmbedding) throw new Error('simulated offline state');
-      return chunks.map(() => makeVector(1));
+    embedSearchQueryForModel: async () => {
+      documentQueryEmbeddingCalls += 1;
+      return makeVector(1);
     },
+    embedDocumentChunksWithModel: async (chunks) => {
+      if (failDocumentEmbedding) throw new Error('simulated offline state');
+      return chunks.map(() => ({ vector: makeVector(1), model: 'gemini-embedding-2', dimensions: 768 }));
+    },
+    embedDocumentChunks: async (chunks) => chunks.map(() => makeVector(1)),
   };
   const documentStore = loadTsModule(
     'src/intelligence/rag/document-store.ts',
