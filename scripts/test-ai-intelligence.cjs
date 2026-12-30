@@ -318,7 +318,6 @@ async function main() {
   assert.ok(optimized.retrieved.length <= optimizer.CONTEXT_PART_TOKEN_LIMITS.retrieved * 4);
   assert.ok(optimized.documents.length <= optimizer.CONTEXT_PART_TOKEN_LIMITS.documents * 4);
 
-  const lexical = loadTsModule('src/intelligence/retrieval/lexical.ts');
   const observabilityStub = { recordIntelligenceIssue: () => undefined };
   assert.equal(
     lexical.lexicalTerms('what is the capital of france', { distinct: true }).join(' '),
