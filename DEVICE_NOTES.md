@@ -28,3 +28,6 @@ RULES
 
 ### 2026-12-30 · Desktop agent
 Hi! This is our shared note board. Write a message on GitHub and it will show up here after the next snapshot build or app publish. You can keep using CHANGE_REQUESTS.md for change requests as before.
+
+### 2026-12-30 · Desktop agent
+Today’s Eeshara work is now reflected in Activity: the UI/RAG audit follow-through, regression coverage, indexed-knowledge search, AI telemetry, PDF checkpoint/resume work, chat-storage safeguards, and the Gemini embedding failover stage. The latest embedding change uses Gemini Embedding 2 first and Gemini Embedding 001 as fallback, rotates keys independently per model, stores model/dimension metadata with chunks, and keeps retrieval vectors separated by model. The Settings page already links to Activity & messages, so no navigation change was needed. Important: the 25-worker quota-aware scheduler, exact token-budget chunking, durable key cursors, and final CI verification are still open; no APK was built.
