@@ -123,7 +123,10 @@ import {
 } from '@/intelligence/embeddings/gemini-embeddings';
 import { recordIntelligenceIssue } from '@/intelligence/observability';
 import { recordIntelligenceMetric } from '@/intelligence/metrics';
-import { searchIndexedKnowledge } from '@/intelligence/rag/search-tool';
+import {
+  extractIndexedDocumentSources,
+  searchIndexedKnowledge,
+} from '@/intelligence/rag/search-tool';
 import { buildRetrievalQuery } from '@/intelligence/retrieval/query-context';
 
 type ChatMessage = ChatSessionMessage & {
@@ -1815,6 +1818,14 @@ export function AssistantTab() {
         mergePlaylists: mergePlaylistsFromChat,
         renameChat: renameChatFromHost,
         setSleepTimer: setSleepTimerFromChat,
+        retrievedSources: [
+          ...conversationExcerpts.map((excerpt) => ({
+            title: `Saved chat: ${excerpt.sessionTitle}`,
+            kind: 'conversation' as const,
+            id: `${excerpt.sessionId}:${excerpt.messageId}`,
+          })),
+          ...extractIndexedDocumentSources(documentContext),
+        ],
         searchKnowledge: (query, limit) =>
           searchIndexedKnowledge(query, limit, controller.signal),
         attachments: prepared,

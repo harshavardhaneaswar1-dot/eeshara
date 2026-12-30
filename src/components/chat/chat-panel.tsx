@@ -51,6 +51,7 @@ export type ChatPanelMessage = {
   kind?: 'notes';
   attachments?: ChatPanelAttachment[];
   images?: { url: string; caption?: string }[];
+  sources?: ChatSource[];
   /** Fresh assistant reply: reveal it letter by letter on mount. */
   reveal?: boolean;
 };
@@ -238,6 +239,37 @@ function BubbleImpl({
               reveal={isRevealing}
               onRevealDone={finishReveal}
             />
+            {!isRevealing && (message.sources?.length ?? 0) > 0 ? (
+              <View style={styles.sourceList}>
+                <Text style={styles.sourceListLabel}>SOURCES</Text>
+                {message.sources?.map((source, index) => {
+                  const kindLabel =
+                    source.kind === 'document'
+                      ? 'INDEXED DOCUMENT'
+                      : source.kind === 'conversation'
+                        ? 'SAVED CHAT'
+                        : 'WEB SOURCE';
+                  const card = (
+                    <View style={styles.sourceCard}>
+                      <Text style={styles.sourceKind}>{kindLabel}</Text>
+                      <Text numberOfLines={2} style={styles.sourceTitle}>{source.title}</Text>
+                    </View>
+                  );
+                  return source.url ? (
+                    <PressableScale
+                      key={source.id ?? source.url ?? index}
+                      onPress={() => { void Linking.openURL(source.url!).catch(() => undefined); }}
+                      haptic={false}
+                      accessibilityRole="link"
+                      accessibilityLabel={`Open source: ${source.title}`}>
+                      {card}
+                    </PressableScale>
+                  ) : (
+                    <View key={source.id ?? source.title ?? index}>{card}</View>
+                  );
+                })}
+              </View>
+            ) : null}
             {!message.text && (message.images?.length ?? 0) === 0 ? (
               <Text style={styles.msgText}> </Text>
             ) : null}
@@ -788,7 +820,37 @@ const stylesFactory = (c: ThemeColors) =>
     botContent: { gap: spacing.xs2 },
     msgText: { ...type.body, color: c.text },
     msgTextUser: { color: c.text },
-    msgActions: {
+    sourceList: {
+    marginTop: spacing.sm,
+    gap: spacing.xs,
+  },
+  sourceListLabel: {
+    color: tc.textMuted,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+  },
+  sourceCard: {
+    borderWidth: 1,
+    borderColor: tc.border,
+    backgroundColor: tc.surface,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    gap: 2,
+  },
+  sourceKind: {
+    color: tc.textMuted,
+    fontSize: 9,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+  },
+  sourceTitle: {
+    color: tc.text,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  msgActions: {
       flexDirection: 'row',
       alignItems: 'center',
       flexWrap: 'wrap',
