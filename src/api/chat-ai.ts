@@ -3046,6 +3046,8 @@ export type ChatRequestOptions = {
     to: number;
     reason: string;
   }) => void;
+  /** Reports each provider/key attempt without exposing credentials. */
+  onProviderAttempt?: (info: { provider: string; model: string }) => void;
   /** Optional conversation checkpoint injected as trusted app context. */
   conversationSummary?: string;
   /** User-controlled memory notes injected as trusted app context. */
@@ -3454,6 +3456,11 @@ export async function requestChatReply(
     const key = attempt.key;
     if (!key) continue;
     if (options.signal?.aborted) throw new Error('Request cancelled');
+    try {
+      options.onProviderAttempt?.({ provider: attempt.id, model: attempt.model });
+    } catch {
+      // Observability callbacks must never interrupt a provider request.
+    }
 
     // Each provider gets its own tool budget - a failed turn must not leave
     // the fallback model with zero rounds.
