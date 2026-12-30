@@ -1,6 +1,6 @@
 name: Android APK
 
-# Manual build requested after audit completion.
+# APK builds run manually or on an explicitly marked [build-apk] push.
 
 on:
   pull_request:
@@ -13,6 +13,7 @@ on:
       - 'modules/**'
       - 'patches/**'
       - 'src/**'
+      - 'scripts/**'
       - '.github/workflows/android-apk.yml'
   push:
     branches: [master, torrent-rebuild, nurse-page]
@@ -32,6 +33,7 @@ on:
       - 'src/app/lyrics.tsx'
       - 'patches/**'
       - 'src/**'
+      - 'scripts/**'
       - '.github/workflows/android-apk.yml'
   workflow_dispatch:
 
@@ -45,7 +47,7 @@ permissions:
 
 jobs:
   build:
-    # APKs are manual-only; ordinary source pushes must never start a release build.
+    # Only manual runs or explicitly marked pushes may build a release APK.
     if: ${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message || '', '[build-apk]'))) && !contains(github.event.head_commit.message || '', '[no-apk]') }}
     name: Build release APK
     runs-on: ubuntu-latest
