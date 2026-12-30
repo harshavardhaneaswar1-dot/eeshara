@@ -210,3 +210,12 @@ HOW THE AI UPDATES THIS PAGE
 - Added privacy-safe retrieval telemetry fields and regression coverage for graph expansion and evidence assessment.
 - Kept the existing RAG/document index and all source files intact.
 - APK build skipped as requested.
+
+### 2026-12-30 - Gemini embedding failover foundation
+- Area: Embeddings, RAG, PDF ingestion
+- Added model-specific API-key round-robin cursors and automatic primary-to-fallback embedding failover.
+- Added per-chunk model/dimension metadata and model-matched query embeddings for document retrieval.
+- Removed fixed document character/chunk and PDF size/page caps without changing the existing six-page extraction batching or checkpoint persistence.
+- Added a regression fixture for primary-key exhaustion and fallback model selection.
+- Remaining: 25-worker scheduling with quota-aware throttling, exact token-budget chunking, durable per-model cursor persistence, and full validation results.
+- APK build skipped.
