@@ -83,13 +83,13 @@ export async function orchestrateRetrieval(args: {
       try { expandedVector = compressEmbedding(await embedSearchQuery(candidate, args.signal)); }
       catch (error) { if (!args.signal?.aborted) recordIntelligenceIssue('Agentic retrieval expansion embedding', error); }
       const retry = await Promise.all([
-        retrieveRelevantMemories(args.memoryNotes, candidate, 3, expandedVector, args.signal).catch(() => ''),
+        retrieveRelevantMemories(args.memoryNotes, candidate, 3, expandedVector, args.signal).catch(error => { recordIntelligenceIssue('Agentic memory retrieval', error); return ''; }),
         retrieveConversationExcerpts({
           query: candidate, sessions: args.sessions, activeSessionId: args.activeSessionId,
           activeMessages: args.activeMessages, activeMessageOffset: args.activeMessageOffset,
           limit: 2, queryVector: expandedVector, signal: args.signal,
-        }).catch(() => []),
-        searchIndexedDocuments(candidate, 2, expandedVector, args.signal).catch(() => ''),
+        }).catch(error => { recordIntelligenceIssue('Agentic conversation retrieval', error); return []; }),
+        searchIndexedDocuments(candidate, 2, expandedVector, args.signal).catch(error => { recordIntelligenceIssue('Agentic document retrieval', error); return ''; }),
       ] as const);
       const [extraMemory, extraConversations, extraDocuments] = retry;
       if (extraMemory && !memoryContext.includes(extraMemory)) memoryContext = [memoryContext, extraMemory].filter(Boolean).join('\n');
