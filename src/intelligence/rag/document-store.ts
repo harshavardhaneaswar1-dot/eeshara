@@ -18,6 +18,179 @@ import {
 const LEGACY_INDEX_KEY = '@music:ai-document-index-v1';
 const INDEX_KEY = '@music:ai-document-index-v2';
 const DOC_KEY_PREFIX = '@music:ai-doc:';
+const PDF_CHECKPOINT_PREFIX = '@music:ai-pdf-checkpoint-v1:';
+const MAX_PDF_CHECKPOINTS = 8;
+let pdfCheckpointWriteQueue: Promise<void> = Promise.resolve();
+
+export type PdfExtractionCheckpoint = {
+  sections: IndexedDocumentSection[];
+  coveredPages: number[];
+};
+
+type StoredPdfExtractionCheckpoint = PdfExtractionCheckpoint & {
+  version: 1;
+  fingerprint: string;
+  pageCount: number;
+  updatedAt: number;
+};
+
+function pdfCheckpointKey(fingerprint: string): string {
+  return PDF_CHECKPOINT_PREFIX + fingerprint;
+}
+
+function parsePdfCheckpoint(value: unknown): StoredPdfExtractionCheckpoint | null {
+  if (!value || typeof value !== 'object') return null;
+  const item = value as Partial<StoredPdfExtractionCheckpoint>;
+  if (
+    item.version !== 1 ||
+    typeof item.fingerprint !== 'string' ||
+    typeof item.pageCount !== 'number' ||
+    typeof item.updatedAt !== 'number' ||
+    !Array.isArray(item.sections) ||
+    !Array.isArray(item.coveredPages)
+  ) return null;
+  const sections = item.sections.filter((section): section is IndexedDocumentSection =>
+    Boolean(section && typeof section === 'object' &&
+      typeof (section as IndexedDocumentSection).text === 'string' &&
+      ((section as IndexedDocumentSection).locator === undefined ||
+        typeof (section as IndexedDocumentSection).locator === 'string')),
+  );
+  const coveredPages = item.coveredPages.filter(
+    (page): page is number =>
+      Number.isInteger(page) && page >= 1 && page <= item.pageCount!,
+  );
+  return {
+    version: 1,
+    fingerprint: item.fingerprint,
+    pageCount: item.pageCount,
+    updatedAt: item.updatedAt,
+    sections,
+    coveredPages: [...new Set(coveredPages)].sort((a, b) => a - b),
+  };
+}
+
+/** Loads partial PDF text only when the content hash and page count match. */
+export async function loadPdfExtractionCheckpoint(
+  fingerprint: string,
+  pageCount: number,
+): Promise<PdfExtractionCheckpoint | null> {
+  await pdfCheckpointWriteQueue.catch(() => undefined);
+  try {
+    const key = pdfCheckpointKey(fingerprint);
+    const raw = await AsyncStorage.getItem(key);
+    if (!raw) return null;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      await AsyncStorage.removeItem(key).catch(() => undefined);
+      return null;
+    }
+    const checkpoint = parsePdfCheckpoint(parsed);
+    if (
+      !checkpoint ||
+      checkpoint.fingerprint !== fingerprint ||
+      checkpoint.pageCount !== pageCount
+    ) {
+      await AsyncStorage.removeItem(key).catch(() => undefined);
+      return null;
+    }
+    return { sections: checkpoint.sections, coveredPages: checkpoint.coveredPages };
+  } catch (error) {
+    recordIntelligenceIssue('PDF checkpoint read', error);
+    return null;
+  }
+}
+
+/**
+ * Merges each completed page range into a local checkpoint. Writes are
+ * serialized and merged so concurrent retries cannot overwrite completed pages.
+ */
+export function savePdfExtractionCheckpoint(
+  fingerprint: string,
+  pageCount: number,
+  sections: IndexedDocumentSection[],
+  coveredPages: number[],
+): Promise<void> {
+  const task = pdfCheckpointWriteQueue.then(async () => {
+    const key = pdfCheckpointKey(fingerprint);
+    let existing: StoredPdfExtractionCheckpoint | null = null;
+    try {
+      const raw = await AsyncStorage.getItem(key);
+      if (raw) existing = parsePdfCheckpoint(JSON.parse(raw));
+    } catch {
+      existing = null;
+    }
+    if (existing && (existing.fingerprint !== fingerprint || existing.pageCount !== pageCount)) {
+      existing = null;
+    }
+
+    const sectionMap = new Map<string, IndexedDocumentSection>();
+    for (const section of existing?.sections ?? []) {
+      sectionMap.set((section.locator ?? '') + '\u0000' + section.text, section);
+    }
+    for (const section of sections) {
+      sectionMap.set((section.locator ?? '') + '\u0000' + section.text, section);
+    }
+    const pages = new Set(existing?.coveredPages ?? []);
+    for (const page of coveredPages) {
+      if (Number.isInteger(page) && page >= 1 && page <= pageCount) pages.add(page);
+    }
+    const checkpoint: StoredPdfExtractionCheckpoint = {
+      version: 1,
+      fingerprint,
+      pageCount,
+      updatedAt: Date.now(),
+      sections: [...sectionMap.values()],
+      coveredPages: [...pages].sort((a, b) => a - b),
+    };
+    await AsyncStorage.setItem(key, JSON.stringify(checkpoint));
+
+    // Keep abandoned partial imports bounded; newest eight remain resumable.
+    try {
+      const allKeys = await AsyncStorage.getAllKeys?.();
+      const otherKeys = Array.isArray(allKeys)
+        ? allKeys.filter((candidate) =>
+            candidate.startsWith(PDF_CHECKPOINT_PREFIX) && candidate !== key,
+          )
+        : [];
+      if (otherKeys.length + 1 > MAX_PDF_CHECKPOINTS) {
+        const values = await AsyncStorage.multiGet(otherKeys);
+        const oldest = values
+          .map(([candidate, raw]) => {
+            let updatedAt = 0;
+            try {
+              updatedAt = parsePdfCheckpoint(raw ? JSON.parse(raw) : null)?.updatedAt ?? 0;
+            } catch {
+              updatedAt = 0;
+            }
+            return { key: candidate, updatedAt };
+          })
+          .sort((a, b) => a.updatedAt - b.updatedAt);
+        const removeCount = otherKeys.length + 1 - MAX_PDF_CHECKPOINTS;
+        await Promise.all(
+          oldest.slice(0, removeCount).map(({ key: staleKey }) =>
+            AsyncStorage.removeItem(staleKey).catch(() => undefined),
+          ),
+        );
+      }
+    } catch {
+      // Pruning is best effort; checkpoint durability takes priority.
+    }
+  });
+  pdfCheckpointWriteQueue = task.catch(() => undefined);
+  return task;
+}
+
+/** Removes a completed PDF checkpoint after its indexed chunks are durable. */
+export function clearPdfExtractionCheckpoint(fingerprint: string): Promise<void> {
+  const task = pdfCheckpointWriteQueue.then(() =>
+    AsyncStorage.removeItem(pdfCheckpointKey(fingerprint)),
+  );
+  pdfCheckpointWriteQueue = task.catch(() => undefined);
+  return task;
+}
+
 const CHUNK_SIZE = 1_000;
 const CHUNK_OVERLAP = 140;
 export const MAX_DOCUMENT_CHARS = 280_000;
@@ -495,6 +668,7 @@ export async function clearIndexedDocuments(): Promise<void> {
   loadRevision += 1;
   cache = [];
   loadPromise = null;
+  await pdfCheckpointWriteQueue.catch(() => undefined);
   const keys = new Set<string>([INDEX_KEY, LEGACY_INDEX_KEY]);
   for (const id of knownDocumentIds) keys.add(documentKey(id));
   knownDocumentIds.clear();
@@ -502,7 +676,7 @@ export async function clearIndexedDocuments(): Promise<void> {
     const allKeys = await AsyncStorage.getAllKeys?.();
     if (Array.isArray(allKeys)) {
       for (const key of allKeys) {
-        if (key.startsWith(DOC_KEY_PREFIX)) keys.add(key);
+        if (key.startsWith(DOC_KEY_PREFIX) || key.startsWith(PDF_CHECKPOINT_PREFIX)) keys.add(key);
       }
     }
   } catch {
