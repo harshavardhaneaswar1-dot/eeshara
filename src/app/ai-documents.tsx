@@ -56,7 +56,7 @@ export default function AiDocumentsScreen(){
 }
 function Metric({label,value,styles}:{label:string;value:string;styles:ReturnType<typeof stylesFactory>}){return <View style={styles.metric}><Text style={styles.metricValue}>{value}</Text><Text style={styles.muted}>{label}</Text></View>}
 const stylesFactory=(c:ThemeColors)=>StyleSheet.create({
- safe:{flex:1,backgroundColor:c.bg},content:{padding:spacing.lg,paddingBottom:spacing['3xl'],gap:spacing.md},
+ safe:{flex:1,backgroundColor:c.bg},content:{padding:spacing.lg,paddingBottom:spacing.xxxl,gap:spacing.md},
  hero:{backgroundColor:c.surface1,borderRadius:radius.xl,padding:spacing.lg,gap:spacing.sm},heroTitle:{...type.title,color:c.text},
  muted:{...type.caption,color:c.textSecondary},metrics:{flexDirection:'row',gap:spacing.sm},metric:{flex:1,backgroundColor:c.surface1,padding:spacing.md,borderRadius:radius.lg,gap:4},metricValue:{...type.title,color:c.text},
  chips:{flexDirection:'row',flexWrap:'wrap',gap:spacing.xs},chip:{backgroundColor:c.surface1,borderRadius:radius.pill,paddingHorizontal:spacing.md,paddingVertical:spacing.sm},active:{backgroundColor:c.accent},chipText:{...type.caption,color:c.textSecondary},activeText:{color:c.onAccent},
