@@ -2,9 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   compressEmbedding,
   cosineSimilarityCompressed,
-  embedDocumentChunks,
-  embedSearchQuery,
+  embedDocumentChunksWithModel,
+  embedSearchQueryForModel,
   GEMINI_EMBEDDING_DIMENSIONS,
+  GEMINI_EMBEDDING_FALLBACK_MODEL,
   GEMINI_EMBEDDING_MODEL,
 } from '@/intelligence/embeddings/gemini-embeddings';
 import { recordIntelligenceIssue } from '@/intelligence/observability';
@@ -440,9 +441,9 @@ async function embedAndStoreDocument(args: {
 
   // Build every vector before touching the stored index. If Gemini fails, the
   // previous working index remains intact.
-  let vectors: number[][];
+  let embeddings: Awaited<ReturnType<typeof embedDocumentChunksWithModel>>;
   try {
-    vectors = await embedDocumentChunks(
+    embeddings = await embedDocumentChunksWithModel(
       args.pieces.map((piece) => ({
         title: piece.locator ? args.name + ' (' + piece.locator + ')' : args.name,
         text: piece.text,
@@ -456,7 +457,7 @@ async function embedAndStoreDocument(args: {
     throw error;
   }
   if (args.signal?.aborted) throw new Error('Document indexing was cancelled.');
-  if (vectors.length !== args.pieces.length) {
+  if (embeddings.length !== args.pieces.length) {
     const error = new Error('Gemini did not return an embedding for every document section.');
     recordIntelligenceIssue('Document embedding validation', error);
     throw error;
@@ -481,9 +482,9 @@ async function embedAndStoreDocument(args: {
       createdAt,
       text: piece.text,
       ...(piece.locator ? { locator: piece.locator } : {}),
-      embedding: compressEmbedding(vectors[chunkIndex] ?? []),
-      embeddingModel: GEMINI_EMBEDDING_MODEL,
-      embeddingDimensions: GEMINI_EMBEDDING_DIMENSIONS,
+      embedding: compressEmbedding(embeddings[chunkIndex]?.vector ?? []),
+      embeddingModel: embeddings[chunkIndex]?.model ?? GEMINI_EMBEDDING_MODEL,
+      embeddingDimensions: embeddings[chunkIndex]?.dimensions ?? GEMINI_EMBEDDING_DIMENSIONS,
     }));
 
     const replacedIds = new Set(
@@ -712,16 +713,25 @@ export async function searchIndexedDocuments(
   if (documents.length === 0) return '';
 
   const lexicalQuery = buildLexicalQuery(query);
-  let queryVector: number[] | null = suppliedQueryVector ?? null;
-  if (
-    suppliedQueryVector === undefined &&
-    documents.some((chunk) => (chunk.embedding?.length ?? 0) > 0)
-  ) {
+  const queryVectors = new Map<string, number[]>();
+  const storedModels = new Set(
+    documents
+      .filter((chunk) => (chunk.embedding?.length ?? 0) > 0)
+      .map((chunk) => chunk.embeddingModel ?? GEMINI_EMBEDDING_MODEL),
+  );
+  if (suppliedQueryVector) queryVectors.set(GEMINI_EMBEDDING_MODEL, suppliedQueryVector);
+  for (const model of storedModels) {
+    if (queryVectors.has(model)) continue;
     try {
-      queryVector = compressEmbedding(await embedSearchQuery(query, signal));
+      const vector = await embedSearchQueryForModel(
+        query,
+        model === GEMINI_EMBEDDING_FALLBACK_MODEL ? GEMINI_EMBEDDING_FALLBACK_MODEL : GEMINI_EMBEDDING_MODEL,
+        signal,
+      );
+      queryVectors.set(model, compressEmbedding(vector));
     } catch (error) {
-      // Offline, quota, or key errors fall back to lexical retrieval.
-      recordIntelligenceIssue('Document search embedding', error);
+      // A failed model space falls back to lexical scoring; other spaces remain usable.
+      recordIntelligenceIssue('Document search embedding (' + model + ')', error);
     }
   }
 
@@ -746,8 +756,11 @@ function hasAdjacentChunkOverlap(
   const ranked = documents
     .map((chunk) => {
       const lexical = lexicalScore(lexicalQuery, chunk.text);
+      const model = chunk.embeddingModel ?? GEMINI_EMBEDDING_MODEL;
+      const queryVector = queryVectors.get(model);
       const semantic =
-        queryVector && chunk.embedding?.length === queryVector.length
+        queryVector && chunk.embedding?.length === queryVector.length &&
+        (chunk.embeddingDimensions === undefined || chunk.embeddingDimensions === queryVector.length)
           ? cosineSimilarityCompressed(queryVector, chunk.embedding)
           : -1;
       const score =
