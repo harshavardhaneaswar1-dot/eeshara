@@ -53,6 +53,14 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Activity completed-status parsing",
+      "points": [
+        "The Activity snapshot builder now recognises completed tags on front-end drawback items.",
+        "Existing completed and open statuses remain intact when the snapshot is regenerated."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Drawbacks checklist in Activity",
       "points": [
         "Activity page now has a Drawbacks tab with every review item, grouped by area.",
@@ -91,6 +99,17 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Preserve completed drawback statuses",
+      "commit": null,
+      "points": [
+        "Area: Settings / Activity",
+        "Updated the Activity snapshot parser to recognise [COMPLETED], [DONE], and [FIXED] tags on front-end drawback entries.",
+        "Kept the existing severity and item-number parsing intact.",
+        "Runtime regeneration and app tests are pending local verification."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Drawbacks review inside Activity",
