@@ -18,6 +18,15 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Implement Gemini embedding failover and model-aware retrieval
+- Area: RAG / Gemini embeddings / GitHub CI
+- Added Embedding 2 primary and Embedding 001 fallback paths with independent in-process API-key cursors.
+- Persisted the actual embedding model and vector dimensions per indexed chunk; retrieval creates and compares vectors within matching model spaces.
+- Removed fixed document and PDF limits while preserving PDF extraction checkpoints; documented large-file device-memory constraints.
+- Added a deterministic primary-key exhaustion/fallback regression case.
+- Kept APK builds manual-only; full AI regression, TypeScript and lint results remain unverified pending CI.
+
+
 ### 2026-12-30 - Complete UI and RAG audit follow-through (c7261a2)
 - Area: UI / RAG / Settings / CI
 - Standardized player sheet control dimensions and rounded styling; added route-level recovery boundaries.
