@@ -1045,6 +1045,7 @@ export default function FilesRoute() {
             selectedUris={selectedFiles.map((file) => file.uri)}
             onToggleSelected={toggleSelectedFile}
             onDeleteSelected={deleteSelectedFiles}
+            onClearSelection={() => setSelectedFiles([])}
             onFileLongPress={openFileDetails}
             onFilesChange={setKnownFiles}
             reloadToken={reloadToken}
