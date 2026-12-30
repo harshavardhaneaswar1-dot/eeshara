@@ -666,7 +666,7 @@ export const ACTIVITY_DATA: {
       "severity": "HIGH",
       "status": "completed",
       "title": "PDF extraction checkpoints successful pages and resumes without repeating completed batches.",
-      "details": "Each successfully extracted page range is persisted locally using the PDF content hash. Re-importing the same PDF resumes only uncovered pages. Checkpoints are cleared after indexing and app reset; retention is bounded."
+      "details": "File: src/intelligence/rag/pdf-document.ts; src/intelligence/rag/document-store.ts\n\n     Each successfully extracted page range is persisted locally using the\n     PDF content hash. Re-importing the same PDF loads the checkpoint and\n     requests only uncovered pages. Completed checkpoints are removed after\n     the indexed document is durable; app reset also clears unfinished\n     checkpoints. Retention is bounded to the newest eight partial imports.\n     Regression coverage simulates a failure on page 4 and verifies pages 1–3\n     are not requested again on retry."
     },
     {
       "id": "C3",
@@ -719,8 +719,8 @@ export const ACTIVITY_DATA: {
       "section": "D. SEMANTIC LAYER — SILENT DEGRADATION",
       "severity": "HIGH",
       "status": "completed",
-      "title": "Every semantic failure is swallowed with an empty catch — the app silently falls back to lexical search with zero diagnostics.",
-      "details": "Files: document-store.ts:262-264, conversation-retriever.ts:181,\n            memory/retriever.ts:91, assistant-tab.tsx:1545\n\n     grep for `recordError(` returns 28 call sites, NONE of them in\n     src/intelligence/. So if the embedding model name is wrong, the API key\n     is out of quota, `output_dimensionality: 768` is rejected, or the network\n     is down, RAG quietly becomes keyword matching and nobody — not the user,\n     not the diagnostics screen — ever finds out."
+      "title": "Semantic fallback and document-index embedding failures are reported to Eeshara Nurse.",
+      "details": "Files: src/intelligence/rag/document-store.ts,\n            conversation-retriever.ts, memory/retriever.ts, assistant-tab.tsx\n\n     Query-embedding failures in document, conversation and memory retrieval are\n     recorded before lexical fallback. Assistant-level retrieval failures are\n     recorded as well. Document indexing now records failed chunk embedding\n     calls and incomplete embedding batches before rethrowing, without changing\n     the existing working index. Regression coverage asserts the indexing\n     failure appears in the intelligence diagnostics callback."
     },
     {
       "id": "D2",
@@ -738,7 +738,7 @@ export const ACTIVITY_DATA: {
       "severity": "MEDIUM",
       "status": "completed",
       "title": "Gemini Embedding 2 uses documented asymmetric prompt prefixes for Q&A retrieval.",
-      "details": "False positive: query and document prompt prefixes match Google's documented Q&A retrieval format."
+      "details": "Google's Gemini Embedding 2 guidance uses `task: question answering | query:`\n     for queries and `title: {title} | text:` for documents. False-positive finding;\n     no code change was required."
     },
     {
       "id": "D4",
@@ -764,8 +764,8 @@ export const ACTIVITY_DATA: {
       "section": "D. SEMANTIC LAYER — SILENT DEGRADATION",
       "severity": "LOW",
       "status": "completed",
-      "title": "Query = the last user message only, with no query rewriting.",
-      "details": "File: assistant-tab.tsx:1527-1528\n\n     Follow-ups like \"and what about the second one?\" become the entire\n     retrieval query, so retrieval returns near-random results for\n     anaphoric/elliptical turns. Stop-word stripping makes it worse: a query\n     made only of stop words yields queryTerms = [] -> lexicalScore 0 ->\n     if the embedding also failed, no results at all."
+      "title": "Short follow-up questions now include bounded recent conversation context in the shared retrieval query.",
+      "details": "Standalone longer questions remain unchanged to avoid irrelevant history.\n     Regression tests cover standalone and referential follow-up questions."
     },
     {
       "id": "1",
@@ -881,8 +881,8 @@ export const ACTIVITY_DATA: {
       "section": "B. INFORMATION ARCHITECTURE",
       "severity": "MEDIUM",
       "status": "completed",
-      "title": "\"Downloads\" means two different things.",
-      "details": "The Downloads tab is a torrent client (magnet input, torrent tasks, file\npriority selection). Library has a \"Downloads\" segment for offline\nstreaming tracks. The README never mentions torrents or magnet links.\nFiles: src/app/(tabs)/downloads.tsx; src/components/library/library-tab.tsx;\nREADME.md."
+      "title": "The torrent-client tab and screen are labelled \"Downloader\"; Library retains \"Downloads\" for offline tracks.",
+      "details": ""
     },
     {
       "id": "14",
@@ -926,8 +926,8 @@ export const ACTIVITY_DATA: {
       "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "MEDIUM",
       "status": "completed",
-      "title": "Hero card nests a play button inside a card button.",
-      "details": "The whole card is a Pressable button, and the play control inside it is a\nsecond Pressable button. TalkBack/VoiceOver announce two buttons and focus\norder is fragile.\nFile: src/components/home/hero-card.tsx."
+      "title": "Hero-card open and play actions are sibling controls; the play button is no longer nested inside the card-open button.",
+      "details": ""
     },
     {
       "id": "19",
@@ -935,8 +935,8 @@ export const ACTIVITY_DATA: {
       "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "MEDIUM",
       "status": "completed",
-      "title": "Track rows are crowded on narrow screens.",
-      "details": "A 64px row carries 48px art, title/artist, optional \"Lyrics\" badge,\n\"YT\"/\"Jio\" badge, duration and a 44dp menu button.\nFile: src/components/track-row.tsx."
+      "title": "Track rows below 380 dp hide secondary lyrics/source badges and retain that information in the row's accessibility label.",
+      "details": ""
     },
     {
       "id": "20",
@@ -962,67 +962,67 @@ export const ACTIVITY_DATA: {
       "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "LOW",
       "status": "completed",
-      "title": "Queue grip is long-press only and has no press action.",
-      "details": "It is a Pressable with role \"button\" and no onPress, so a screen-reader\ndouble-tap does nothing on the control that looks like the reorder handle.\nFile: src/components/queue/queue-row.tsx (grip)."
+      "title": "Queue grip supports tap-to-move, long-press drag and explicit screen-reader move actions.",
+      "details": ""
     },
     {
       "id": "23",
       "group": "Front-end",
-      "section": "D. PERFORMANCE",
+      "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "MEDIUM",
       "status": "completed",
-      "title": "Home section elements and the FlatList renderer are memoized.",
+      "title": "Home rebuilds all section elements on every render.",
       "details": "sections is built inline each render with new objects and new ReactNode\ncontent, and renderItem is new. FlatList sees a new data array, so every\nmounted shelf re-renders whenever Home re-renders.\nFile: src/components/home/home-tab.tsx."
     },
     {
       "id": "24",
       "group": "Front-end",
-      "section": "D. PERFORMANCE",
+      "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "LOW",
       "status": "completed",
-      "title": "Home uses bounded FlatList virtualization rather than keeping every shelf mounted.",
-      "details": "The Home list configures initialNumToRender=3, maxToRenderPerBatch=3, windowSize=3 and removeClippedSubviews."
+      "title": "Home's FlatList uses a bounded three-viewport render window and clipped subviews; this is the chosen virtualization tradeoff.",
+      "details": ""
     },
     {
       "id": "25",
       "group": "Front-end",
-      "section": "D. PERFORMANCE",
+      "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "LOW",
       "status": "completed",
-      "title": "App-wide diagnostics hooks restore original global handlers on cleanup.",
-      "details": "Root-level console/fetch monitoring is intentional and restores previous handlers during cleanup."
+      "title": "Root diagnostics intentionally monitor console/fetch app-wide and restore prior handlers during effect cleanup.",
+      "details": ""
     },
     {
       "id": "26",
       "group": "Front-end",
-      "section": "E. SMALLER CONSISTENCY ISSUES",
+      "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "LOW",
       "status": "completed",
-      "title": "Search source chips are a mutually exclusive source selector.",
-      "details": "Selected state and source hint are exposed; the active source intentionally cannot be toggled off."
+      "title": "Search source chips are a mutually exclusive source selector with selected state and source hints; the active source intentionally remains selected.",
+      "details": ""
     },
     {
       "id": "27",
       "group": "Front-end",
-      "section": "E. SMALLER CONSISTENCY ISSUES",
+      "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "LOW",
-      "status": "open",
-      "title": "Player sheets use different control sizes and styling from the player pills, so one screen has several button languages.",
-      "details": "File: src/app/player.tsx (More, Sleep timer, Speed sheets)."
+      "status": "completed",
+      "title": "Player sheets now share touch-height and rounded control tokens across player sheet actions (More, Sleep timer, Speed), eliminating inconsistent control dimensions and corner treatments.",
+      "details": "Files: src/app/player.tsx; src/components/home/sleep-timer-sheet.tsx; src/components/player/playback-speed-sheet.tsx."
     },
     {
       "id": "28",
       "group": "Front-end",
-      "section": "E. SMALLER CONSISTENCY ISSUES",
+      "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "LOW",
-      "status": "open",
-      "title": "No per-screen error boundary.",
+      "status": "completed",
+      "title": "All app screens and route layouts expose route-level error boundaries, including the catch-all and native tab layout.",
       "details": "The only ErrorBoundary is the root route one. A crash inside a card or a\nsheet takes down the whole route.\nFile: src/app/_layout.tsx:355."
     },
     {
       "id": "29",
       "group": "Front-end",
-      "section": "E. SMALLER CONSISTENCY ISSUES",
+      "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "HIGH",
       "status": "completed",
       "title": "Reset dialog understates what is deleted.",
@@ -1031,7 +1031,7 @@ export const ACTIVITY_DATA: {
     {
       "id": "30",
       "group": "Front-end",
-      "section": "E. SMALLER CONSISTENCY ISSUES",
+      "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "MEDIUM",
       "status": "completed",
       "title": "iOS swipe-back skips the unsaved-changes prompt.",
@@ -1040,7 +1040,7 @@ export const ACTIVITY_DATA: {
     {
       "id": "31",
       "group": "Front-end",
-      "section": "E. SMALLER CONSISTENCY ISSUES",
+      "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "MEDIUM",
       "status": "completed",
       "title": "Stats \"TOTAL TIME\" counts only the top 50.",
@@ -1049,7 +1049,7 @@ export const ACTIVITY_DATA: {
     {
       "id": "32",
       "group": "Front-end",
-      "section": "E. SMALLER CONSISTENCY ISSUES",
+      "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "MEDIUM",
       "status": "completed",
       "title": "Settings search filters whole sections, not rows.",
@@ -1058,7 +1058,7 @@ export const ACTIVITY_DATA: {
     {
       "id": "33",
       "group": "Front-end",
-      "section": "E. SMALLER CONSISTENCY ISSUES",
+      "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "MEDIUM",
       "status": "completed",
       "title": "The Downloads tab has no mini-player.",
@@ -1232,8 +1232,8 @@ export const ACTIVITY_DATA: {
       "section": "H. SESSION STORE — SILENT CONVERSATION LOSS (affects retrieval too)",
       "severity": "LOW",
       "status": "completed",
-      "title": "Embedding-cache eviction is correctly conditional on durable session removal; failed writes keep the previous session and its embeddings reachable.",
-      "details": "False-positive finding. No code change needed: eviction only happens after the session is successfully removed from durable storage."
+      "title": "Embedding-cache eviction is correctly conditional on durable session removal.",
+      "details": "A failed AsyncStorage write leaves the old session in storage and in the\n     in-memory snapshot, so its embeddings remain reachable. Evicting them on\n     a failed write would instead break retrieval for a session that still exists.\n     This was a false-positive finding; no code change was needed."
     },
     {
       "id": "I1",
@@ -1296,16 +1296,16 @@ export const ACTIVITY_DATA: {
       "severity": "HIGH",
       "status": "completed",
       "title": "Content-free AI request metrics are recorded locally and displayed in Eeshara Nurse.",
-      "details": "The last 200 requests include estimated prompt/retrieved/completion tokens, summary savings, retrieval/total latency, provider attempts, source counts/relevance and failure category. Export and clear are supported. Prompt text, retrieved content, filenames, API keys and raw provider error messages are excluded."
+      "details": "Files: src/intelligence/metrics.ts, src/api/chat-ai.ts,\n     src/components/assistant/assistant-tab.tsx, src/app/diagnostics.tsx\n\n     Each request records approximate prompt/retrieved/completion token counts,\n     summary savings, retrieval latency, total latency, provider/model attempts,\n     memory/conversation/document result counts, conversation relevance and\n     failure category. Metrics are bounded to the newest 200 records, included\n     in the diagnostics export and can be cleared with the Nurse records.\n     Prompt text, retrieved content, file names, API keys and raw error messages\n     are not stored. Token counts are estimates rather than provider billing data."
     },
     {
       "id": "K4",
       "group": "Front-end",
       "section": "K. OBSERVABILITY, TESTS AND DOC DRIFT",
       "severity": "MEDIUM",
-      "status": "open",
-      "title": "Documented acceptance criteria that the code does not meet:",
-      "details": ":38  \"Retrieval must return source message/document references\"\n          -> document chunks carry a header string, but nothing is surfaced\n             as a `ChatSource` card in the UI; conversation excerpts are\n             likewise only a prompt string. The user cannot verify a claim.\n     :81  \"If the 20-message protected window alone exceeds the available\n          budget, do not silently discard it... and report the limit\"\n          -> buildFallbackHistory() includes it silently and never reports\n             anything (see A2).\n     :111 \"bounded caches with invalidation\" -> G3 has no invalidation.\n     :133 \"Memory and document retrieval are relevant, source-linked, and\n          user-deletable\" -> documents are not deletable without the\n          original file (B4).\n     :53  `evaluation/` directory -> does not exist (K1)."
+      "status": "completed",
+      "title": "Documented AI/RAG acceptance gaps are now implemented and covered by deterministic regression tests:",
+      "details": "- Chat responses surface source-linked document, conversation and web cards.\n     - Fallback history preserves the latest 20 messages and reports when that protected window exceeds the remaining token budget.\n     - Embedding caches have bounded expiry/invalidation (G3).\n     - Indexed documents are listable and individually deletable (B4).\n     - Deterministic Recall@k and MRR helpers live under src/intelligence/evaluation/ and are exercised by the AI regression suite."
     },
     {
       "id": "L1",
@@ -1340,8 +1340,8 @@ export const ACTIVITY_DATA: {
       "section": "L. ASSISTANT ORCHESTRATION (assistant-tab.tsx runChatRequest)",
       "severity": "LOW",
       "status": "completed",
-      "title": "Assistant can re-query user-indexed documents with a focused query and bounded result count.",
-      "details": "search_knowledge searches local indexed documents only, returns page-labelled evidence, records embedding failures, falls back lexically and respects cancellation. Regression tests cover the helper."
+      "title": "The assistant can re-query user-indexed documents with a focused query and bounded result count.",
+      "details": "Files: src/api/chat-ai.ts, src/components/assistant/assistant-tab.tsx,\n            src/intelligence/rag/search-tool.ts\n\n     search_knowledge is available to the model when the initial excerpts do\n     not answer the question. It searches only local, user-indexed documents,\n     returns page/document-labelled evidence, limits results to 1–6, records\n     embedding failures, falls back to lexical retrieval, and respects request\n     cancellation. Regression tests cover normalization, limits, failure\n     visibility, lexical fallback, empty queries and cancellation."
     },
     {
       "id": "34",
@@ -1349,17 +1349,17 @@ export const ACTIVITY_DATA: {
       "section": "L. ASSISTANT ORCHESTRATION (assistant-tab.tsx runChatRequest)",
       "severity": "MEDIUM",
       "status": "completed",
-      "title": "Magnet input has weak copy and no label.",
-      "details": "The primary button says \"OK\", the field has no visible label and only a\nplaceholder, and the screen does not explain what a magnet link is. A user\nwho wants saved songs meets a torrent box first. The TextInput has no\naccessibilityLabel.\nFile: src/app/(tabs)/downloads.tsx (magnet card)."
+      "title": "Magnet input now has an accessible label and a permission-focused hint.",
+      "details": ""
     },
     {
       "id": "35",
       "group": "Front-end",
       "section": "L. ASSISTANT ORCHESTRATION (assistant-tab.tsx runChatRequest)",
       "severity": "LOW",
-      "status": "open",
-      "title": "Torrent errors and cancel dialogs use the system Alert.",
-      "details": "The rest of the app uses themed sheets, confirms and toasts. The system\ndialog ignores the app theme.\nFile: src/app/(tabs)/downloads.tsx (Alert.alert calls)."
+      "status": "completed",
+      "title": "Downloader feedback now uses themed error toasts and a themed cancellation sheet instead of system Alert dialogs.",
+      "details": "File: src/app/(tabs)/downloads.tsx."
     },
     {
       "id": "36",
@@ -1376,8 +1376,8 @@ export const ACTIVITY_DATA: {
       "section": "L. ASSISTANT ORCHESTRATION (assistant-tab.tsx runChatRequest)",
       "severity": "LOW",
       "status": "completed",
-      "title": "Toast position assumes a mini-player on every screen.",
-      "details": "The bottom offset is insets.bottom + layout.miniPlayer + spacing.sm. On\npushed screens with no mini-player the toast floats too high; on the\nplayer screen it can sit over the deck or action pill.\nFile: src/components/toast.tsx (toast style bottom)."
+      "title": "Toast bottom offset accounts for route/player visibility rather than assuming a mini-player on every screen.",
+      "details": ""
     },
     {
       "id": "38",
@@ -1385,8 +1385,8 @@ export const ACTIVITY_DATA: {
       "section": "L. ASSISTANT ORCHESTRATION (assistant-tab.tsx runChatRequest)",
       "severity": "LOW",
       "status": "completed",
-      "title": "Stats \"Artists\" is the only hero number that does not animate.",
-      "details": "Plays and Songs use CountUp; Artists is plain text, so one number jumps\nwhile the others count up.\nFile: src/app/stats.tsx (heroStats)."
+      "title": "All Stats hero numbers, including Artists, use the CountUp animation.",
+      "details": "VERIFICATION NOTES"
     },
     {
       "id": "M0",
@@ -1403,8 +1403,8 @@ export const ACTIVITY_DATA: {
       "section": "M. CORRECTION TO K1 (earlier in this file)",
       "severity": "HIGH",
       "status": "completed",
-      "title": "Regression coverage exercises RAG contracts, storage races, malformed data recovery and deterministic semantic ranking.",
-      "details": "The suite now covers retrieval context, fallback history, whole-document eviction, reverse-completion index races, PDF missing markers and resume, lexical relevance, per-session retrieval fairness, malformed chats, failed memory reads, embedding diagnostics and local metrics. A synthetic MRR@1 fixture is included; representative live Gemini relevance benchmarking remains a separate evaluation limitation."
+      "title": "Regression coverage now exercises retrieval contracts, storage races, corruption recovery and deterministic ranking.",
+      "details": "File: scripts/test-ai-intelligence.cjs\n\n     Coverage includes:\n       - A1/A2 context-part limits, citation-header preservation and older-turn fallback.\n       - B1 whole-document eviction and B2 reverse-completion concurrent indexing.\n       - C1 missing PDF page markers and C2 durable page checkpoint/resume.\n       - E1/E2 phrase matching, stop words and stemming.\n       - F1 per-session recent-source fairness.\n       - H1 malformed message recovery and J1 no writes after a failed memory read.\n       - D1 document embedding failures reaching the diagnostics callback.\n       - Local telemetry privacy, standalone retriever query embedding, indexed\n         knowledge search failures/cancellation, and PDF reset cleanup.\n     A deterministic synthetic semantic fixture checks MRR@1 = 1. This is a\n     ranking-contract test, not a substitute for evaluating live Gemini vectors\n     against a representative user-document benchmark."
     },
     {
       "id": "N1",
@@ -1412,8 +1412,8 @@ export const ACTIVITY_DATA: {
       "section": "N. MORE FINDINGS FROM THE SECOND PASS",
       "severity": "MEDIUM",
       "status": "completed",
-      "title": "`getKeyRing()` is uncached and does 3 SecureStore reads on every embedding call.",
-      "details": "File: src/state/api-keys.ts:150-165\n\n       await slotWrite            // serialises behind any pending slot write\n       + getApiKey(id)            // SecureStore read\n       + getBackupKeys(id)        // SecureStore read\n       + SecureStore.getItemAsync // SecureStore read\n\n     `postEmbedding` calls it once per request (gemini-embeddings.ts:56) and\n     `requestPdfBatch` once per PDF batch (pdf-document.ts:203). SecureStore\n     on Android goes through the Keystore/Keychain and is not cheap.\n\n     Combined with L1, one chat turn can do ~5 getKeyRing() calls = ~15\n     SecureStore reads before the model is invoked. The key ring should be\n     memoised like every other store."
+      "title": "getKeyRing caches provider rings for 30 seconds and coalesces concurrent reads.",
+      "details": "Key edits, backup-key edits, active-slot changes and clearing keys invalidate\n     the cache. A revision guard prevents an in-flight stale read from repopulating it."
     },
     {
       "id": "N2",
@@ -1421,8 +1421,8 @@ export const ACTIVITY_DATA: {
       "section": "N. MORE FINDINGS FROM THE SECOND PASS",
       "severity": "MEDIUM",
       "status": "completed",
-      "title": "Chunk overlap guarantees near-duplicate results, and nothing dedupes them.",
-      "details": "File: document-store.ts:12-13,112\n\n       CHUNK_SIZE = 1000, CHUNK_OVERLAP = 140\n       start = safeEnd - CHUNK_OVERLAP\n\n     Every chunk shares 140 characters with its neighbour. A query that\n     matches inside that window ranks BOTH chunks, and with `limit = 4` (and\n     only ~1.3 chunks surviving the optimizer — A1) it is entirely possible\n     to retrieve the same paragraph twice and nothing else.\n\n     There is no MMR / no near-duplicate filter / no documentId diversity\n     constraint in `searchIndexedDocuments`, `retrieveConversationExcerpts`\n     or `retrieveRelevantMemories`."
+      "title": "Document retrieval suppresses adjacent chunks from the same source when their stored overlap is identical.",
+      "details": "A regression fixture confirms a shared matching overlap is not returned twice.\n     A zero result limit still returns an empty result."
     },
     {
       "id": "N3",
@@ -1431,7 +1431,7 @@ export const ACTIVITY_DATA: {
       "severity": "MEDIUM",
       "status": "completed",
       "title": "Optional query-vector fallback is a supported standalone retriever API, not dead code.",
-      "details": "The assistant supplies one shared query vector to avoid duplicate requests. Standalone callers can omit the vector to let a retriever embed its own query; null explicitly selects lexical-only search. Regression tests cover all three retrievers."
+      "details": "- document-store.ts\n     - conversation-retriever.ts\n     - memory/retriever.ts\n\n     The assistant supplies one shared vector to avoid duplicate query calls.\n     Direct callers can intentionally omit the vector to let each retriever\n     embed its own query; passing null explicitly selects lexical-only search.\n     Regression tests now exercise standalone document, conversation and\n     memory retrieval without a supplied vector."
     },
     {
       "id": "N4",
@@ -1439,8 +1439,8 @@ export const ACTIVITY_DATA: {
       "section": "N. MORE FINDINGS FROM THE SECOND PASS",
       "severity": "LOW",
       "status": "completed",
-      "title": "The unused per-chunk id was removed; documentId remains for storage and grouping.",
-      "details": "New chunks no longer persist the unused id field. Existing stored chunks with that extra field remain readable."
+      "title": "Removed the unused per-chunk id from IndexedDocumentChunk.",
+      "details": "documentId remains because it is used for document grouping, persistence keys,\n     eviction and removal. Existing stored chunks with the extra id field remain\n     readable; new chunks no longer write it."
     },
     {
       "id": "N5",
@@ -1448,8 +1448,8 @@ export const ACTIVITY_DATA: {
       "section": "N. MORE FINDINGS FROM THE SECOND PASS",
       "severity": "LOW",
       "status": "completed",
-      "title": "`requestPdfBatch` writes the active key slot on EVERY successful batch.",
-      "details": "File: pdf-document.ts:313 — `await saveActiveSlot('gemini', entry.slot)`\n     is unconditional, so a 100-page PDF (17 batches) performs 17 SecureStore\n     writes. `postEmbedding` (gemini-embeddings.ts:98) only writes when\n     `index > 0`, i.e. only when the primary key was NOT the one that\n     worked. The two call sites disagree about when a slot write is needed."
+      "title": "PDF extraction writes the Gemini active key slot only when fallback changes the active slot.",
+      "details": ""
     },
     {
       "id": "N6",
@@ -1457,8 +1457,8 @@ export const ACTIVITY_DATA: {
       "section": "N. MORE FINDINGS FROM THE SECOND PASS",
       "severity": "LOW",
       "status": "completed",
-      "title": "`normalizeText()` does not collapse newlines, so a text file with long runs of blank lines produces windows that trim to nothing.",
-      "details": "File: document-store.ts:96-98 — `replace(/[ \\t]+/g, ' ')` leaves '\\n'\n     runs intact. `splitCleanText` then builds a 1000-char window, trims it\n     to an empty string, skips the push (line 110) and advances. Correct but\n     wasteful, and those windows contribute nothing to the index."
+      "title": "Document normalization collapses runs of three or more newlines before chunking, avoiding empty windows.",
+      "details": ""
     },
     {
       "id": "N7",
@@ -1466,7 +1466,7 @@ export const ACTIVITY_DATA: {
       "section": "N. MORE FINDINGS FROM THE SECOND PASS",
       "severity": "LOW",
       "status": "completed",
-      "title": "`terms()` uses `toLocaleLowerCase()` with no locale in all three retrievers (document-store.ts:238, conversation-retriever.ts:33,41, memory/retriever.ts:22). Host-locale dependent tokenisation — the same query can produce different terms on different devices (tr-TR: \"I\" -> \"ı\"), so lexical recall differs by user locale for no reason.",
+      "title": "Shared lexical tokenization uses locale-independent toLowerCase normalization.",
       "details": ""
     }
   ]
