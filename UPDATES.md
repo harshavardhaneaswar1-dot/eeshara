@@ -1,0 +1,41 @@
+# Eeshara updates
+
+<!--
+This file powers the "Updates" tab on Settings -> Activity in the app.
+
+HOW THE AI UPDATES THIS PAGE
+- Put the newest entry at the TOP, directly under "## Updates".
+- Use exactly this shape:
+
+### YYYY-MM-DD - Short title
+- One plain-English change per line.
+- Keep lines short, avoid file names and developer jargon.
+
+- After editing, run `npm run activity` locally. The publish workflow also
+  runs it, which rebuilds the in-app snapshot (src/generated/activity.ts).
+- Never paste secrets, API keys, tokens or passwords in this file.
+-->
+
+## Updates
+
+### 2026-12-30 - Drawbacks checklist in Activity
+- Activity page now has a Drawbacks tab with every review item, grouped by area.
+- Filter by Open or Done, and tap any item to read the full description.
+
+### 2026-12-30 - Activity page in Settings
+- New Activity page shows recent updates, work history, and messages between your phone and the desktop.
+- "Write a message" opens GitHub so you can send a note from the app.
+- The App updates screen now shows real recent improvements instead of fixed text.
+
+### 2026-12-30 - Front-end fixes
+- Local and torrent tracks are labelled "Local" / "Saved file" and no longer show empty duration.
+- Mini-player artwork opens the full player, and swiping down asks before stopping.
+- Library panes keep their scroll position, and Home refresh works across all shelves.
+- Stats totals now count all saved plays, and Settings warns before leaving with unsaved changes.
+- Chat images and PDFs are copied into app storage so saved chats keep their attachments.
+
+### 2026-12-29 - Smarter chat and PDFs
+- You can add PDF files to the assistant and ask questions about them.
+- Long PDFs are split safely and retried if a page fails.
+- Chat history, memory notes, and documents are saved more reliably.
+- Bad or unrelated search results are ignored so answers stay on topic.

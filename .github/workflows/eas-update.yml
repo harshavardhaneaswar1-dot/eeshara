@@ -7,6 +7,11 @@ on:
       - 'src/**'
       - 'assets/**'
       - '.github/workflows/eas-update.yml'
+      - 'UPDATES.md'
+      - 'WORK_LOG.md'
+      - 'DEVICE_NOTES.md'
+      - 'DRAWBACKS.md'
+      - 'CHANGE_REQUESTS.md'
   workflow_dispatch:
     inputs:
       channel:
@@ -54,6 +59,11 @@ jobs:
       # needs the global Expo types it references, so recreate it here.
       - name: Generate Expo env types
         run: printf '/// <reference types="expo/types" />\n' > expo-env.d.ts
+
+      # Rebuild the in-app Activity snapshot from the markdown files so edits
+      # made on GitHub (updates, work log, messages) reach the published app.
+      - name: Build Activity snapshot
+        run: npm run activity
 
       - name: Typecheck
         run: npx tsc --noEmit

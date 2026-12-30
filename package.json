@@ -103,7 +103,8 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
-    "test:ai": "node scripts/test-ai-intelligence.cjs"
+    "test:ai": "node scripts/test-ai-intelligence.cjs",
+    "activity": "node scripts/build-activity.mjs"
   },
   "overrides": {
     "@expo/fingerprint": {

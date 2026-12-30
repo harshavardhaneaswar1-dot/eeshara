@@ -326,6 +326,7 @@ function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
                   <Stack.Screen name="cache" options={pushOptions()} />
                   <Stack.Screen name="diagnostics" options={pushOptions()} />
                   <Stack.Screen name="updates" options={pushOptions()} />
+          <Stack.Screen name="activity" options={pushOptions()} />
                   {/* Only ever reached via a bad link: overlay crossfade. */}
                   <Stack.Screen name="+not-found" options={sheetOptions(true)} />
                 </Stack>

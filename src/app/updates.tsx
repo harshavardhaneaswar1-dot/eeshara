@@ -10,6 +10,7 @@ import { ScreenHeader } from '@/components/screen-header';
 import { Button } from '@/components/ui';
 import { control, icon as iconSize, radius, spacing, type } from '@/constants/tokens';
 import { useMiniPlayerInset } from '@/hooks/use-mini-player-inset';
+import { ACTIVITY_DATA } from '@/generated/activity';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { haptics } from '@/utils/haptics';
 
@@ -403,9 +404,12 @@ export default function UpdatesScreen() {
           <InfoRow label="Version" value={version} />
           <InfoRow label="Channel" value={channel ?? 'Default'} />
           <Text style={styles.detailTitle}>Recent improvements</Text>
-          <Step>Clearer file details, search and settings.</Step>
-          <Step>Smoother charts, artists and playlists.</Step>
-          <Step>Small fixes and performance improvements.</Step>
+          {ACTIVITY_DATA.updates.slice(0, 3).map((update, index) => (
+            <Step key={`${update.date}-${update.title}-${index}`}>
+              <Text style={styles.emphasis}>{update.title}</Text>
+              {update.points[0] ? ` — ${update.points[0]}` : ''}
+            </Step>
+          ))}
           <Text style={styles.aboutNote}>Your library and downloads stay on this device.</Text>
         </Card>
 

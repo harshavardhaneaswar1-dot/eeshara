@@ -741,6 +741,11 @@ export default function SettingsScreen() {
             lyrics.ovh. Charts and search results belong to their respective owners.
           </Text>
           <SettingsRow
+            label="Activity & messages"
+            icon={{ ios: 'bubble.left.and.bubble.right', android: 'forum', web: 'forum' }}
+            onPress={() => router.push('/activity')}
+          />
+          <SettingsRow
             label="App updates"
             icon={{ ios: 'arrow.triangle.2.circlepath', android: 'sync', web: 'sync' }}
             onPress={checkForUpdates}

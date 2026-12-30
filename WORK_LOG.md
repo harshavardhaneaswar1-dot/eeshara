@@ -1,0 +1,52 @@
+# Work history
+
+<!--
+This file powers the "Work history" tab on Settings -> Activity in the app.
+
+HOW THE AI UPDATES THIS PAGE
+- Put the newest entry at the TOP, directly under "## Work log".
+- Use exactly this shape (the short commit hash at the end is optional):
+
+### YYYY-MM-DD - Short title (abc1234)
+- Area: Settings / RAG / Downloads / Player / ...
+- What changed, in one plain-English line per bullet.
+
+- After editing, run `npm run activity` locally to rebuild the in-app
+  snapshot (src/generated/activity.ts).
+- Never paste secrets, API keys, tokens or passwords in this file.
+-->
+
+## Work log
+
+### 2026-12-30 - Drawbacks review inside Activity
+- Area: Settings
+- Added a Drawbacks tab listing all 100 review items from DRAWBACKS.md.
+- Items are grouped by area, colour-coded by severity, and filterable by Open or Done.
+- Tapping an item expands its full description.
+
+### 2026-12-30 - Activity page and messages
+- Area: Settings
+- Added an Activity page with Updates, Work history, and Messages tabs.
+- Added UPDATES.md, WORK_LOG.md, and DEVICE_NOTES.md as the editable sources.
+- Added a local build step that packs those files into the app.
+
+### 2026-12-30 - Front-end UX and safety copy (514be7e)
+- Area: Player, Library, Search, Home, Stats, Settings, Downloads, Assistant
+- Fixed duration labels, mini-player actions, library scroll retention, and Home refresh.
+- Added local-track labels and removed YouTube links for saved files.
+- Persisted chat attachments, clarified torrent copy, and improved reset and unsaved-change guards.
+
+### 2026-12-29 - Chat, memory, and retrieval safety (dadb788)
+- Area: Assistant, Memory, RAG
+- Added hybrid scoring for conversation and memory retrieval with per-source failure handling.
+- Made embedding cache and chat-session saving safer, and blocked memory writes after load failures.
+- Added PDF missing-page retries, long-document splitting, and parallel assistant retrieval.
+
+### 2026-12-29 - RAG context and document store fixes (a94934c)
+- Area: RAG
+- Added shared lexical scoring and diagnostic issue tracking.
+- Fixed context limits, session budget, summary limits, and per-document storage with safe eviction.
+
+### 2026-12-29 - PDF ingestion for document RAG (d807034)
+- Area: RAG, Assistant
+- Added PDF text extraction and document management in the Memory screen.
