@@ -1068,7 +1068,10 @@ async function main() {
     'pelagic circulation patterns',
     3,
   );
-  const expectedRank = evaluationResult.indexOf('Deep Sea.pdf');
+  const rankedDocumentNames = [
+    ...evaluationResult.matchAll(/^\[Indexed document: ([^\]]+)\]/gm),
+  ].map((match) => (match[1] ?? '').split(' · ')[0]);
+  const expectedRank = rankedDocumentNames.indexOf('Deep Sea.pdf');
   const reciprocalRank = expectedRank >= 0 ? 1 / (expectedRank + 1) : 0;
   assert.equal(reciprocalRank, 1,
     'the deterministic semantic fixture should place its relevant source at rank 1 (MRR@1 = 1)');
