@@ -18,6 +18,10 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Fix PDF page-marker test fixture
+- Replaced a literal backslash-n with a real newline so the incomplete-page marker fixture exercises the parser's line-based marker format.
+
+
 ### 2026-12-30 - Close remaining RAG regression coverage gaps
 - Added a reverse-completion document-index race test to prove concurrent embeddings merge instead of overwriting newer documents.
 - Added a deterministic semantic-ranking fixture (MRR@1), recent-session candidate fairness test and incomplete-PDF-marker test.

@@ -241,6 +241,14 @@ export const ACTIVITY_DATA: {
   "workLog": [
     {
       "date": "2026-12-30",
+      "title": "Fix PDF page-marker test fixture",
+      "commit": null,
+      "points": [
+        "Replaced a literal backslash-n with a real newline so the incomplete-page marker fixture exercises the parser's line-based marker format."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Close remaining RAG regression coverage gaps",
       "commit": null,
       "points": [
