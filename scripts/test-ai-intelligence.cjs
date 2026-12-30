@@ -1097,8 +1097,12 @@ async function main() {
   const pendingDocumentEmbeddings = [];
   const raceEmbeddings = {
     ...docEmbeddings,
-    embedDocumentChunks: async (chunks) => new Promise((resolve) => {
-      pendingDocumentEmbeddings.push(() => resolve(chunks.map(() => makeVector(1))));
+    embedDocumentChunksWithModel: async (chunks) => new Promise((resolve) => {
+      pendingDocumentEmbeddings.push(() => resolve(chunks.map(() => ({
+        vector: makeVector(1),
+        model: 'gemini-embedding-2',
+        dimensions: 768,
+      }))));
     }),
   };
   const raceDocumentStore = loadTsModule(
@@ -1141,10 +1145,13 @@ async function main() {
     compressEmbedding: (vector) => vector.map((value) => Math.round(value * 127)),
     cosineSimilarityCompressed: embeddingModule.cosineSimilarityCompressed,
     embedSearchQuery: async () => makeVector(0, 1),
-    embedDocumentChunks: async (chunks) =>
-      chunks.map((chunk) =>
-        chunk.text.toLowerCase().includes('deep sea') ? makeVector(0, 1) : makeVector(1, 0),
-      ),
+    embedDocumentChunksWithModel: async (chunks) =>
+      chunks.map((chunk) => {
+        const vector = chunk.text.toLowerCase().includes('deep sea')
+          ? makeVector(0, 1)
+          : makeVector(1, 0);
+        return { vector, model: 'gemini-embedding-2', dimensions: 768 };
+      }),
   };
   const evaluationStore = loadTsModule(
     'src/intelligence/rag/document-store.ts',
