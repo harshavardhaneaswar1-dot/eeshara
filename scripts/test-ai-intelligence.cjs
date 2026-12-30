@@ -669,7 +669,7 @@ async function main() {
     'renumbered batch page markers map back to original PDF pages',
   );
   const incompleteMarkers = pdfModule.parseExtractedPdfPagesDetailed(
-    '--- PAGE 1 ---\nOnly the first page is present.',
+    ['--- PAGE 1 ---', 'Only the first page is present.'].join('\n'),
     1,
     3,
   );
