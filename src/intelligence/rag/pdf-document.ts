@@ -2,7 +2,10 @@ import CryptoJS from 'crypto-js';
 import { PDFDocument } from 'pdf-lib';
 
 import {
+  clearPdfExtractionCheckpoint,
   indexDocumentSections,
+  loadPdfExtractionCheckpoint,
+  savePdfExtractionCheckpoint,
   type IndexedDocumentSection,
 } from '@/intelligence/rag/document-store';
 import { recordIntelligenceIssue } from '@/intelligence/observability';
@@ -428,6 +431,7 @@ async function extractPdfBatch(args: {
   source: PDFDocument;
   pageCount: number;
   signal?: AbortSignal;
+  onBatchComplete?: (result: { sections: IndexedDocumentSection[]; coveredPages: number[] }) => Promise<void>;
 }): Promise<{ sections: IndexedDocumentSection[]; coveredPages: number[] }> {
   const { batch } = args;
   if (args.signal?.aborted) {
@@ -469,6 +473,12 @@ async function extractPdfBatch(args: {
   }
 
   const parsed = parseExtractedPdfPagesDetailed(raw, batch.startPage, batch.endPage);
+  if (parsed.sections.length > 0 || parsed.coveredPages.length > 0) {
+    await args.onBatchComplete?.({
+      sections: parsed.sections,
+      coveredPages: parsed.coveredPages,
+    });
+  }
   if (parsed.missingPages.length === 0) {
     return { sections: parsed.sections, coveredPages: parsed.coveredPages };
   }
@@ -504,28 +514,85 @@ export async function extractPdfSections(
     onNotice?: (message: string) => void;
     signal?: AbortSignal;
   } = {},
-): Promise<{ pageCount: number; sections: IndexedDocumentSection[] }> {
+): Promise<{ pageCount: number; sections: IndexedDocumentSection[]; checkpointFingerprint: string }> {
   const { pageCount, batches } = await splitPdfPageBatches(bytes);
+  const fingerprint = CryptoJS.SHA256(CryptoJS.lib.WordArray.create(bytes)).toString();
+  const checkpoint =
+    typeof loadPdfExtractionCheckpoint === 'function'
+      ? await loadPdfExtractionCheckpoint(fingerprint, pageCount).catch((error) => {
+          recordIntelligenceIssue('PDF checkpoint load', error);
+          return null;
+        })
+      : null;
   const source = await openPdf(bytes);
-  const sections: IndexedDocumentSection[] = [];
-  const coveredPages = new Set<number>();
+  const sectionsByKey = new Map<string, IndexedDocumentSection>();
+  const coveredPages = new Set<number>(checkpoint?.coveredPages ?? []);
+  for (const section of checkpoint?.sections ?? []) {
+    sectionsByKey.set((section.locator ?? '') + '\u0000' + section.text, section);
+  }
+
+  const persistProgress = async (result: {
+    sections: IndexedDocumentSection[];
+    coveredPages: number[];
+  }) => {
+    for (const section of result.sections) {
+      sectionsByKey.set((section.locator ?? '') + '\u0000' + section.text, section);
+    }
+    result.coveredPages.forEach((page) => coveredPages.add(page));
+    if (typeof savePdfExtractionCheckpoint === 'function') {
+      await savePdfExtractionCheckpoint(
+        fingerprint,
+        pageCount,
+        [...sectionsByKey.values()],
+        [...coveredPages],
+      );
+    }
+  };
+
   for (let index = 0; index < batches.length; index += 1) {
     const batch = batches[index];
     if (!batch) continue;
     if (options.signal?.aborted) {
       throw new PdfBatchError('CANCELLED', 'PDF reading was cancelled.');
     }
-    const result = await extractPdfBatch({
-      batch,
-      bytes,
-      source,
-      pageCount,
-      signal: options.signal,
-    });
-    sections.push(...result.sections);
-    result.coveredPages.forEach((page) => coveredPages.add(page));
+    const missingPages: number[] = [];
+    for (let page = batch.startPage; page <= batch.endPage; page += 1) {
+      if (!coveredPages.has(page)) missingPages.push(page);
+    }
+    if (missingPages.length === 0) {
+      options.onProgress?.(index + 1, batches.length);
+      continue;
+    }
+
+    if (missingPages.length !== batch.endPage - batch.startPage + 1) {
+      // Resume only uncovered pages rather than repeating completed batch work.
+      for (const page of missingPages) {
+        if (options.signal?.aborted) {
+          throw new PdfBatchError('CANCELLED', 'PDF reading was cancelled.');
+        }
+        const single = await buildPdfBatch(bytes, source, pageCount, page, page);
+        await extractPdfBatch({
+          batch: single,
+          bytes,
+          source,
+          pageCount,
+          signal: options.signal,
+          onBatchComplete: persistProgress,
+        });
+      }
+    } else {
+      await extractPdfBatch({
+        batch,
+        bytes,
+        source,
+        pageCount,
+        signal: options.signal,
+        onBatchComplete: persistProgress,
+      });
+    }
     options.onProgress?.(index + 1, batches.length);
   }
+
   const missing: number[] = [];
   for (let page = 1; page <= pageCount; page += 1) {
     if (!coveredPages.has(page)) missing.push(page);
@@ -533,17 +600,25 @@ export async function extractPdfSections(
   if (missing.length > 0) {
     const label =
       missing.length === 1
-        ? `page ${missing[0]}`
-        : `pages ${missing.slice(0, 8).join(', ')}${missing.length > 8 ? '…' : ''}`;
+        ? 'page ' + missing[0]
+        : 'pages ' + missing.slice(0, 8).join(', ') + (missing.length > 8 ? '…' : '');
     throw new PdfBatchError(
       'MISSING_PAGES',
-      `Gemini did not return text for ${label}. Try again.`,
+      'Gemini did not return text for ' + label + '. Try again.',
     );
   }
-  if (sections.length === 0) {
+  if (sectionsByKey.size === 0) {
+    if (typeof clearPdfExtractionCheckpoint === 'function') {
+      await clearPdfExtractionCheckpoint(fingerprint).catch(() => undefined);
+    }
     throw new Error('No readable text was found in this PDF.');
   }
-  return { pageCount, sections };
+  const sections = [...sectionsByKey.values()].sort((left, right) => {
+    const leftPage = Number(left.locator?.match(/^page (\d+)/)?.[1] ?? 0);
+    const rightPage = Number(right.locator?.match(/^page (\d+)/)?.[1] ?? 0);
+    return leftPage - rightPage;
+  });
+  return { pageCount, sections, checkpointFingerprint: fingerprint };
 }
 
 /**
@@ -558,6 +633,27 @@ export async function indexPdfDocument(args: {
   onProgress?: (progress: PdfIndexProgress) => void;
   onNotice?: (message: string) => void;
   signal?: AbortSignal;
+}): Promise<PdfIndexResult> {
+  const { pageCount, sections, checkpointFingerprint } = await extractPdfSections(args.bytes, {
+    onNotice: args.onNotice,
+    signal: args.signal,
+    onProgress: (done, total) =>
+      args.onProgress?.({ stage: 'extract', done, total }),
+  });
+  args.onProgress?.({ stage: 'embed' });
+  const chunkCount = await indexDocumentSections({
+    name: args.name,
+    sourceUri: args.sourceUri,
+    sections,
+    signal: args.signal,
+    onNotice: args.onNotice,
+  });
+  if (typeof clearPdfExtractionCheckpoint === 'function') {
+    await clearPdfExtractionCheckpoint(checkpointFingerprint).catch((error) => {
+      recordIntelligenceIssue('PDF checkpoint cleanup', error);
+    });
+  }
+  return { pageCount, chunkCount };
 }): Promise<PdfIndexResult> {
   const { pageCount, sections } = await extractPdfSections(args.bytes, {
     onNotice: args.onNotice,
