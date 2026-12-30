@@ -997,3 +997,43 @@ P. UNIFIED RETRIEVAL ARCHITECTURE — IMPLEMENTED INCREMENTALLY
 
      Fix: AI metrics now record evidence status, evidence count and whether
      the bounded second pass ran. No prompt text or retrieved content is stored.
+
+================================================================================
+Q. GEMINI EMBEDDING MODEL FAILOVER — 2026-12-30
+================================================================================
+
+[Q1] [HIGH] The 25-worker scheduler and quota-aware RPM/TPM/RPD governor are not implemented yet.
+     File: src/intelligence/embeddings/gemini-embeddings.ts
+     Current embedding batches are processed sequentially. The exported
+     GEMINI_EMBEDDING_MAX_WORKERS value documents the agreed ceiling but does
+     not create workers. Do not treat the ceiling as active concurrency.
+
+[Q2] [MEDIUM] The 7K / 1K input budgets are conservative character bounds, not
+     exact token-count enforcement.
+     File: src/intelligence/embeddings/gemini-embeddings.ts
+     Existing RAG chunks remain smaller than both model targets. The primary
+     and fallback request paths clamp text at different character ceilings,
+     but no tokenizer is used to guarantee exact 7,000 / 1,000 token sizing.
+
+[Q3] [MEDIUM] Per-model API-key cursors currently live in process memory.
+     File: src/intelligence/embeddings/gemini-embeddings.ts
+     Each model advances its own cursor after successful requests and tries
+     every configured key before failing over. Cursor position is reset when
+     the app process restarts; durable per-model cursor persistence remains.
+
+[Q4] [HIGH] Removing fixed document/PDF caps does not make arbitrarily large
+     files safe for every device.
+     Files: src/intelligence/rag/document-store.ts,
+            src/intelligence/rag/pdf-document.ts
+     The app no longer rejects content at the former fixed character, chunk,
+     byte or page thresholds. PDF parsing still loads bytes into memory and
+     device memory/storage can still be exhausted by exceptionally large files.
+     A streaming/device-aware ingestion path is still needed.
+
+[Q5] [MEDIUM] Regression and CI verification are pending for the new failover
+     and model-specific retrieval changes.
+     Files: scripts/test-ai-intelligence.cjs,
+            .github/workflows/ai-intelligence-typecheck.yml
+     A deterministic primary-key exhaustion fixture was added. Full AI
+     regression, TypeScript and lint results must be read from the GitHub
+     Actions run before this item can be closed.
