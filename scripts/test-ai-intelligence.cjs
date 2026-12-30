@@ -1139,7 +1139,7 @@ async function main() {
   assert.equal(resumed.pageCount, 6);
   assert.equal(resumeIndexed.length, 1);
   assert.deepEqual(
-    resumeIndexed[0].sections.map((section) => section.locator),
+    Array.from(resumeIndexed[0].sections, (section) => section.locator),
     ['page 1', 'page 2', 'page 3', 'page 4', 'page 5', 'page 6'],
   );
   assert.equal(
