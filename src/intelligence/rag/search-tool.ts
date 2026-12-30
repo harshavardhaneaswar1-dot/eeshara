@@ -35,3 +35,19 @@ export async function searchIndexedKnowledge(
   if (signal?.aborted) throw new Error('Document search cancelled.');
   return searchIndexedDocuments(normalizedQuery, safeLimit, queryVector, signal);
 }
+
+
+/** Extracts bounded, deduplicated document/page labels from retrieval context. */
+export function extractIndexedDocumentSources(context: string): {
+  title: string;
+  kind: 'document';
+  id: string;
+}[] {
+  const unique = new Map<string, { title: string; kind: 'document'; id: string }>();
+  for (const match of context.matchAll(/\\[Indexed document: ([^\\]]+)\\]/g)) {
+    const title = match[1].trim();
+    if (title && !unique.has(title)) unique.set(title, { title, kind: 'document', id: title });
+    if (unique.size >= 6) break;
+  }
+  return [...unique.values()];
+}

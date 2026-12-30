@@ -2977,7 +2977,9 @@ export type ChatMergeResult = {
 /** One source card shown under a reply that used web search. */
 export type ChatSource = {
   title: string;
-  url: string;
+  url?: string;
+  kind?: 'web' | 'document' | 'conversation';
+  id?: string;
 };
 
 /** One persisted step in a reply's tool timeline. */
@@ -3048,6 +3050,8 @@ export type ChatRequestOptions = {
   managePlaylist?: (action: ChatPlaylistAction) => Promise<ChatLibraryActionResult>;
   /** Renames the current conversation for the Recent chats drawer. */
   renameChat?: (title: string) => Promise<ChatLibraryActionResult>;
+  /** Local document/conversation references retrieved before the model call. */
+  retrievedSources?: ChatSource[];
   /** Searches user-indexed documents when initial retrieved excerpts are insufficient. */
   searchKnowledge?: (query: string, limit: number) => Promise<string>;
   /** Sets, changes or clears the sleep timer. */
@@ -3413,13 +3417,19 @@ export async function requestChatReply(
   const noteTool = (name: string, label: string, ok: boolean) => {
     toolTrace.push({ name, label: truncate(label, 160), ok });
   };
+  const sourceKey = (source: ChatSource) =>
+    source.url ? `url:${source.url}` : `${source.kind ?? 'local'}:${source.id ?? source.title}`;
   const addSources = (items: ChatSource[]) => {
     for (const item of items) {
-      if (!item.url || sources.some((existing) => existing.url === item.url)) continue;
+      if (sources.some((existing) => sourceKey(existing) === sourceKey(item))) continue;
       if (sources.length >= 6) break;
-      sources.push({ title: item.title.trim() || hostLabel(item.url), url: item.url });
+      sources.push({
+        ...item,
+        title: item.title.trim() || (item.url ? hostLabel(item.url) : 'Local source'),
+      });
     }
   };
+  addSources(options.retrievedSources ?? []);
   const buildReply = (text: string, model: ChatModelId): ChatReply => ({
     text,
     model,
@@ -3906,6 +3916,15 @@ export async function requestChatReply(
             const result = options.searchKnowledge
               ? await options.searchKnowledge(knowledgeQuery, knowledgeLimit)
               : 'Indexed-document search is unavailable in this session.';
+            const documentSources = Array.from(
+              result.matchAll(/\\[Indexed document: ([^\\]]+)\\]/g),
+              (match) => ({
+                title: match[1].trim(),
+                kind: 'document' as const,
+                id: match[1].trim(),
+              }),
+            );
+            addSources(documentSources);
             conversation.push({
               role: 'user',
               content:
