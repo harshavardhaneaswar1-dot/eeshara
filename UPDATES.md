@@ -1,12 +1,3 @@
-## 2026-12-30 — Audit follow-through
-
-- Standardized player sheet control dimensions and rounded styling.
-- Added route-level recovery boundaries to the catch-all and native tab layout.
-- Replaced Downloader system alerts with themed error toasts and a themed cancellation sheet.
-- Added a user-visible protected-history budget warning while preserving the latest 20 messages.
-- Added deterministic Recall@k and MRR helpers to the AI regression suite.
-- Android APK remains skipped with [no-apk].
-
 # Eeshara updates
 
 <!--
@@ -26,6 +17,15 @@ HOW THE AI UPDATES THIS PAGE
 -->
 
 ## Updates
+
+### 2026-12-30 - Complete UI and RAG audit follow-through
+- Standardized player sheet control dimensions and rounded styling.
+- Added route-level recovery boundaries to the catch-all and native tab layout.
+- Replaced Downloader system alerts with themed error toasts and a themed cancellation sheet.
+- Added a user-visible protected-history budget warning while preserving the latest 20 messages.
+- Added deterministic Recall@k and MRR helpers to the AI regression suite.
+- Android APK remains skipped with [no-apk].
+
 
 ### 2026-12-30 - Expand RAG and storage regression coverage
 - Added tests for concurrent document indexing, fair retrieval across saved sessions, missing PDF page markers and recovery from malformed chat messages.

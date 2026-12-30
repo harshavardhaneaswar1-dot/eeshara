@@ -1,12 +1,3 @@
-## 2026-12-30 — Audit follow-through
-
-- Standardized player sheet control sizing/radius and completed route-boundary coverage for the not-found route and native tab layout.
-- Replaced Downloader Alert dialogs with themed feedback and a themed three-action cancellation sheet.
-- Extended fallback-history budget reporting and regression coverage; protected recent messages remain intact even when they exceed the available budget.
-- Added offline Recall@k and mean reciprocal rank helpers with deterministic tests.
-- Updated DRAWBACKS.md and AI intelligence documentation. EAS publish regenerates src/generated/activity.ts from these markdown entries.
-- No APK build or artifact requested.
-
 # Work history
 
 <!--
@@ -26,6 +17,15 @@ HOW THE AI UPDATES THIS PAGE
 -->
 
 ## Work log
+
+### 2026-12-30 - Complete UI and RAG audit follow-through (c7261a2)
+- Area: UI / RAG / Settings / CI
+- Standardized player sheet control dimensions and rounded styling; added route-level recovery boundaries.
+- Replaced Downloader system alerts with themed error toasts and a themed cancellation sheet.
+- Added protected-history budget overflow reporting while preserving the latest 20 messages.
+- Added deterministic Recall@k and MRR evaluation helpers with regression coverage.
+- Kept Android APK builds skipped with [no-apk].
+
 
 ### 2026-12-30 - Fix PDF page-marker test fixture
 - Replaced a literal backslash-n with a real newline so the incomplete-page marker fixture exercises the parser's line-based marker format.

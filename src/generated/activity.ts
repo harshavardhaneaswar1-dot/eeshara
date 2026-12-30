@@ -53,37 +53,48 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Complete UI and RAG audit follow-through",
+      "points": [
+        "Standardized player sheet control dimensions and rounded styling.",
+        "Added route-level recovery boundaries to the catch-all and native tab layout.",
+        "Replaced Downloader system alerts with themed error toasts and a themed cancellation sheet.",
+        "Added a user-visible protected-history budget warning while preserving the latest 20 messages.",
+        "Added deterministic Recall@k and MRR helpers to the AI regression suite.",
+        "Android APK remains skipped with [no-apk]."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Expand RAG and storage regression coverage",
       "points": [
-        "Added tests for concurrent document indexing, fair retrieval across saved sessions, missing PDF markers and malformed chat recovery.",
-        "Added a deterministic semantic-ranking fixture; live-model relevance benchmarking remains separate."
+        "Added tests for concurrent document indexing, fair retrieval across saved sessions, missing PDF page markers and recovery from malformed chat messages.",
+        "Added a deterministic semantic-ranking fixture; real-device and live-model relevance benchmarking remains separate."
       ]
     },
     {
       "date": "2026-12-30",
       "title": "Add reliable on-demand indexed knowledge search",
       "points": [
-        "The assistant can search user-indexed documents again when the initial excerpts are insufficient.",
+        "The assistant can now search user-indexed documents again when the initial excerpts are insufficient.",
         "Search requests normalize the query, cap result counts, report embedding errors, use lexical fallback and respect cancellation.",
-        "Home section construction and its list renderer are memoized."
+        "Home section construction and its list renderer are memoized to reduce unnecessary work during unrelated updates."
       ]
     },
     {
       "date": "2026-12-30",
       "title": "Report document indexing embedding failures",
       "points": [
-        "Document chunk embedding failures now appear in Eeshara Nurse diagnostics.",
-        "Cancellation is not reported as an error; failed indexing preserves the existing document.",
-        "Added a regression assertion for indexing-failure observability."
+        "Document chunk embedding failures now appear in Eeshara Nurse diagnostics instead of failing without an intelligence-layer record.",
+        "Cancellation is not reported as an error; failed indexing still preserves the existing document."
       ]
     },
     {
       "date": "2026-12-30",
       "title": "Add local AI request telemetry",
       "points": [
-        "Assistant requests record estimated tokens, summary savings, retrieval/total latency, provider attempts, retrieval counts/relevance and failure categories.",
-        "Eeshara Nurse displays the metrics and includes them in export; the newest 200 records are kept locally.",
-        "Prompt/retrieved text, file names, API keys and raw provider errors are excluded."
+        "Assistant requests now record estimated prompt/retrieved/completion tokens, summary savings, retrieval/total latency, provider attempts, retrieval counts/relevance and failure categories.",
+        "Eeshara Nurse displays averages and success rate, exports the numeric records and clears them with diagnostic history.",
+        "Local telemetry is capped at 200 records and excludes prompt text, retrieved content, file names, API keys and raw provider errors."
       ]
     },
     {
@@ -91,9 +102,9 @@ export const ACTIVITY_DATA: {
       "title": "Resume PDF extraction from durable page checkpoints",
       "points": [
         "Successfully extracted PDF pages are checkpointed locally by content hash.",
-        "Re-importing the same PDF resumes from missing pages rather than repeating completed requests.",
-        "Checkpoints are removed after successful indexing and app reset, with retention bounded to eight partial imports.",
-        "Added a regression for a failure after the first three pages and a successful resume."
+        "Re-importing the same PDF resumes from missing pages rather than repeating completed page requests.",
+        "Checkpoints are removed after successful indexing, bounded to eight recent partial imports, and removed on app reset.",
+        "Added a regression scenario for a failure after the first three pages and a successful resume."
       ]
     },
     {
@@ -117,35 +128,35 @@ export const ACTIVITY_DATA: {
       "date": "2026-12-30",
       "title": "Clarify Downloader and compact narrow track rows",
       "points": [
-        "Renamed the torrent-client destination to Downloader to distinguish it from offline Downloads in Library.",
-        "Narrow track rows hide secondary source/lyrics badges while preserving the information in the accessibility label.",
-        "Reconciled Home virtualization, app-wide diagnostics cleanup and the single-source search selector as intentional behavior."
+        "Renamed the torrent-client destination to Downloader so it is distinct from offline Downloads in Library.",
+        "Narrow track rows hide secondary source/lyrics badges while preserving that information in the row's accessibility label.",
+        "Reconciled the documented Home virtualization, app-wide diagnostics cleanup and single-source search selector as intentional behavior."
       ]
     },
     {
       "date": "2026-12-30",
       "title": "Improve Library navigation and reconcile UI findings",
       "points": [
-        "The Library segment strip scrolls the selected segment into view on narrow screens.",
-        "Added an accessible label and permission-focused hint to the magnet input.",
-        "Reconciled existing fixes for the unused player component, torrent notice, Files/Library labels, mini-player actions, reset warning, settings navigation, all-time stats, Downloads mini-player and media tile sizing."
+        "The Library segment strip now scrolls the selected segment into view on narrow screens.",
+        "Added an explicit accessibility label and permission-focused hint to the magnet input.",
+        "Reconciled existing fixes for the unused player component, torrent data-use notice, Files/Library labels, mini-player actions, reset warning, settings navigation, all-time stats, Downloads mini-player and media tile sizing."
       ]
     },
     {
       "date": "2026-12-30",
       "title": "Recover PDF extraction from failed multi-page batches",
       "points": [
-        "Failed multi-page PDF requests retry as smaller page ranges down to individual pages.",
-        "Cancellation is not retried; single-page failures remain visible.",
-        "Durable partial-progress resume is still an open limitation."
+        "Failed multi-page PDF requests now retry as smaller page ranges down to individual pages.",
+        "Cancellation is never retried, and a failed single page still reports an error rather than silently indexing incomplete content.",
+        "Partial page progress is not yet persisted; the remaining resume/checkpoint limitation stays open in DRAWBACKS.md."
       ]
     },
     {
       "date": "2026-12-30",
       "title": "Improve retrieval for short follow-up questions",
       "points": [
-        "Short follow-ups include bounded recent-turn context in the shared retrieval query.",
-        "Standalone longer questions remain unchanged.",
+        "Short or referential follow-up questions now include a bounded recent-turn context when building the shared retrieval query.",
+        "Standalone longer questions remain unchanged to avoid adding irrelevant history.",
         "Added regression tests for both query paths."
       ]
     },
@@ -153,17 +164,17 @@ export const ACTIVITY_DATA: {
       "date": "2026-12-30",
       "title": "Reduce embedding and document-index overhead",
       "points": [
-        "PDF extraction writes the active Gemini key slot only when fallback changes it.",
+        "PDF extraction only persists a Gemini key-slot change when fallback actually changes the active slot.",
         "Document text normalization collapses excessive blank lines before chunking.",
-        "Lexical retrieval uses locale-independent lowercase normalization."
+        "Confirmed lexical retrieval uses locale-independent lowercase normalization across retrievers."
       ]
     },
     {
       "date": "2026-12-30",
       "title": "Keep chat history consistent when storage fails",
       "points": [
-        "Failed chat actions now report storage errors instead of showing false success.",
-        "Failed writes preserve the last durable chat list.",
+        "Failed chat saves, renames, duplicates, pins and deletes now report the failure instead of showing a false success.",
+        "Failed writes preserve the last durable chat list rather than replacing the in-memory cache.",
         "Added regression coverage for simulated storage-full failures."
       ]
     },
@@ -241,6 +252,19 @@ export const ACTIVITY_DATA: {
   "workLog": [
     {
       "date": "2026-12-30",
+      "title": "Complete UI and RAG audit follow-through",
+      "commit": "c7261a2",
+      "points": [
+        "Area: UI / RAG / Settings / CI",
+        "Standardized player sheet control dimensions and rounded styling; added route-level recovery boundaries.",
+        "Replaced Downloader system alerts with themed error toasts and a themed cancellation sheet.",
+        "Added protected-history budget overflow reporting while preserving the latest 20 messages.",
+        "Added deterministic Recall@k and MRR evaluation helpers with regression coverage.",
+        "Kept Android APK builds skipped with [no-apk]."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Fix PDF page-marker test fixture",
       "commit": null,
       "points": [
@@ -252,9 +276,10 @@ export const ACTIVITY_DATA: {
       "title": "Close remaining RAG regression coverage gaps",
       "commit": null,
       "points": [
-        "Added a reverse-completion document-index race test and a deterministic semantic-ranking fixture.",
-        "Added recent-session fairness, missing PDF marker and malformed chat recovery tests.",
-        "Reconciled M1 with the regression contracts now exercised; live Gemini benchmark quality remains open as a separate evaluation task."
+        "Added a reverse-completion document-index race test to prove concurrent embeddings merge instead of overwriting newer documents.",
+        "Added a deterministic semantic-ranking fixture (MRR@1), recent-session candidate fairness test and incomplete-PDF-marker test.",
+        "Added malformed chat-message recovery coverage so one invalid message does not discard a valid conversation.",
+        "Reconciled M1 with the regression contracts now exercised; live Gemini benchmark quality remains an explicit evaluation limitation."
       ]
     },
     {
@@ -262,9 +287,9 @@ export const ACTIVITY_DATA: {
       "title": "Add reliable on-demand knowledge search and memoized Home sections",
       "commit": null,
       "points": [
-        "Added a tested local knowledge-search helper with query normalization, bounded results, diagnostics, lexical fallback and cancellation.",
-        "Connected the assistant search_knowledge tool and added regression tests for success and failure paths.",
-        "Verified Home section useMemo and FlatList render callback useCallback; corrected the literal newline source typo."
+        "Extracted local knowledge search into a tested helper with query normalization, 1–6 result bounds, diagnostics on embedding failure, lexical fallback and AbortSignal handling.",
+        "Connected the assistant's search_knowledge tool to the helper and added regression tests for success, limit bounds, embedding failure, empty query and cancellation.",
+        "Verified Home section construction uses useMemo and its FlatList render callback uses useCallback; corrected its literal newline source typo."
       ]
     },
     {
@@ -272,9 +297,9 @@ export const ACTIVITY_DATA: {
       "title": "Report document indexing embedding failures",
       "commit": null,
       "points": [
-        "Document chunk embedding failures and incomplete embedding batches now create intelligence diagnostics.",
-        "Failed re-index still preserves existing knowledge; cancellation is not logged as failure.",
-        "Added regression coverage for the diagnostics callback."
+        "Document chunk embedding failures and incomplete vector batches now create intelligence diagnostics before the indexing error is returned.",
+        "Cancellation remains silent, and a failed re-index still preserves the existing document.",
+        "Added a regression assertion that document embedding failure reaches the diagnostics callback."
       ]
     },
     {
@@ -298,9 +323,10 @@ export const ACTIVITY_DATA: {
       "title": "Implement content-free AI observability",
       "commit": null,
       "points": [
-        "Added a bounded local AI metrics store and provider-attempt callback.",
-        "Instrumented assistant requests for estimated tokens, summary savings, latency, source counts, relevance, attempts and failures.",
-        "Added an Eeshara Nurse metrics panel, export/clear support and regression tests for sensitive-field exclusion."
+        "Added a bounded local AI metrics store and a provider-attempt callback.",
+        "Instrumented assistant requests for estimated tokens, summary savings, total/retrieval latency, source counts, relevance, model attempts and failures.",
+        "Added telemetry panels to Eeshara Nurse, included records in export and cleared telemetry with diagnostics.",
+        "Added regression tests for persistence, retrieval, clearing and exclusion of sensitive/unrecognized fields."
       ]
     },
     {
@@ -316,9 +342,10 @@ export const ACTIVITY_DATA: {
       "title": "Complete durable PDF extraction resume",
       "commit": null,
       "points": [
-        "Added content-addressed PDF checkpoints with serialized merge writes and bounded retention.",
-        "Saved completed page ranges and resumed only uncovered pages.",
-        "Added regression coverage for mid-document failure, resume and app-reset cleanup."
+        "Added content-addressed PDF extraction checkpoints with serialized merge writes and bounded retention.",
+        "Saved each completed page range and made retries request only uncovered pages.",
+        "Cleared checkpoints after successful indexing; app reset also removes abandoned checkpoints.",
+        "Added regression coverage for mid-document failure, resume and reset cleanup."
       ]
     },
     {
@@ -326,9 +353,9 @@ export const ACTIVITY_DATA: {
       "title": "Remove vestigial document chunk identifiers",
       "commit": null,
       "points": [
-        "Removed the unused per-chunk id from new document chunks while retaining documentId.",
-        "Added a regression assertion for the persisted chunk shape and backward compatibility.",
-        "Updated audit descriptions to match current source behavior."
+        "Removed the unused per-chunk id from new document chunks and relaxed validation to keep older stored chunks readable.",
+        "Added a regression assertion that documentId persists and the unused chunk id is not written.",
+        "Updated audit descriptions to match verified source behavior."
       ]
     },
     {
@@ -336,8 +363,9 @@ export const ACTIVITY_DATA: {
       "title": "Verify standalone RAG query-vector fallback",
       "commit": null,
       "points": [
-        "Added tests for standalone query embedding across document, conversation and memory retrieval.",
-        "Reconciled Toast positioning and Artists count-up findings with source."
+        "Added regression coverage for standalone document, conversation and memory retrieval when no shared query vector is supplied.",
+        "Confirmed the assistant can continue supplying one shared vector to avoid duplicate query embeddings.",
+        "Reconciled Toast positioning and Artists count-up findings with their current implementations."
       ]
     },
     {
@@ -345,9 +373,9 @@ export const ACTIVITY_DATA: {
       "title": "Clarify Downloader and compact narrow track rows",
       "commit": null,
       "points": [
-        "Renamed the Downloads tab and screen heading to Downloader.",
-        "Added a compact track-row layout below 380 dp with source/lyrics details retained for accessibility.",
-        "Closed false-positive findings for bounded Home virtualization, diagnostics cleanup and single-source search modes."
+        "Renamed the Downloads tab and screen heading to Downloader, avoiding ambiguity with Library's offline Downloads.",
+        "Added a compact track-row layout below 380 dp; source and lyrics details remain in the accessibility label.",
+        "Closed false-positive findings for bounded Home virtualization, restored app-wide diagnostics hooks and single-source search modes."
       ]
     },
     {
@@ -383,7 +411,8 @@ export const ACTIVITY_DATA: {
       "points": [
         "Added selected-segment auto-scroll for narrow Library layouts.",
         "Added accessible labeling to the magnet input.",
-        "Verified existing UI fixes and corrected the H4 false-positive finding."
+        "Verified and closed UI findings already addressed in source: player component cleanup, torrent notice, Files/Library labels, mini-player actions, reset scope, settings back/save behavior, all-time stats, Downloads mini-player and fixed media tile widths.",
+        "Corrected the H4 false positive: embedding eviction is intentionally tied to successful durable session removal."
       ]
     },
     {
@@ -391,9 +420,9 @@ export const ACTIVITY_DATA: {
       "title": "Add PDF batch recovery",
       "commit": null,
       "points": [
-        "Multi-page PDF failures split into smaller ranges and retry down to individual pages.",
-        "Added regression coverage for a multi-page failure recovered by single-page extraction.",
-        "Kept durable partial-progress resume marked open."
+        "Multi-page PDF batch failures now split into smaller ranges and retry down to individual pages.",
+        "Added a regression scenario where multi-page requests fail but single-page extraction succeeds.",
+        "Kept the durable partial-progress/resume limitation open rather than marking the whole PDF finding complete."
       ]
     },
     {
@@ -401,9 +430,9 @@ export const ACTIVITY_DATA: {
       "title": "Add contextual retrieval query construction",
       "commit": null,
       "points": [
-        "Added a bounded recent-turn query builder for short follow-ups.",
+        "Added a bounded recent-turn query builder for short follow-up questions.",
         "Shared the contextual query across memory, conversation and document retrieval and query embedding.",
-        "Added follow-up and standalone query tests."
+        "Added tests for follow-up and standalone query behavior."
       ]
     },
     {
@@ -422,7 +451,8 @@ export const ACTIVITY_DATA: {
       "commit": null,
       "points": [
         "Failed save, pin and delete writes preserve the last durable chat snapshot.",
-        "Rename, duplicate, pin, delete and assistant-driven rename report storage errors."
+        "Rename, duplicate, pin, delete and assistant-driven rename report storage errors.",
+        "Added regression checks for storage-full failures."
       ]
     },
     {
