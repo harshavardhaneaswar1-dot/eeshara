@@ -121,6 +121,14 @@ async function main() {
       },
     },
   );
+  const extractedSources = knowledgeSearch.extractIndexedDocumentSources(
+    '[Indexed document: Biology.pdf, page 1]\\nExcerpt A\\n' +
+    '[Indexed document: Biology.pdf, page 1]\\nDuplicate excerpt\\n' +
+    '[Indexed document: Chemistry.pdf, page 3]\\nExcerpt B',
+  );
+  assert.equal(extractedSources.length, 2);
+  assert.equal(extractedSources[0].title, 'Biology.pdf, page 1');
+  assert.equal(extractedSources[1].title, 'Chemistry.pdf, page 3');
   const knowledgeResult = await knowledgeSearch.searchIndexedKnowledge('  plant   cell structures  ', 99);
   assert.match(knowledgeResult, /Biology\.pdf/);
   assert.equal(knowledgeCalls[0].query, 'plant cell structures');

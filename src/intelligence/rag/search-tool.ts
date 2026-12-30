@@ -44,7 +44,7 @@ export function extractIndexedDocumentSources(context: string): {
   id: string;
 }[] {
   const unique = new Map<string, { title: string; kind: 'document'; id: string }>();
-  for (const match of context.matchAll(/\\[Indexed document: ([^\\]]+)\\]/g)) {
+  for (const match of context.matchAll(/\[Indexed document: ([^\]]+)\]/g)) {
     const title = match[1].trim();
     if (title && !unique.has(title)) unique.set(title, { title, kind: 'document', id: title });
     if (unique.size >= 6) break;

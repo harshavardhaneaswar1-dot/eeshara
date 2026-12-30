@@ -3917,7 +3917,7 @@ export async function requestChatReply(
               ? await options.searchKnowledge(knowledgeQuery, knowledgeLimit)
               : 'Indexed-document search is unavailable in this session.';
             const documentSources = Array.from(
-              result.matchAll(/\\[Indexed document: ([^\\]]+)\\]/g),
+              result.matchAll(/\[Indexed document: ([^\]]+)\]/g),
               (match) => ({
                 title: match[1].trim(),
                 kind: 'document' as const,
