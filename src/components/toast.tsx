@@ -2,9 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { Pressable, StyleSheet, Text } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import Animated, { FadeInDown, FadeOutDown, useReducedMotion } from 'react-native-reanimated';
+import { usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { control, layout, motion, radius, shadow, spacing, type } from '@/constants/tokens';
+import { usePlayerTrack } from '@/state/player';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
 export type ToastTone = 'success' | 'warning' | 'error';
@@ -74,6 +76,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [toastKey, setToastKey] = useState(0);
   const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotion();
+  const pathname = usePathname();
+  const track = usePlayerTrack();
+  // Only lift the toast when a floating player is actually on screen: hidden
+  // routes never show the bubble, and with nothing playing nothing is docked.
+  const hasBubble =
+    track !== null &&
+    !['/', '/setup', '/player', '/lyrics', '/file-viewer'].includes(pathname);
+  const toastBottom = insets.bottom + (hasBubble ? layout.miniPlayer : 0) + spacing.sm;
 
   useEffect(() => {
     if (!current) return;
@@ -124,7 +134,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           exiting={reduceMotion ? undefined : FadeOutDown.duration(motion.standard)}
           style={[
             styles.toast,
-            { bottom: insets.bottom + layout.miniPlayer + spacing.sm },
+            { bottom: toastBottom },
             current.action && styles.toastWithAction,
           ]}
           // Android announces polite live regions; iOS reads the alert role on

@@ -36,6 +36,7 @@ import Animated, {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { formatTime } from '@/api/jiosaavn';
+import { isLocalTrack } from '@/api/types';
 import { getYouTubeStats, type YouTubeStats } from '@/api/youtube';
 import { AnimatedSheet } from '@/components/animated-sheet';
 import { ArtworkVisibilityProvider, VisibleArtworkImage } from '@/components/artwork-visibility';
@@ -359,6 +360,7 @@ export default function PlayerScreen() {
   // that has no canonical page.
   const trackLink = useMemo(() => {
     if (!track) return null;
+    if (isLocalTrack(track)) return null;
     if (track.source === 'youtube') {
       return track.videoId ? `https://music.youtube.com/watch?v=${track.videoId}` : null;
     }
@@ -374,7 +376,11 @@ export default function PlayerScreen() {
     if (track.year) rows.push({ label: 'Year', value: track.year });
     rows.push({
       label: 'Source',
-      value: track.source === 'youtube' ? 'YouTube' : 'JioSaavn',
+      value: isLocalTrack(track)
+        ? 'Saved file'
+        : track.source === 'youtube'
+          ? 'YouTube'
+          : 'JioSaavn',
     });
     if (track.duration > 0) rows.push({ label: 'Duration', value: formatTime(track.duration) });
     if (typeof track.playCount === 'number') {
@@ -443,7 +449,7 @@ export default function PlayerScreen() {
   }, [volume, lastAudibleVolume, setVolume]);
 
   // YouTube likes/views
-  const ytVideoId = track?.source === 'youtube' ? track.videoId : null;
+  const ytVideoId = track?.source === 'youtube' && !isLocalTrack(track) ? track.videoId : null;
   const ytStats = ytVideoId ? (statsById[ytVideoId] ?? null) : null;
   const statsLabel = ytStats
     ? `${formatCount(ytStats.likeCount)} likes, ${formatCount(ytStats.viewCount)} views on YouTube`

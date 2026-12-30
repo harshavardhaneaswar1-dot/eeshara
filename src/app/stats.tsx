@@ -68,7 +68,7 @@ function StatsContent() {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const player = usePlayerActions();
-  const { topTracks, counts, distinctTracks, totalPlays } = usePlayStats();
+  const { topTracks, counts, distinctTracks, totalPlays, statsById } = usePlayStats();
   const [range, setRange] = useState<StatsRange>('all');
   const rangeStats = usePlayStatsRange(range);
   const bottomInset = useMiniPlayerInset();
@@ -87,11 +87,17 @@ function StatsContent() {
     () => rankTopArtists(topTracks, counts, TOP_TRACKS_LIMIT),
     [topTracks, counts],
   );
-  const allTimeListenedSeconds = useMemo(
-    () => totalListeningSeconds(topTracks, counts),
-    [topTracks, counts],
+  // All-time totals cover every saved track, not just the capped Top 50, so
+  // the hero total matches the Plays and Songs scopes beside it.
+  const allTracks = useMemo(
+    () => Object.values(statsById).map((stat) => stat.track),
+    [statsById],
   );
-  const allTimeArtistCount = useMemo(() => distinctArtistCount(topTracks), [topTracks]);
+  const allTimeListenedSeconds = useMemo(
+    () => totalListeningSeconds(allTracks, counts),
+    [allTracks, counts],
+  );
+  const allTimeArtistCount = useMemo(() => distinctArtistCount(allTracks), [allTracks]);
 
   const trackRows = isAll ? allTimeTrackRows : rangeStats.topTracks;
   const artistRows = isAll ? allTimeArtists : rangeStats.topArtists;
@@ -105,7 +111,7 @@ function StatsContent() {
         songs: distinctTracks,
         artists: allTimeArtistCount,
         overline: 'TOTAL TIME',
-        hint: 'in your top 50',
+        hint: 'across all your saved plays',
       }
     : {
         listenedSeconds: rangeStats.listenedSeconds,
@@ -181,7 +187,11 @@ function StatsContent() {
             </View>
             <View style={styles.heroStatDivider} />
             <View style={styles.heroStat}>
-              <Text style={styles.heroStatValue}>{summary.artists}</Text>
+              <CountUp
+                value={summary.artists}
+                format={formatCount}
+                style={styles.heroStatValue}
+              />
               <Text style={styles.heroStatLabel}>Artists</Text>
             </View>
           </View>

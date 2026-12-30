@@ -1,6 +1,6 @@
 import CryptoJS from 'crypto-js';
 import type { DocumentPickerAsset } from 'expo-document-picker';
-import { File } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 
 import { fileExtension, type RecentFile } from '../state/recent-files';
 import type { ChatAttachment } from './chat-ai';
@@ -166,6 +166,30 @@ function resolveMime(asset: DocumentPickerAsset): string {
   return ext !== '' ? (MIME_BY_EXT[ext] ?? '') : '';
 }
 
+const ATTACHMENT_DIR_NAME = 'chat-attachments';
+
+async function persistChatAttachment(
+  asset: DocumentPickerAsset,
+  buffer: ArrayBuffer,
+): Promise<string> {
+  try {
+    const dir = new Directory(Paths.document, ATTACHMENT_DIR_NAME);
+    if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+    const safeName = (asset.name || 'attachment')
+      .replace(/[^a-zA-Z0-9._-]+/g, '_')
+      .slice(-80);
+    const target = new File(
+      dir,
+      `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}-${safeName}`,
+    );
+    target.write(new Uint8Array(buffer));
+    return target.uri;
+  } catch {
+    // If copying fails (for example on web), keep the original URI.
+    return asset.uri;
+  }
+}
+
 export async function prepareChatAttachment(
   asset: DocumentPickerAsset,
 ): Promise<ChatAttachment> {
@@ -192,8 +216,11 @@ export async function prepareChatAttachment(
     if (buffer.byteLength > MAX_BINARY_BYTES) {
       throw new Error(`${asset.name} is larger than 8 MB.`);
     }
+    // Copy into app storage so saved chat bubbles keep working after the
+    // picker/cache is cleared or a temporary SAF grant expires.
+    const persistentUri = await persistChatAttachment(asset, buffer);
     return {
-      uri: asset.uri,
+      uri: persistentUri,
       name: asset.name,
       mimeType: mime,
       size,

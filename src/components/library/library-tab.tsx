@@ -166,11 +166,23 @@ export function LibraryTab() {
       </ScrollView>
 
       <View style={styles.pane}>
-        {segment === 'playlists' && <PlaylistsPane />}
-        {segment === 'downloads' && <DownloadsPane />}
-        {segment === 'favorites' && <FavoritesPane />}
-        {segment === 'history' && <HistoryPane />}
-        {segment === 'stats' && <StatsPane />}
+        {/* Panes stay mounted so switching tabs keeps each list's scroll
+            position; only the inactive ones are hidden. */}
+        <View style={[styles.paneSlot, segment !== 'playlists' && styles.paneHidden]} accessibilityElementsHidden={segment !== 'playlists'} importantForAccessibility={segment !== 'playlists' ? 'no-hide-descendants' : 'auto'}>
+          <PlaylistsPane />
+        </View>
+        <View style={[styles.paneSlot, segment !== 'downloads' && styles.paneHidden]} accessibilityElementsHidden={segment !== 'downloads'} importantForAccessibility={segment !== 'downloads' ? 'no-hide-descendants' : 'auto'}>
+          <DownloadsPane />
+        </View>
+        <View style={[styles.paneSlot, segment !== 'favorites' && styles.paneHidden]} accessibilityElementsHidden={segment !== 'favorites'} importantForAccessibility={segment !== 'favorites' ? 'no-hide-descendants' : 'auto'}>
+          <FavoritesPane />
+        </View>
+        <View style={[styles.paneSlot, segment !== 'history' && styles.paneHidden]} accessibilityElementsHidden={segment !== 'history'} importantForAccessibility={segment !== 'history' ? 'no-hide-descendants' : 'auto'}>
+          <HistoryPane />
+        </View>
+        <View style={[styles.paneSlot, segment !== 'stats' && styles.paneHidden]} accessibilityElementsHidden={segment !== 'stats'} importantForAccessibility={segment !== 'stats' ? 'no-hide-descendants' : 'auto'}>
+          <StatsPane />
+        </View>
       </View>
     </View>
   );
@@ -833,6 +845,12 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   pane: {
     flex: 1,
     paddingTop: spacing.lg,
+  },
+  paneSlot: {
+    flex: 1,
+  },
+  paneHidden: {
+    display: 'none',
   },
   paneFill: {
     flex: 1,

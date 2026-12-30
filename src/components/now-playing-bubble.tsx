@@ -2,7 +2,14 @@ import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import {
+  ActivityIndicator,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+  type AccessibilityActionEvent,
+} from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
@@ -16,11 +23,13 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
+import { isLocalTrack } from '@/api/types';
 import { PressableScale } from '@/components/pressable-scale';
 import { control, easings, layers, motion, opacity, radius, spacing, type } from '@/constants/tokens';
 import { usePlayerActions, usePlayerPlayback, usePlayerTransport } from '@/state/player';
 import { playerReturnIsFresh } from '@/state/player-return';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
+import { confirm } from '@/utils/confirm';
 import { haptics } from '@/utils/haptics';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
@@ -223,6 +232,39 @@ export function NowPlayingBubble({ style, inline = false }: NowPlayingBubbleProp
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Stopping clears the current song and the saved queue, so a downward swipe
+  // asks first instead of silently discarding the session.
+  const requestStop = useCallback(() => {
+    void confirm({
+      title: 'Stop playback?',
+      message: 'This clears the current song and queue until you play something else.',
+      confirmLabel: 'Stop',
+      cancelLabel: 'Keep playing',
+      destructive: true,
+    }).then((ok) => {
+      if (ok) {
+        haptics.medium();
+        stop();
+      }
+    });
+  }, [stop]);
+
+  const handleAccessibilityAction = useCallback(
+    (event: AccessibilityActionEvent) => {
+      const action = event.nativeEvent.actionName;
+      if (action === 'next') {
+        haptics.light();
+        next();
+      } else if (action === 'previous') {
+        haptics.light();
+        previous();
+      } else if (action === 'stop') {
+        requestStop();
+      }
+    },
+    [next, previous, requestStop],
+  );
+
   // Swipe left → next song, right → previous; drag down → stop & dismiss.
   // Two axis-locked pans raced so a drag commits to the axis it crossed
   // first — a diagonal flick can only fire one action.
@@ -289,8 +331,7 @@ export function NowPlayingBubble({ style, inline = false }: NowPlayingBubbleProp
           if (e.translationY > STOP_Y) {
             // Shared values are mutable by design.
             rideY.value = 0;
-            haptics.medium();
-            stop();
+            requestStop();
             return;
           }
           // A drag that never reached the mark just puts the card back down.
@@ -298,10 +339,10 @@ export function NowPlayingBubble({ style, inline = false }: NowPlayingBubbleProp
           rideY.value = withSpring(0, DRAG_RETURN_SPRING);
         })
         .runOnJS(true),
-    // rideY/rideActive are stable shared values — the gesture never needs
-    // rebuilding for them; stop/openPlayer are stable callbacks.
+    // rideY/rideActive are stable shared values - the gesture never needs
+    // rebuilding for them; requestStop/openPlayer are stable callbacks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [openPlayer, stop],
+    [openPlayer, requestStop],
   );
 
   const swipeGesture = useMemo(
@@ -327,17 +368,19 @@ export function NowPlayingBubble({ style, inline = false }: NowPlayingBubbleProp
           <GestureDetector gesture={swipeGesture}>
             <View
               style={styles.row}
-              accessibilityHint="Tap to open the full player, or drag up to launch it, drag down to dismiss, left or right to change song">
+              accessibilityActions={[
+                { name: 'previous', label: 'Previous song' },
+                { name: 'next', label: 'Next song' },
+                { name: 'stop', label: 'Stop playback' },
+              ]}
+              onAccessibilityAction={handleAccessibilityAction}
+              accessibilityHint="Tap the cover to open the full player. Swipe left or right to change song, drag down to stop.">
               <PressableScale
-                onPress={() => {
-                  haptics.medium();
-                  togglePlay();
-                }}
-                haptic={false}
+                onPress={openPlayer}
                 hitSlop={10}
                 style={styles.artPress}
                 accessibilityRole="button"
-                accessibilityLabel={playing ? 'Pause' : 'Play'}>
+                accessibilityLabel="Open full-screen player">
                 {track.artwork ? (
                   <Image
                     source={{ uri: rowArtwork(track.artwork) }}
@@ -370,7 +413,11 @@ export function NowPlayingBubble({ style, inline = false }: NowPlayingBubbleProp
                 <View style={styles.sourceRow}>
                   <View style={styles.sourceDot} />
                   <Text style={styles.sourceLabel}>
-                    {track.source === 'youtube' ? 'YOUTUBE' : 'JIOSAAVN'}
+                    {isLocalTrack(track)
+                      ? 'SAVED FILE'
+                      : track.source === 'youtube'
+                        ? 'YOUTUBE'
+                        : 'JIOSAAVN'}
                   </Text>
                 </View>
               </PressableScale>

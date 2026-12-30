@@ -15,8 +15,9 @@ import {
 } from 'react-native-reorderable-list';
 
 import { formatTime } from '@/api/jiosaavn';
-import type { Track } from '@/api/types';
+import { isLocalTrack, type Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
+import { useTrackDuration } from '@/state/player';
 import { PressableScale } from '@/components/pressable-scale';
 import { radius, shadow, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
@@ -84,6 +85,8 @@ function QueueRowImpl({
   // dragged cell; this drives the row's own card treatment (accent border,
   // lifted shadow, highlighted grip) so "picked up" reads before first move.
   const isDragging = useIsActive();
+  const duration = useTrackDuration(track);
+  const local = isLocalTrack(track);
 
   // Dragging is the fast path, but it is not the only path: WCAG 2.2 requires
   // a single-pointer alternative, so the same row exposes move actions on the
@@ -185,7 +188,7 @@ function QueueRowImpl({
           </Text>
         </View>
 
-        <Text style={styles.duration}>{formatTime(track.duration)}</Text>
+        <Text style={styles.duration}>{duration > 0 ? formatTime(duration) : '—'}</Text>
       </PressableScale>
     </View>
   );

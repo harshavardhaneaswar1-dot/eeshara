@@ -4,13 +4,13 @@ import { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { formatTime } from '@/api/jiosaavn';
-import type { Track } from '@/api/types';
+import { isLocalTrack, type Track } from '@/api/types';
 import { useVisibleArtwork } from '@/components/artwork-visibility';
 import { PlayingIndicator } from '@/components/playing-indicator';
 import { PressableScale } from '@/components/pressable-scale';
 import { TrackMenuButton, type MenuOption } from '@/components/track-menu-button';
 import { radius, spacing, type } from '@/constants/tokens';
-import { usePlayerTrack } from '@/state/player';
+import { usePlayerTrack, useTrackDuration } from '@/state/player';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 import { rowArtwork } from '@/utils/thumb-artwork';
 
@@ -47,7 +47,9 @@ function TrackRowImpl({
   const styles = useThemedStyles(stylesFactory);
   const currentTrack = usePlayerTrack();
   const isCurrent = currentTrack?.id === track.id;
-  const isYoutube = track.source === 'youtube';
+  const local = isLocalTrack(track);
+  const isYoutube = track.source === 'youtube' && !local;
+  const duration = useTrackDuration(track);
   const showMenu = Boolean(
     onPlayNext || onAddToQueue || onAddToPlaylist || onRemoveFromPlaylist || onRemoveDownload,
   );
@@ -160,12 +162,14 @@ function TrackRowImpl({
         <View
           style={[styles.sourceBadge, isYoutube ? styles.badgeYt : styles.badgeJio]}
           accessible
-          accessibilityLabel={isYoutube ? 'Source: YouTube' : 'Source: JioSaavn'}>
+          accessibilityLabel={
+            local ? 'Source: saved on this device' : isYoutube ? 'Source: YouTube' : 'Source: JioSaavn'
+          }>
           <Text style={[styles.sourceLabel, isYoutube && styles.labelYt]}>
-            {isYoutube ? 'YT' : 'Jio'}
+            {local ? 'Local' : isYoutube ? 'YT' : 'Jio'}
           </Text>
         </View>
-        <Text style={styles.duration}>{formatTime(track.duration)}</Text>
+        <Text style={styles.duration}>{duration > 0 ? formatTime(duration) : '—'}</Text>
       </PressableScale>
       {showMenu && (
         <TrackMenuButton

@@ -1,7 +1,7 @@
 import { decryptMediaUrl } from './jiosaavn';
 import { getAudioQuality } from '@/state/preferences';
 import { findDownloadedUri } from '@/state/download-index';
-import type { Track } from './types';
+import { isLocalTrack, type Track } from './types';
 import { resolveYouTubeStream } from './youtube';
 
 export interface StreamInfo {
@@ -29,6 +29,10 @@ export async function resolveStreamUrl(
     } catch {
       // index/file checks are best-effort — fall through to the network
     }
+  }
+
+  if (isLocalTrack(track) && track.source === 'youtube') {
+    throw new Error('This saved file is no longer available on this device. Download it again.');
   }
 
   if (track.source === 'youtube') {

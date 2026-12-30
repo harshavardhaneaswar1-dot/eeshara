@@ -116,6 +116,7 @@ export function usePicks(history: Track[], favorites: Track[], enabled = true) {
     seedCount: seedInfo.count,
     status,
     error: state.error,
+    refresh: () => setRetryToken((token) => token + 1),
     retry: () => setRetryToken((token) => token + 1),
   };
 }

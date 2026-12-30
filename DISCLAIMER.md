@@ -25,6 +25,13 @@ exploit copyrighted content. The offline downloads feature is intended only
 for personal, lawful use where permitted by the applicable service terms and
 local law.
 
+The Downloads tab also includes an optional BitTorrent client for magnet
+links. Peer-to-peer downloads use your internet data and bandwidth and expose
+your IP address to other peers; your network operator may monitor P2P traffic.
+You are solely responsible for making sure you have the right to download any
+file you add, and for complying with local law and the terms of the services
+you use.
+
 ## Third-party services and APIs
 
 - JioSaavn and YouTube Music (InnerTube) endpoints used here are undocumented

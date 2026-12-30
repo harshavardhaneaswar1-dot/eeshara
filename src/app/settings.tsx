@@ -1,8 +1,8 @@
 import Constants from 'expo-constants';
-import { router, useIsFocused } from 'expo-router';
+import { router, useIsFocused, useNavigation } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BackHandler,
   Platform,
@@ -150,7 +150,11 @@ export default function SettingsScreen() {
     [],
   );
 
+  const navigation = useNavigation();
+  const allowLeaveRef = useRef(false);
+
   const leave = useCallback(() => {
+    allowLeaveRef.current = true;
     if (router.canGoBack()) router.back();
     else router.replace('/home');
   }, []);
@@ -176,6 +180,35 @@ export default function SettingsScreen() {
     });
     return () => subscription.remove();
   }, [confirmDiscard, dirty, isFocused, leave]);
+
+  // iOS edge-swipe / any other removal goes through `beforeRemove`, so the
+  // unsaved-changes prompt is not bypassed outside Android.
+  useEffect(() => {
+    type NavAction = Parameters<typeof navigation.dispatch>[0];
+    type BeforeRemoveEvent = {
+      preventDefault?: () => void;
+      data?: { action?: NavAction };
+    };
+    const nav = navigation as unknown as {
+      addListener: (
+        name: 'beforeRemove',
+        callback: (event: BeforeRemoveEvent) => void,
+      ) => () => void;
+      dispatch: (action: NavAction) => void;
+    };
+    if (typeof nav.addListener !== 'function') return;
+    const unsubscribe = nav.addListener('beforeRemove', (event) => {
+      if (!dirty || !isFocused || allowLeaveRef.current) return;
+      event.preventDefault?.();
+      const action = event.data?.action;
+      void confirmDiscard().then((discard) => {
+        if (!discard || !action) return;
+        allowLeaveRef.current = true;
+        nav.dispatch(action);
+      });
+    });
+    return unsubscribe;
+  }, [navigation, dirty, isFocused, confirmDiscard]);
 
   const save = async () => {
     if (!language || !country || name.trim().length === 0) return;
@@ -315,7 +348,7 @@ export default function SettingsScreen() {
     const ok = await confirm({
       title: 'Reset app?',
       message:
-        'This erases your name, language, region, search history, play history and favorites. You will go through setup again.',
+        'This erases everything stored on this device: your name, language, region, saved playlists, favorites, search and play history, listening stats, downloaded music files, torrent records, chat history, memory notes, AI document index, saved API keys, cached embeddings and preferences. This cannot be undone, and you will go through setup again.',
       confirmLabel: 'Reset',
       destructive: true,
     });
@@ -427,6 +460,17 @@ export default function SettingsScreen() {
             />
           ) : null}
         </View>
+
+        {dirty && !shows('Profile') ? (
+          <PressableScale
+            onPress={save}
+            haptic={false}
+            style={[styles.save, !canSave && styles.saveDisabled]}
+            accessibilityRole="button"
+            accessibilityLabel="Save profile">
+            <Text style={styles.saveLabel}>Save profile changes</Text>
+          </PressableScale>
+        ) : null}
 
         {shows('Profile') ? (
         <SettingsGroup title="Profile">

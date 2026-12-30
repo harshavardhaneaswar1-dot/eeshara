@@ -20,6 +20,7 @@ An Expo (SDK 58) Android-first music and file app. Streams from two catalogues -
 - Combined music catalogue search across JioSaavn and YouTube Music.
 - Playback queue, favourites, saved playlists and sleep timer.
 - Lyrics, document viewing and an AI assistant.
+- A built-in BitTorrent client on the Downloads tab (magnet links, per-file selection, pause/resume/cancel) that writes files to shared storage. It uses your data plan and bandwidth; only download content you have the legal right to download.
 - Local device storage for personal app data; no user-account backend.
 - Native Android module and documented CI / EAS update workflow.
 

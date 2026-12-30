@@ -541,7 +541,6 @@ export default function DownloadsRoute() {
 
   return (
     <TabScreen
-      showMiniPlayer={false}
       header={
         <View style={styles.headerWrap}>
           <Text style={styles.title} accessibilityRole="header">Downloads</Text>
@@ -553,6 +552,13 @@ export default function DownloadsRoute() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled">
         <View style={styles.card}>
+          <Text style={styles.sectionTitle}>Add a magnet link</Text>
+          <Text style={styles.mutedText}>
+            Eeshara includes a BitTorrent client. Downloads use your internet data and write
+            files to this device&apos;s shared storage. Only download content you have the
+            right to download; peer-to-peer traffic is visible to your network and can be
+            monitored by your ISP.
+          </Text>
           <TextInput
             value={magnet}
             onChangeText={setMagnet}
@@ -562,6 +568,7 @@ export default function DownloadsRoute() {
             autoCorrect={false}
             style={styles.input}
             selectionColor={c.accent}
+            accessibilityLabel="Magnet link"
             multiline
           />
           <View style={styles.inputActions}>
@@ -811,6 +818,10 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
   title: {
     ...type.display,
     color: c.text,
+  },
+  label: {
+    ...type.bodySm,
+    color: c.textSecondary,
   },
   list: {
     flex: 1,

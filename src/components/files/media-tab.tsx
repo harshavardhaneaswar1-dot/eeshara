@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 
@@ -223,13 +224,21 @@ export function MediaTab({
     void load(true);
   }, [load]);
 
+  const { width: windowWidth } = useWindowDimensions();
+  const columns = isImages ? 3 : 2;
+  // Explicit tile width stops the last row's single tile from stretching to
+  // the full row width. Matches grid padding (spacing.sm each side) and gap.
+  const tileWidth = Math.floor(
+    (windowWidth - spacing.sm * 2 - spacing.sm * (columns - 1)) / columns,
+  );
+
   const renderItem = useCallback(({ item }: { item: MediaItem }) => {
     const meta = isImages
       ? [formatWhen(item.modifiedAt), item.width && item.height ? `${item.width} × ${item.height}` : ''].filter(Boolean).join(' · ')
       : [formatDuration(item.duration ?? 0), formatWhen(item.modifiedAt)].filter(Boolean).join(' · ');
     const thumbnail = isImages ? undefined : thumbCache.get(item.assetId) ?? thumbs[item.assetId];
     return (
-      <View style={styles.tile}>
+      <View style={[styles.tile, { width: tileWidth, flex: 0 }]}>
         <PressableScale
           onPress={() => openRecentFile(item)}
           onLongPress={onFileLongPress ? () => {
@@ -272,7 +281,7 @@ export function MediaTab({
         </PressableScale>
       </View>
     );
-  }, [isImages, onFileLongPress, styles, tc.accent, thumbs]);
+  }, [isImages, onFileLongPress, styles, tc.accent, thumbs, tileWidth]);
 
   const keyExtractor = useCallback((item: MediaItem) => item.assetId, []);
 
@@ -327,7 +336,7 @@ export function MediaTab({
       key={category}
       data={items}
       extraData={thumbs}
-      numColumns={isImages ? 3 : 2}
+      numColumns={columns}
       keyExtractor={keyExtractor}
       renderItem={renderItem}
       contentContainerStyle={items.length ? styles.grid : styles.empty}

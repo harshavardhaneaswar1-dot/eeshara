@@ -45,7 +45,7 @@ import {
 } from '@/api/chat-ai';
 import { isSupportedUpload, prepareChatAttachment } from '@/api/chat-attachments';
 import { resolveMusicLink } from '@/api/music-link';
-import type { Track } from '@/api/types';
+import { isLocalTrack, type Track } from '@/api/types';
 import { IS_WEB } from '@/api/web-proxy';
 import { searchYouTube } from '@/api/youtube';
 import { AnimatedSheet } from '@/components/animated-sheet';
@@ -264,7 +264,7 @@ function toChatTrack(track: Track): ChatMusicTrack {
 /** Direct link for a stored track, when the catalog gave us one. */
 function trackLink(track: Track): string | undefined {
   if (track.permaUrl) return track.permaUrl;
-  if (track.source === 'youtube' && track.videoId) {
+  if (track.source === 'youtube' && track.videoId && !isLocalTrack(track)) {
     return `https://www.youtube.com/watch?v=${track.videoId}`;
   }
   return undefined;
@@ -932,7 +932,7 @@ export function AssistantTab() {
           playCount: track.playCount,
           url:
             track.permaUrl ||
-            (track.source === 'youtube' && track.videoId
+            (track.source === 'youtube' && track.videoId && !isLocalTrack(track)
               ? `https://www.youtube.com/watch?v=${track.videoId}`
               : ''),
         }))
@@ -948,7 +948,7 @@ export function AssistantTab() {
       const tracks = await searchYouTube(query, limit);
       return tracks
         .flatMap((track) => {
-          if (track.source !== 'youtube') return [];
+          if (track.source !== 'youtube' || isLocalTrack(track)) return [];
           const url = `https://www.youtube.com/watch?v=${track.videoId}`;
           return [
             {

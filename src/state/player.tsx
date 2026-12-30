@@ -486,6 +486,11 @@ const PlayerTrackContext = createContext<Track | null | undefined>(undefined);
 const PlayerTransportContext = createContext<PlayerTransportState | null>(null);
 const PlayerPlaybackContext = createContext<PlayerPlaybackState | null>(null);
 const PlayerPrefsContext = createContext<PlayerPrefsState | null>(null);
+/** Current track id + its known length; changes only when the real duration arrives. */
+const PlayerTrackDurationContext = createContext<{ trackId: string | null; duration: number }>({
+  trackId: null,
+  duration: 0,
+});
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   // 1s status ticks: progress interpolates between ticks on the UI thread,
@@ -2041,6 +2046,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     () => ({ sleepUntil, sleepEndOfTrack, volume }),
     [sleepUntil, sleepEndOfTrack, volume],
   );
+  // A stable object that only changes when the decoded length arrives, so list
+  // rows showing the current track can display its real duration without
+  // subscribing to the 1 Hz transport clock.
+  const trackDurationValue = useMemo(
+    () => ({
+      trackId: track?.id ?? null,
+      duration: track ? (track.duration > 0 ? track.duration : status.duration) : 0,
+    }),
+    [track, status.duration],
+  );
   // Deliberately excludes currentTime/duration: this value must survive every
   // 1 Hz status tick so mini-player consumers do not re-render with it.
   const playbackValue = useMemo<PlayerPlaybackState>(
@@ -2060,11 +2075,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       <PlayerQueueContext.Provider value={queueValue}>
         <PlayerPrefsContext.Provider value={prefsValue}>
           <PlayerTrackContext.Provider value={track}>
-            <PlayerPlaybackContext.Provider value={playbackValue}>
-              <PlayerTransportContext.Provider value={transportValue}>
-                {children}
-              </PlayerTransportContext.Provider>
-            </PlayerPlaybackContext.Provider>
+            <PlayerTrackDurationContext.Provider value={trackDurationValue}>
+              <PlayerPlaybackContext.Provider value={playbackValue}>
+                <PlayerTransportContext.Provider value={transportValue}>
+                  {children}
+                </PlayerTransportContext.Provider>
+              </PlayerPlaybackContext.Provider>
+            </PlayerTrackDurationContext.Provider>
           </PlayerTrackContext.Provider>
         </PlayerPrefsContext.Provider>
       </PlayerQueueContext.Provider>
@@ -2117,6 +2134,16 @@ export function usePlayerTrack(): Track | null {
     throw new Error('usePlayerTrack must be used within PlayerProvider');
   }
   return value;
+}
+
+/**
+ * Known length in seconds for a track. Rows whose metadata says 0 (YouTube,
+ * local files) pick up the decoded length once that exact track is playing.
+ */
+export function useTrackDuration(track: Track): number {
+  const live = useContext(PlayerTrackDurationContext);
+  if (track.duration > 0) return track.duration;
+  return live.trackId === track.id ? live.duration : 0;
 }
 
 /** Volume and sleep-timer state. */

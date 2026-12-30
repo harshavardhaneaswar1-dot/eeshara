@@ -78,7 +78,7 @@ const FILTERS: FilterOption[] = [
   },
   {
     id: 'xls',
-    label: 'Xls',
+    label: 'Sheets',
     icon: { ios: 'tablecells.fill', android: 'table_chart', web: 'table_chart' },
   },
   {
@@ -164,9 +164,7 @@ function FileRow({
         style={styles.rowMain}
         accessibilityRole="button"
         accessibilityLabel={`Open ${item.name}`}
-        accessibilityHint={
-          onLongPress ? 'Hold for file details, or use the Details button' : undefined
-        }>
+        accessibilityHint={onLongPress ? 'Hold for file details' : undefined}>
         <View style={[styles.fileIcon, { backgroundColor: visual.background }]}>
           <SymbolView name={visual.icon} size={22} tintColor={visual.tint} />
         </View>
@@ -184,22 +182,6 @@ function FileRow({
           tintColor={tc.textSecondary}
         />
       </PressableScale>
-      {onLongPress ? (
-        <Chip
-          label="Details"
-          onPress={() => {
-            haptics.light();
-            onLongPress(item);
-          }}
-          trailing={
-            <SymbolView
-              name={{ ios: 'info.circle', android: 'info', web: 'info' }}
-              size={14}
-              tintColor={tc.textSecondary}
-            />
-          }
-        />
-      ) : null}
     </View>
   );
 }
@@ -598,8 +580,8 @@ export function FilesTab({
       renderItem={({ item }) => <FileRow item={item} onLongPress={onFileLongPress} />}
       ItemSeparatorComponent={() => <View style={styles.separator} />}
       ListEmptyComponent={
-        activeFilter !== 'all' ? (
-          <View style={styles.filterEmpty}>
+        <View style={styles.filterEmpty}>
+          {activeFilter !== 'all' ? (
             <EmptyBlock
               icon={FILTERS.find((f) => f.id === activeFilter)?.icon ?? { ios: 'doc', android: 'description', web: 'description' }}
               title={`No ${FILTERS.find((f) => f.id === activeFilter)?.label ?? ''} files`}
@@ -607,8 +589,16 @@ export function FilesTab({
               actionLabel="Show all"
               onAction={() => setActiveFilter('all')}
             />
-          </View>
-        ) : undefined
+          ) : (
+            <EmptyBlock
+              icon={{ ios: 'doc.text.magnifyingglass', android: 'description', web: 'description' }}
+              title="No previewable files"
+              body="Files on this device aren't a type Eeshara can preview yet. Pull down to refresh after saving a new one."
+              actionLabel="Refresh"
+              onAction={() => void load('refresh')}
+            />
+          )}
+        </View>
       }
     />
   );

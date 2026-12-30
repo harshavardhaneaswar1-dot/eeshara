@@ -44,3 +44,16 @@ export interface YoutubeTrack extends BaseTrack {
 }
 
 export type Track = JiosaavnTrack | YoutubeTrack;
+
+/**
+ * Torrent/download rows are stored as YouTube-shaped tracks with a `local-`
+ * video id so the existing queue and download index keep working. They are
+ * device files, not YouTube videos, and must never get a YouTube badge or link.
+ */
+export function isLocalTrack(track: { source: Track['source']; videoId?: string }): boolean {
+  return (
+    track.source === 'youtube' &&
+    typeof track.videoId === 'string' &&
+    track.videoId.startsWith('local-')
+  );
+}

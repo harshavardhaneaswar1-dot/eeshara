@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { memo, useCallback, useMemo, useRef, type ReactNode } from 'react';
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   FlatList,
   RefreshControl,
@@ -525,11 +525,19 @@ function HomeTabImpl({ language }: HomeTabProps) {
     allTrending.status === 'error' &&
     moods.status === 'error';
 
+  const [refreshingHome, setRefreshingHome] = useState(false);
+
   const refreshHome = () => {
     haptics.light();
-    trending.refresh();
-    allTrending.refresh();
+    setRefreshingHome(true);
+    picks.refresh();
     moods.refresh();
+    // Local shelves (history, favourites, downloads, saved playlists) come
+    // straight from state providers and update on their own; network shelves
+    // are reloaded here together under one spinner.
+    void Promise.allSettled([trending.refresh(), allTrending.refresh()]).finally(() => {
+      setRefreshingHome(false);
+    });
   };
 
   const renderSection = ({ item }: ListRenderItemInfo<HomeSection>) => (
@@ -588,7 +596,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
       }
       refreshControl={
         <RefreshControl
-          refreshing={trending.refreshing || allTrending.refreshing || moods.status === 'loading'}
+          refreshing={refreshingHome}
           onRefresh={refreshHome}
           tintColor={tc.accent}
           colors={[tc.accent]}

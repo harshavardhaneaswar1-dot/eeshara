@@ -14,7 +14,7 @@ export default function LibraryRoute() {
           <Text style={styles.title} accessibilityRole="header">
             Library
           </Text>
-          <Text style={styles.subtitle}>Playlists, downloads and listening stats</Text>
+          <Text style={styles.subtitle}>Playlists, downloads, favourites, history and stats</Text>
         </View>
       }>
       <LibraryTab />

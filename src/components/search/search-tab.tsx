@@ -519,7 +519,7 @@ export function SearchTab({ pushed = false }: { pushed?: boolean } = {}) {
               </View>
             </View>
           )}
-          {visibleSuggestions.length > 0 && (
+          {visibleSuggestions.length > 0 && search.status === 'idle' && (
             <ScrollView
               style={styles.suggestList}
               keyboardShouldPersistTaps="handled"
