@@ -155,9 +155,10 @@ export async function embedDocumentChunksWithModel(
       if (!Array.isArray(response.embeddings) || response.embeddings.length !== batch.length) {
         throw new EmbeddingRequestError('Gemini returned an incomplete batch of embeddings.', undefined, activeModel);
       }
-      result.push(...response.embeddings.map((item) => ({
-        vector: normalize(item.values), model: activeModel, dimensions: normalize(item.values).length,
-      })));
+      result.push(...response.embeddings.map((item) => {
+        const vector = normalize(item.values);
+        return { vector, model: activeModel, dimensions: vector.length };
+      }));
       offset += batch.length;
     } catch (error) {
       if (signal?.aborted || activeModel === GEMINI_EMBEDDING_FALLBACK_MODEL) throw error;
