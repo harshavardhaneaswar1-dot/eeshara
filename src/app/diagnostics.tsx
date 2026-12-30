@@ -6,6 +6,11 @@ import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { control, radius, spacing, type } from '@/constants/tokens';
 import { clearDiagnostics, getDiagnostics, type DiagnosticEntry } from '@/state/diagnostics';
+import {
+  clearIntelligenceMetrics,
+  getIntelligenceMetrics,
+  type IntelligenceMetric,
+} from '@/intelligence/metrics';
 import { useThemedColors } from '@/theme';
 
 type Filter = 'all' | DiagnosticEntry['level'];
@@ -13,6 +18,7 @@ type Filter = 'all' | DiagnosticEntry['level'];
 export default function DiagnosticsScreen() {
   const tc = useThemedColors();
   const [entries, setEntries] = useState<DiagnosticEntry[]>([]);
+  const [aiMetrics, setAiMetrics] = useState<IntelligenceMetric[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<Filter>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -20,7 +26,12 @@ export default function DiagnosticsScreen() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      setEntries(await getDiagnostics());
+      const [records, metrics] = await Promise.all([
+        getDiagnostics(),
+        getIntelligenceMetrics(),
+      ]);
+      setEntries(records);
+      setAiMetrics(metrics);
     } finally {
       setLoading(false);
     }
@@ -28,8 +39,10 @@ export default function DiagnosticsScreen() {
 
   useEffect(() => {
     let cancelled = false;
-    void getDiagnostics().then((records) => {
-      if (!cancelled) setEntries(records);
+    void Promise.all([getDiagnostics(), getIntelligenceMetrics()]).then(([records, metrics]) => {
+      if (cancelled) return;
+      setEntries(records);
+      setAiMetrics(metrics);
     }).finally(() => {
       if (!cancelled) setLoading(false);
     });
@@ -41,6 +54,28 @@ export default function DiagnosticsScreen() {
     error: entries.filter((entry) => entry.level === 'error').length,
     warning: entries.filter((entry) => entry.level === 'warning').length,
   }), [entries]);
+
+  const aiSummary = useMemo(() => {
+    const total = aiMetrics.length;
+    const average = (values: number[]) =>
+      values.length > 0 ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
+    const relevance = aiMetrics
+      .map((item) => item.conversationRelevance)
+      .filter((value): value is number => value !== null);
+    const successful = aiMetrics.filter((item) => item.success).length;
+    return {
+      total,
+      successRate: total > 0 ? Math.round((successful / total) * 100) : 0,
+      avgLatencyMs: average(aiMetrics.map((item) => item.durationMs)),
+      avgRetrievalMs: average(aiMetrics.map((item) => item.retrievalMs)),
+      avgPromptTokens: average(aiMetrics.map((item) => item.promptTokensEstimate)),
+      avgRetrievedTokens: average(aiMetrics.map((item) => item.retrievedTokensEstimate)),
+      avgSummarySavings: average(aiMetrics.map((item) => item.summarySavingsTokensEstimate)),
+      avgAttempts: average(aiMetrics.map((item) => item.providerAttempts.length)),
+      avgRelevance: average(relevance),
+      failures: total - successful,
+    };
+  }, [aiMetrics]);
 
   const visibleEntries = useMemo(
     () => filter === 'all' ? entries : entries.filter((entry) => entry.level === filter),
@@ -66,6 +101,7 @@ export default function DiagnosticsScreen() {
       generatedAt: new Date().toISOString(),
       summary: { total: entries.length, ...counts },
       entries,
+      aiMetrics,
     };
     try {
       await Share.share({
@@ -79,11 +115,11 @@ export default function DiagnosticsScreen() {
 
   const confirmClear = () => Alert.alert(
     'Clear nurse records?',
-    'This permanently removes the diagnostic history stored on this device.',
+    'This permanently removes diagnostic history and local AI request metrics stored on this device.',
     [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Clear records', style: 'destructive', onPress: () => {
-        void clearDiagnostics().then(refresh);
+        void Promise.all([clearDiagnostics(), clearIntelligenceMetrics()]).then(refresh);
       } },
     ],
   );
@@ -135,6 +171,59 @@ export default function DiagnosticsScreen() {
             <Text style={[styles.metricValue, { color: tc.warning }]}>{counts.warning}</Text>
             <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Warnings</Text>
           </View>
+        </View>
+
+        <View style={[styles.aiPanel, { backgroundColor: tc.surface1, borderColor: tc.hairline }]}>
+          <View style={styles.aiPanelHead}>
+            <View style={styles.aiPanelCopy}>
+              <Text style={[styles.sectionTitle, { color: tc.text }]}>AI request telemetry</Text>
+              <Text style={[styles.body, { color: tc.textSecondary }]}>
+                Last {aiMetrics.length} of 200 local records. Token counts are estimates, not provider-billed usage.
+              </Text>
+            </View>
+            <Text style={[styles.aiPanelCount, { color: tc.textSecondary }]}>
+              {aiMetrics.length}/200
+            </Text>
+          </View>
+          <View style={styles.metrics}>
+            <View style={[styles.metric, { backgroundColor: tc.surface2, borderColor: tc.hairline }]}>
+              <Text style={[styles.metricValue, { color: tc.text }]}>{aiSummary.total}</Text>
+              <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Requests</Text>
+            </View>
+            <View style={[styles.metric, { backgroundColor: tc.surface2, borderColor: tc.hairline }]}>
+              <Text style={[styles.metricValue, { color: tc.accent }]}>{aiSummary.successRate}%</Text>
+              <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Succeeded</Text>
+            </View>
+            <View style={[styles.metric, { backgroundColor: tc.surface2, borderColor: tc.hairline }]}>
+              <Text style={[styles.metricValue, { color: tc.text }]}>{Math.round(aiSummary.avgLatencyMs)} ms</Text>
+              <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Avg latency</Text>
+            </View>
+            <View style={[styles.metric, { backgroundColor: tc.surface2, borderColor: tc.hairline }]}>
+              <Text style={[styles.metricValue, { color: tc.text }]}>{Math.round(aiSummary.avgAttempts * 10) / 10}</Text>
+              <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Avg attempts</Text>
+            </View>
+          </View>
+          <View style={styles.metrics}>
+            <View style={[styles.metric, { backgroundColor: tc.surface2, borderColor: tc.hairline }]}>
+              <Text style={[styles.metricValue, { color: tc.text }]}>{Math.round(aiSummary.avgPromptTokens)}</Text>
+              <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Prompt tokens est.</Text>
+            </View>
+            <View style={[styles.metric, { backgroundColor: tc.surface2, borderColor: tc.hairline }]}>
+              <Text style={[styles.metricValue, { color: tc.text }]}>{Math.round(aiSummary.avgRetrievedTokens)}</Text>
+              <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Retrieved est.</Text>
+            </View>
+            <View style={[styles.metric, { backgroundColor: tc.surface2, borderColor: tc.hairline }]}>
+              <Text style={[styles.metricValue, { color: tc.text }]}>{Math.round(aiSummary.avgSummarySavings)}</Text>
+              <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Summary saved</Text>
+            </View>
+            <View style={[styles.metric, { backgroundColor: tc.surface2, borderColor: tc.hairline }]}>
+              <Text style={[styles.metricValue, { color: tc.text }]}>{aiSummary.avgRelevance ? aiSummary.avgRelevance.toFixed(2) : '—'}</Text>
+              <Text style={[styles.metricLabel, { color: tc.textSecondary }]}>Avg relevance</Text>
+            </View>
+          </View>
+          <Text style={[styles.aiPanelFoot, { color: tc.textSecondary }]}>
+            Retrieval: {Math.round(aiSummary.avgRetrievalMs)} ms average · {aiSummary.failures} failed requests. No prompt text or API keys are stored.
+          </Text>
         </View>
 
         <View style={styles.actions}>
@@ -272,6 +361,11 @@ const styles = StyleSheet.create({
   metric: { flex: 1, minWidth: 0, paddingVertical: spacing.md, paddingHorizontal: spacing.xs, borderRadius: radius.lg, borderWidth: 1, alignItems: 'center', gap: spacing.xs },
   metricValue: { ...type.title, fontVariant: ['tabular-nums'] },
   metricLabel: { ...type.caption, textAlign: 'center' },
+  aiPanel: { padding: spacing.lg, borderRadius: radius.xl, borderWidth: 1, gap: spacing.md },
+  aiPanelHead: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  aiPanelCopy: { flex: 1, gap: spacing.xs },
+  aiPanelCount: { ...type.caption, fontVariant: ['tabular-nums'] },
+  aiPanelFoot: { ...type.caption, lineHeight: 17 },
   actions: { flexDirection: 'row', gap: spacing.sm },
   primaryAction: { minHeight: control.md, flex: 1.4, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.md },
   primaryActionText: { ...type.button },
