@@ -119,7 +119,7 @@ function TrackRowImpl({
         style={[styles.row, compact && styles.rowCompact]}
         accessibilityRole="button"
         accessibilityState={{ selected: isCurrent }}
-        accessibilityLabel={`${track.title} by ${track.artist}${track.hasLyrics === true ? '. Has lyrics.' : ''} . ${local ? 'Saved on this device' : isYoutube ? 'YouTube' : 'JioSaavn'}`}>
+        accessibilityLabel={`${track.title} by ${track.artist}${track.hasLyrics === true ? '. Has lyrics.' : ''}. ${local ? 'Saved on this device' : isYoutube ? 'YouTube' : 'JioSaavn'}`}>
         <View style={styles.artWrap}>
           {artwork ? (
             <Image

@@ -197,7 +197,6 @@ export const MAX_DOCUMENT_CHARS = 280_000;
 export const MAX_STORED_CHUNKS = 500;
 
 export type IndexedDocumentChunk = {
-  id: string;
   documentId: string;
   name: string;
   sourceUri: string;
@@ -246,7 +245,6 @@ function isChunk(value: unknown): value is IndexedDocumentChunk {
   if (!value || typeof value !== 'object') return false;
   const item = value as Partial<IndexedDocumentChunk>;
   return (
-    typeof item.id === 'string' &&
     typeof item.documentId === 'string' &&
     typeof item.name === 'string' &&
     typeof item.sourceUri === 'string' &&
@@ -465,7 +463,6 @@ async function embedAndStoreDocument(args: {
     const documentId = `doc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     const createdAt = Date.now();
     const nextDocument = args.pieces.map((piece, chunkIndex): IndexedDocumentChunk => ({
-      id: `${documentId}_${chunkIndex}`,
       documentId,
       name: args.name.slice(0, 180),
       sourceUri: args.sourceUri,

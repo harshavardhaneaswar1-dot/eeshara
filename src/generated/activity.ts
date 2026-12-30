@@ -53,6 +53,15 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Remove vestigial document chunk identifiers",
+      "points": [
+        "Removed the unused per-chunk id field; documentId remains for persistence and grouping.",
+        "Existing stored chunks with the old extra id field remain compatible.",
+        "Reconciled audit details for current retrieval and UI implementations."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Verify standalone RAG query-vector fallback",
       "points": [
         "Added tests for direct document, conversation and memory retrieval without a supplied query vector.",
@@ -185,6 +194,16 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Remove vestigial document chunk identifiers",
+      "commit": null,
+      "points": [
+        "Removed the unused per-chunk id from new document chunks while retaining documentId.",
+        "Added a regression assertion for the persisted chunk shape and backward compatibility.",
+        "Updated audit descriptions to match current source behavior."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Verify standalone RAG query-vector fallback",
@@ -1262,9 +1281,9 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "N. MORE FINDINGS FROM THE SECOND PASS",
       "severity": "LOW",
-      "status": "open",
-      "title": "`IndexedDocumentChunk.id` is vestigial.",
-      "details": "`id` / `documentId` are written (document-store.ts:145-149) and\n     validated by `isChunk` (line 47-48) but never used for lookup,\n     deduplication or deletion — everything keys off `sourceUri`. Two\n     documents indexed in the same millisecond can also collide on\n     `Date.now().toString(36)` + 6 random chars."
+      "status": "completed",
+      "title": "The unused per-chunk id was removed; documentId remains for storage and grouping.",
+      "details": "New chunks no longer persist the unused id field. Existing stored chunks with that extra field remain readable."
     },
     {
       "id": "N5",

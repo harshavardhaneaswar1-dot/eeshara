@@ -242,19 +242,10 @@ D. SEMANTIC LAYER — SILENT DEGRADATION
      back to lexical, and the whole semantic layer is dead — again with no
      user-visible signal (see D1).
 
-[D3] [COMPLETED] [MEDIUM] Gemini Embedding 2 task prefixes use the documented prompt-instruction format.
-     Verified against Google's Gemini Embedding 2 documentation: `task: question answering | query:` and `title: {title} | text:` are the documented Q&A retrieval prefixes. False positive; no code change required.
-     of using the API's task_type.
-     File: gemini-embeddings.ts:134, 157
-
-       query     : "task: question answering | query: <q>"
-       document  : "title: <t> | text: <body>"
-
-     No `task_type: RETRIEVAL_QUERY / RETRIEVAL_DOCUMENT` is sent. This may be
-     fine, but it is unverified and it is the single most likely cause of
-     "retrieval returns irrelevant chunks". There is no eval/regression
-     fixture anywhere (docs/AI_INTELLIGENCE_ENGINE.md:53 planned
-     `evaluation/` — it does not exist).
+[D3] [COMPLETED] [MEDIUM] Gemini Embedding 2 uses documented asymmetric prompt prefixes for Q&A retrieval.
+     Google's Gemini Embedding 2 guidance uses `task: question answering | query:`
+     for queries and `title: {title} | text:` for documents. False-positive finding;
+     no code change was required.
 
 [D4] [COMPLETED] [MEDIUM] No cancellation for document search.
      File: document-store.ts:245-249
@@ -272,18 +263,10 @@ D. SEMANTIC LAYER — SILENT DEGRADATION
      searchIndexedDocuments('') and retrieveConversationExcerpts('')
      immediately return ''. Pure quota waste.
 
-[D6] [COMPLETED] [LOW] Query = the last user message only, with no query rewriting.
-     File: assistant-tab.tsx:1527-1528
+[D6] [COMPLETED] [LOW] Short follow-up questions now include bounded recent conversation context in the shared retrieval query.
+     Standalone longer questions remain unchanged to avoid irrelevant history.
+     Regression tests cover standalone and referential follow-up questions.
 
-     Follow-ups like "and what about the second one?" become the entire
-     retrieval query, so retrieval returns near-random results for
-     anaphoric/elliptical turns. Stop-word stripping makes it worse: a query
-     made only of stop words yields queryTerms = [] -> lexicalScore 0 ->
-     if the embedding also failed, no results at all.
-
-
-
-======================================================================
 FRONT-END DRAWBACKS (restored + new) — added 2026-12-29
 Scope: src/app, src/components, src/hooks, src/theme, src/constants only.
 No fixes applied. Line numbers are from the current code.
@@ -370,12 +353,7 @@ anywhere. It is a second player UI that will drift from the real player.
 B. INFORMATION ARCHITECTURE
 ----------------------------------------------------------------------
 
-[MEDIUM] [COMPLETED] 13. "Downloads" means two different things.
-The Downloads tab is a torrent client (magnet input, torrent tasks, file
-priority selection). Library has a "Downloads" segment for offline
-streaming tracks. The README never mentions torrents or magnet links.
-Files: src/app/(tabs)/downloads.tsx; src/components/library/library-tab.tsx;
-README.md.
+[MEDIUM] [COMPLETED] 13. The torrent-client tab and screen are labelled "Downloader"; Library retains "Downloads" for offline tracks.
 
 [MEDIUM] [COMPLETED] 14. Torrent client sits inside a music app with no visible limits.
 The Downloads tab starts magnet downloads and writes files to shared
@@ -400,16 +378,9 @@ Next, previous and stop are reachable only by swiping. There are no
 accessibilityActions and no buttons for them.
 File: src/components/now-playing-bubble.tsx.
 
-[MEDIUM] [COMPLETED] 18. Hero card nests a play button inside a card button.
-The whole card is a Pressable button, and the play control inside it is a
-second Pressable button. TalkBack/VoiceOver announce two buttons and focus
-order is fragile.
-File: src/components/home/hero-card.tsx.
+[MEDIUM] [COMPLETED] 18. Hero-card open and play actions are sibling controls; the play button is no longer nested inside the card-open button.
 
-[MEDIUM] [COMPLETED] 19. Track rows are crowded on narrow screens.
-A 64px row carries 48px art, title/artist, optional "Lyrics" badge,
-"YT"/"Jio" badge, duration and a 44dp menu button.
-File: src/components/track-row.tsx.
+[MEDIUM] [COMPLETED] 19. Track rows below 380 dp hide secondary lyrics/source badges and retain that information in the row's accessibility label.
 
 [LOW] [COMPLETED] 20. Files rows carry a second "Details" chip on every row.
 The main pressable, the Details chip and long-press all open the same
@@ -421,14 +392,7 @@ Five chips in a horizontal ScrollView; later chips are clipped with no
 scroll cue and the selected tab is not scrolled into view.
 File: src/components/library/library-tab.tsx.
 
-[LOW] [COMPLETED] 22. Queue grip is long-press only and has no press action.
-It is a Pressable with role "button" and no onPress, so a screen-reader
-double-tap does nothing on the control that looks like the reorder handle.
-File: src/components/queue/queue-row.tsx (grip).
-
-----------------------------------------------------------------------
-D. PERFORMANCE
-----------------------------------------------------------------------
+[LOW] [COMPLETED] 22. Queue grip supports tap-to-move, long-press drag and explicit screen-reader move actions.
 
 [MEDIUM] 23. Home rebuilds all section elements on every render.
 sections is built inline each render with new objects and new ReactNode
@@ -436,24 +400,11 @@ content, and renderItem is new. FlatList sees a new data array, so every
 mounted shelf re-renders whenever Home re-renders.
 File: src/components/home/home-tab.tsx.
 
-[LOW] [COMPLETED] 24. Home keeps 9-10 shelves live with windowSize 3.
-Better than a ScrollView, but the first paint still mounts the hero and
-several shelves and their images.
-File: src/components/home/home-tab.tsx (FlatList props).
+[LOW] [COMPLETED] 24. Home's FlatList uses a bounded three-viewport render window and clipped subviews; this is the chosen virtualization tradeoff.
 
-[LOW] [COMPLETED] 25. Console and fetch are monkey-patched globally at the root.
-Every console.warn/error and every failed fetch writes a diagnostic record
-to AsyncStorage. A component that logs in a loop becomes a write burst.
-File: src/app/_layout.tsx:98-160.
+[LOW] [COMPLETED] 25. Root diagnostics intentionally monitor console/fetch app-wide and restore prior handlers during effect cleanup.
 
-----------------------------------------------------------------------
-E. SMALLER CONSISTENCY ISSUES
-----------------------------------------------------------------------
-
-[LOW] [COMPLETED] 26. Search "Combine / JioSaavn / YouTube" chips behave like tabs.
-They look like combinable filters; pressing the active chip silently does
-nothing.
-File: src/components/search/search-tab.tsx.
+[LOW] [COMPLETED] 26. Search source chips are a mutually exclusive source selector with selected state and source hints; the active source intentionally remains selected.
 
 [LOW] 27. Player sheets use different control sizes and styling from the
 player pills, so one screen has several button languages.
@@ -849,12 +800,7 @@ TOP 10 BY IMPACT
          drop pages.
 
 
-[MEDIUM] [COMPLETED] 34. Magnet input has weak copy and no label.
-The primary button says "OK", the field has no visible label and only a
-placeholder, and the screen does not explain what a magnet link is. A user
-who wants saved songs meets a torrent box first. The TextInput has no
-accessibilityLabel.
-File: src/app/(tabs)/downloads.tsx (magnet card).
+[MEDIUM] [COMPLETED] 34. Magnet input now has an accessible label and a permission-focused hint.
 
 [LOW] 35. Torrent errors and cancel dialogs use the system Alert.
 The rest of the app uses themed sheets, confirms and toasts. The system
@@ -867,18 +813,10 @@ flex: 1. A final row with one or two items expands those tiles to fill the
 row, so they are wider than every other tile.
 File: src/components/files/media-tab.tsx (tile style, FlatList).
 
-[LOW] [COMPLETED] 37. Toast position assumes a mini-player on every screen.
-The bottom offset is insets.bottom + layout.miniPlayer + spacing.sm. On
-pushed screens with no mini-player the toast floats too high; on the
-player screen it can sit over the deck or action pill.
-File: src/components/toast.tsx (toast style bottom).
+[LOW] [COMPLETED] 37. Toast bottom offset accounts for route/player visibility rather than assuming a mini-player on every screen.
 
-[LOW] [COMPLETED] 38. Stats "Artists" is the only hero number that does not animate.
-Plays and Songs use CountUp; Artists is plain text, so one number jumps
-while the others count up.
-File: src/app/stats.tsx (heroStats).
+[LOW] [COMPLETED] 38. All Stats hero numbers, including Artists, use the CountUp animation.
 
-----------------------------------------------------------------------
 VERIFICATION NOTES
 ----------------------------------------------------------------------
 - npx tsc --noEmit passes (exit 0).
@@ -950,38 +888,13 @@ M. CORRECTION TO K1 (earlier in this file)
 N. MORE FINDINGS FROM THE SECOND PASS
 ================================================================================
 
-[N1] [COMPLETED] [MEDIUM] `getKeyRing()` is uncached and does 3 SecureStore reads on
-     every embedding call.
-     File: src/state/api-keys.ts:150-165
+[N1] [COMPLETED] [MEDIUM] getKeyRing caches provider rings for 30 seconds and coalesces concurrent reads.
+     Key edits, backup-key edits, active-slot changes and clearing keys invalidate
+     the cache. A revision guard prevents an in-flight stale read from repopulating it.
 
-       await slotWrite            // serialises behind any pending slot write
-       + getApiKey(id)            // SecureStore read
-       + getBackupKeys(id)        // SecureStore read
-       + SecureStore.getItemAsync // SecureStore read
-
-     `postEmbedding` calls it once per request (gemini-embeddings.ts:56) and
-     `requestPdfBatch` once per PDF batch (pdf-document.ts:203). SecureStore
-     on Android goes through the Keystore/Keychain and is not cheap.
-
-     Combined with L1, one chat turn can do ~5 getKeyRing() calls = ~15
-     SecureStore reads before the model is invoked. The key ring should be
-     memoised like every other store.
-
-[N2] [COMPLETED] [MEDIUM] Chunk overlap guarantees near-duplicate results, and nothing
-     dedupes them.
-     File: document-store.ts:12-13,112
-
-       CHUNK_SIZE = 1000, CHUNK_OVERLAP = 140
-       start = safeEnd - CHUNK_OVERLAP
-
-     Every chunk shares 140 characters with its neighbour. A query that
-     matches inside that window ranks BOTH chunks, and with `limit = 4` (and
-     only ~1.3 chunks surviving the optimizer — A1) it is entirely possible
-     to retrieve the same paragraph twice and nothing else.
-
-     There is no MMR / no near-duplicate filter / no documentId diversity
-     constraint in `searchIndexedDocuments`, `retrieveConversationExcerpts`
-     or `retrieveRelevantMemories`.
+[N2] [COMPLETED] [MEDIUM] Document retrieval suppresses adjacent chunks from the same source when their stored overlap is identical.
+     A regression fixture confirms a shared matching overlap is not returned twice.
+     A zero result limit still returns an empty result.
 
 [N3] [COMPLETED] [MEDIUM] Optional query-vector fallback is a supported standalone retriever API, not dead code.
      - document-store.ts
@@ -994,33 +907,17 @@ N. MORE FINDINGS FROM THE SECOND PASS
      Regression tests now exercise standalone document, conversation and
      memory retrieval without a supplied vector.
 
-[N4] [LOW] `IndexedDocumentChunk.id` is vestigial.
-     `id` / `documentId` are written (document-store.ts:145-149) and
-     validated by `isChunk` (line 47-48) but never used for lookup,
-     deduplication or deletion — everything keys off `sourceUri`. Two
-     documents indexed in the same millisecond can also collide on
-     `Date.now().toString(36)` + 6 random chars.
+[N4] [COMPLETED] [LOW] Removed the unused per-chunk id from IndexedDocumentChunk.
+     documentId remains because it is used for document grouping, persistence keys,
+     eviction and removal. Existing stored chunks with the extra id field remain
+     readable; new chunks no longer write it.
 
-[N5] [COMPLETED] [LOW] `requestPdfBatch` writes the active key slot on EVERY successful
-     batch.
-     File: pdf-document.ts:313 — `await saveActiveSlot('gemini', entry.slot)`
-     is unconditional, so a 100-page PDF (17 batches) performs 17 SecureStore
-     writes. `postEmbedding` (gemini-embeddings.ts:98) only writes when
-     `index > 0`, i.e. only when the primary key was NOT the one that
-     worked. The two call sites disagree about when a slot write is needed.
+[N5] [COMPLETED] [LOW] PDF extraction writes the Gemini active key slot only when fallback changes the active slot.
 
-[N6] [COMPLETED] [LOW] `normalizeText()` does not collapse newlines, so a text file with
-     long runs of blank lines produces windows that trim to nothing.
-     File: document-store.ts:96-98 — `replace(/[ \t]+/g, ' ')` leaves '\n'
-     runs intact. `splitCleanText` then builds a 1000-char window, trims it
-     to an empty string, skips the push (line 110) and advances. Correct but
-     wasteful, and those windows contribute nothing to the index.
+[N6] [COMPLETED] [LOW] Document normalization collapses runs of three or more newlines before chunking, avoiding empty windows.
 
-[N7] [COMPLETED] [LOW] `terms()` uses `toLocaleLowerCase()` with no locale in all three
-     retrievers (document-store.ts:238, conversation-retriever.ts:33,41,
-     memory/retriever.ts:22). Host-locale dependent tokenisation — the same
-     query can produce different terms on different devices (tr-TR: "I" ->
-     "ı"), so lexical recall differs by user locale for no reason.
+[N7] [COMPLETED] [LOW] Shared lexical tokenization uses locale-independent toLowerCase normalization.
+
 
 ================================================================================
 O. THE SINGLE MOST LIKELY "WHY IS RAG BAD?" CHAIN

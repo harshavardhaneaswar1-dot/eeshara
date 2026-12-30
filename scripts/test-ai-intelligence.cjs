@@ -360,6 +360,15 @@ async function main() {
     ],
   });
   assert.equal(sectionCount, 2);
+  const storedDocEntry = [...docStorage.values.entries()].find(([key]) =>
+    key.startsWith('@music:ai-doc:'),
+  );
+  assert.ok(storedDocEntry, 'indexed document chunks should be persisted under their document key');
+  const storedDocChunks = JSON.parse(storedDocEntry[1]);
+  assert.ok(storedDocChunks.every((chunk) => typeof chunk.documentId === 'string'));
+  assert.ok(storedDocChunks.every((chunk) => !Object.prototype.hasOwnProperty.call(chunk, 'id')),
+    'new document chunks should not persist the unused per-chunk id');
+
   const pageResult = await documentStore.searchIndexedDocuments('chlorophyll photosynthesis', 4, null);
   assert.match(pageResult, /Biology slides\.pdf · page 4/);
   assert.match(pageResult, /Chlorophyll absorbs/);

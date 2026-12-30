@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Remove vestigial document chunk identifiers
+- Removed the unused per-chunk id field; documentId remains for persistence and grouping.
+- Existing stored chunks with the old extra id field remain compatible.
+- Reconciled audit details for current retrieval and UI implementations.
+
+
 ### 2026-12-30 - Verify standalone RAG query-vector fallback
 - Added tests for direct document, conversation and memory retrieval without a supplied query vector.
 - Confirmed shared-vector orchestration remains the efficient assistant path; null continues to mean lexical-only.

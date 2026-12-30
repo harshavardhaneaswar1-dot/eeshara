@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Remove vestigial document chunk identifiers
+- Removed the unused per-chunk id from new document chunks and relaxed validation to keep older stored chunks readable.
+- Added a regression assertion that documentId persists and the unused chunk id is not written.
+- Updated audit descriptions to match verified source behavior.
+
+
 ### 2026-12-30 - Verify standalone RAG query-vector fallback
 - Added regression coverage for standalone document, conversation and memory retrieval when no shared query vector is supplied.
 - Confirmed the assistant can continue supplying one shared vector to avoid duplicate query embeddings.
