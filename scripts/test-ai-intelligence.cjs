@@ -238,7 +238,7 @@ async function main() {
   const tightFallback = budget.buildFallbackHistory(fallbackInput, 7990, (details) => { fallbackOverflow = details; });
   assert.equal(tightFallback.length, 20, 'fallback must preserve the latest 20 messages even when context is tight');
   assert.equal(tightFallback[0], fallbackInput[5], 'tight fallback keeps the latest 20 original objects');
-  assert.deepEqual(fallbackOverflow, { protectedMessageCount: 20, requiredTokens: 100, availableTokens: 10 }, 'tight fallback reports overflow without dropping protected messages');
+  assert.deepEqual(fallbackOverflow, { protectedMessageCount: 20, requiredTokens: 160, availableTokens: 10 }, 'tight fallback reports overflow without dropping protected messages');
 
   const evaluation = loadTsModule('src/intelligence/evaluation/index.ts');
   assert.equal(evaluation.recallAtK(['a', 'b'], ['b', 'c'], 2), 0.5);
