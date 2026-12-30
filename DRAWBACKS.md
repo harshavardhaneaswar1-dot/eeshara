@@ -1005,7 +1005,7 @@ N. MORE FINDINGS FROM THE SECOND PASS
      documents indexed in the same millisecond can also collide on
      `Date.now().toString(36)` + 6 random chars.
 
-[N5] [LOW] `requestPdfBatch` writes the active key slot on EVERY successful
+[N5] [COMPLETED] [LOW] `requestPdfBatch` writes the active key slot on EVERY successful
      batch.
      File: pdf-document.ts:313 — `await saveActiveSlot('gemini', entry.slot)`
      is unconditional, so a 100-page PDF (17 batches) performs 17 SecureStore
@@ -1013,14 +1013,14 @@ N. MORE FINDINGS FROM THE SECOND PASS
      `index > 0`, i.e. only when the primary key was NOT the one that
      worked. The two call sites disagree about when a slot write is needed.
 
-[N6] [LOW] `normalizeText()` does not collapse newlines, so a text file with
+[N6] [COMPLETED] [LOW] `normalizeText()` does not collapse newlines, so a text file with
      long runs of blank lines produces windows that trim to nothing.
      File: document-store.ts:96-98 — `replace(/[ \t]+/g, ' ')` leaves '\n'
      runs intact. `splitCleanText` then builds a 1000-char window, trims it
      to an empty string, skips the push (line 110) and advances. Correct but
      wasteful, and those windows contribute nothing to the index.
 
-[N7] [LOW] `terms()` uses `toLocaleLowerCase()` with no locale in all three
+[N7] [COMPLETED] [LOW] `terms()` uses `toLocaleLowerCase()` with no locale in all three
      retrievers (document-store.ts:238, conversation-retriever.ts:33,41,
      memory/retriever.ts:22). Host-locale dependent tokenisation — the same
      query can produce different terms on different devices (tr-TR: "I" ->

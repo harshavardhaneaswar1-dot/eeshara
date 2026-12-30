@@ -53,6 +53,15 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Reduce embedding and document-index overhead",
+      "points": [
+        "PDF extraction writes the active Gemini key slot only when fallback changes it.",
+        "Document text normalization collapses excessive blank lines before chunking.",
+        "Lexical retrieval uses locale-independent lowercase normalization."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Keep chat history consistent when storage fails",
       "points": [
         "Failed chat actions now report storage errors instead of showing false success.",
@@ -132,6 +141,16 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Trim retrieval indexing overhead",
+      "commit": null,
+      "points": [
+        "Avoided redundant SecureStore active-slot writes for successful PDF requests using the already active key.",
+        "Collapsed excessive blank-line runs before document chunking.",
+        "Rechecked shared lexical normalization across retrievers."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Repair chat-history storage failure handling",
@@ -1133,7 +1152,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "N. MORE FINDINGS FROM THE SECOND PASS",
       "severity": "LOW",
-      "status": "open",
+      "status": "completed",
       "title": "`requestPdfBatch` writes the active key slot on EVERY successful batch.",
       "details": "File: pdf-document.ts:313 — `await saveActiveSlot('gemini', entry.slot)`\n     is unconditional, so a 100-page PDF (17 batches) performs 17 SecureStore\n     writes. `postEmbedding` (gemini-embeddings.ts:98) only writes when\n     `index > 0`, i.e. only when the primary key was NOT the one that\n     worked. The two call sites disagree about when a slot write is needed."
     },
@@ -1142,7 +1161,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "N. MORE FINDINGS FROM THE SECOND PASS",
       "severity": "LOW",
-      "status": "open",
+      "status": "completed",
       "title": "`normalizeText()` does not collapse newlines, so a text file with long runs of blank lines produces windows that trim to nothing.",
       "details": "File: document-store.ts:96-98 — `replace(/[ \\t]+/g, ' ')` leaves '\\n'\n     runs intact. `splitCleanText` then builds a 1000-char window, trims it\n     to an empty string, skips the push (line 110) and advances. Correct but\n     wasteful, and those windows contribute nothing to the index."
     },
@@ -1151,7 +1170,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "N. MORE FINDINGS FROM THE SECOND PASS",
       "severity": "LOW",
-      "status": "open",
+      "status": "completed",
       "title": "`terms()` uses `toLocaleLowerCase()` with no locale in all three retrievers (document-store.ts:238, conversation-retriever.ts:33,41, memory/retriever.ts:22). Host-locale dependent tokenisation — the same query can produce different terms on different devices (tr-TR: \"I\" -> \"ı\"), so lexical recall differs by user locale for no reason.",
       "details": ""
     }

@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Trim retrieval indexing overhead
+- Avoided redundant SecureStore active-slot writes for successful PDF requests using the already active key.
+- Collapsed excessive blank-line runs before document chunking.
+- Rechecked shared lexical normalization across retrievers.
+
+
 ### 2026-12-30 - Repair chat-history storage failure handling
 - Failed save, pin and delete writes preserve the last durable chat snapshot.
 - Rename, duplicate, pin, delete and assistant-driven rename report storage errors.

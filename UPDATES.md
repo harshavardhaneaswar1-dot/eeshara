@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Reduce embedding and document-index overhead
+- PDF extraction only persists a Gemini key-slot change when fallback actually changes the active slot.
+- Document text normalization collapses excessive blank lines before chunking.
+- Confirmed lexical retrieval uses locale-independent lowercase normalization across retrievers.
+
+
 ### 2026-12-30 - Keep chat history consistent when storage fails
 - Failed chat saves, renames, duplicates, pins and deletes now report the failure instead of showing a false success.
 - Failed writes preserve the last durable chat list rather than replacing the in-memory cache.

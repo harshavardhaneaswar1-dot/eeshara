@@ -409,7 +409,9 @@ async function requestPdfBatch(
         continue;
       }
 
-      await saveActiveSlot('gemini', entry.slot).catch(() => undefined);
+      if (entry.slot !== ring.activeSlot) {
+        await saveActiveSlot('gemini', entry.slot).catch(() => undefined);
+      }
       return text;
     }
   }
