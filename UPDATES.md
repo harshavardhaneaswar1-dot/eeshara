@@ -158,3 +158,11 @@ HOW THE AI UPDATES THIS PAGE
 - Added content-free telemetry for evidence status/count and second-pass usage.
 - Preserved the existing RAG index, embedding model and source storage.
 - APK build intentionally skipped.
+
+### 2026-12-30 - Gemini embedding failover foundation
+- Added Gemini Embedding 2 as the primary document embedding model and Gemini Embedding 001 as automatic fallback after the primary model exhausts the configured key ring.
+- Added independent in-process round-robin API-key cursors for the two embedding models; successful requests advance their model's cursor.
+- Persisted the embedding model and actual vector dimension per indexed chunk, and query each stored model space separately so vectors from different models are never compared.
+- Removed the fixed app-side document character, stored-chunk, PDF byte-size and PDF page-count ceilings; device memory and storage remain practical limits.
+- Existing six-page PDF extraction batches and extraction checkpoints are preserved.
+- The 25-worker quota-aware scheduler and exact tokenizer-based 7K/1K chunking remain outstanding; no APK build was run.
