@@ -61,9 +61,9 @@ export default function TabsLayout() {
         <NativeTabs.Trigger.Label>Home</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
 
-      <NativeTabs.Trigger name="downloads" accessibilityLabel="Downloads">
+      <NativeTabs.Trigger name="downloads" accessibilityLabel="Downloader">
         <NativeTabs.Trigger.Icon sf="arrow.down.circle" md="download" />
-        <NativeTabs.Trigger.Label>Downloads</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>Downloader</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
 
       <NativeTabs.Trigger name="assistant" accessibilityLabel="Assistant">

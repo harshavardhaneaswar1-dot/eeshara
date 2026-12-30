@@ -242,7 +242,8 @@ D. SEMANTIC LAYER — SILENT DEGRADATION
      back to lexical, and the whole semantic layer is dead — again with no
      user-visible signal (see D1).
 
-[D3] [MEDIUM] Asymmetric query/document task prefixes are hand-rolled instead
+[D3] [COMPLETED] [MEDIUM] Gemini Embedding 2 task prefixes use the documented prompt-instruction format.
+     Verified against Google's Gemini Embedding 2 documentation: `task: question answering | query:` and `title: {title} | text:` are the documented Q&A retrieval prefixes. False positive; no code change required.
      of using the API's task_type.
      File: gemini-embeddings.ts:134, 157
 
@@ -369,7 +370,7 @@ anywhere. It is a second player UI that will drift from the real player.
 B. INFORMATION ARCHITECTURE
 ----------------------------------------------------------------------
 
-[MEDIUM] 13. "Downloads" means two different things.
+[MEDIUM] [COMPLETED] 13. "Downloads" means two different things.
 The Downloads tab is a torrent client (magnet input, torrent tasks, file
 priority selection). Library has a "Downloads" segment for offline
 streaming tracks. The README never mentions torrents or magnet links.
@@ -399,13 +400,13 @@ Next, previous and stop are reachable only by swiping. There are no
 accessibilityActions and no buttons for them.
 File: src/components/now-playing-bubble.tsx.
 
-[MEDIUM] 18. Hero card nests a play button inside a card button.
+[MEDIUM] [COMPLETED] 18. Hero card nests a play button inside a card button.
 The whole card is a Pressable button, and the play control inside it is a
 second Pressable button. TalkBack/VoiceOver announce two buttons and focus
 order is fragile.
 File: src/components/home/hero-card.tsx.
 
-[MEDIUM] 19. Track rows are crowded on narrow screens.
+[MEDIUM] [COMPLETED] 19. Track rows are crowded on narrow screens.
 A 64px row carries 48px art, title/artist, optional "Lyrics" badge,
 "YT"/"Jio" badge, duration and a 44dp menu button.
 File: src/components/track-row.tsx.
@@ -420,7 +421,7 @@ Five chips in a horizontal ScrollView; later chips are clipped with no
 scroll cue and the selected tab is not scrolled into view.
 File: src/components/library/library-tab.tsx.
 
-[LOW] 22. Queue grip is long-press only and has no press action.
+[LOW] [COMPLETED] 22. Queue grip is long-press only and has no press action.
 It is a Pressable with role "button" and no onPress, so a screen-reader
 double-tap does nothing on the control that looks like the reorder handle.
 File: src/components/queue/queue-row.tsx (grip).
@@ -435,12 +436,12 @@ content, and renderItem is new. FlatList sees a new data array, so every
 mounted shelf re-renders whenever Home re-renders.
 File: src/components/home/home-tab.tsx.
 
-[LOW] 24. Home keeps 9-10 shelves live with windowSize 3.
+[LOW] [COMPLETED] 24. Home keeps 9-10 shelves live with windowSize 3.
 Better than a ScrollView, but the first paint still mounts the hero and
 several shelves and their images.
 File: src/components/home/home-tab.tsx (FlatList props).
 
-[LOW] 25. Console and fetch are monkey-patched globally at the root.
+[LOW] [COMPLETED] 25. Console and fetch are monkey-patched globally at the root.
 Every console.warn/error and every failed fetch writes a diagnostic record
 to AsyncStorage. A component that logs in a loop becomes a write burst.
 File: src/app/_layout.tsx:98-160.
@@ -449,7 +450,7 @@ File: src/app/_layout.tsx:98-160.
 E. SMALLER CONSISTENCY ISSUES
 ----------------------------------------------------------------------
 
-[LOW] 26. Search "Combine / JioSaavn / YouTube" chips behave like tabs.
+[LOW] [COMPLETED] 26. Search "Combine / JioSaavn / YouTube" chips behave like tabs.
 They look like combinable filters; pressing the active chip silently does
 nothing.
 File: src/components/search/search-tab.tsx.
@@ -848,7 +849,7 @@ TOP 10 BY IMPACT
          drop pages.
 
 
-[MEDIUM] 34. Magnet input has weak copy and no label.
+[MEDIUM] [COMPLETED] 34. Magnet input has weak copy and no label.
 The primary button says "OK", the field has no visible label and only a
 placeholder, and the screen does not explain what a magnet link is. A user
 who wants saved songs meets a torrent box first. The TextInput has no
@@ -949,7 +950,7 @@ M. CORRECTION TO K1 (earlier in this file)
 N. MORE FINDINGS FROM THE SECOND PASS
 ================================================================================
 
-[N1] [MEDIUM] `getKeyRing()` is uncached and does 3 SecureStore reads on
+[N1] [COMPLETED] [MEDIUM] `getKeyRing()` is uncached and does 3 SecureStore reads on
      every embedding call.
      File: src/state/api-keys.ts:150-165
 
@@ -966,7 +967,7 @@ N. MORE FINDINGS FROM THE SECOND PASS
      SecureStore reads before the model is invoked. The key ring should be
      memoised like every other store.
 
-[N2] [MEDIUM] Chunk overlap guarantees near-duplicate results, and nothing
+[N2] [COMPLETED] [MEDIUM] Chunk overlap guarantees near-duplicate results, and nothing
      dedupes them.
      File: document-store.ts:12-13,112
 

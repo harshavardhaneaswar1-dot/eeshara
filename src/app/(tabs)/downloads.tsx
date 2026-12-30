@@ -543,7 +543,7 @@ export default function DownloadsRoute() {
     <TabScreen
       header={
         <View style={styles.headerWrap}>
-          <Text style={styles.title} accessibilityRole="header">Downloads</Text>
+          <Text style={styles.title} accessibilityRole="header">Downloader</Text>
         </View>
       }>
       <ScrollView

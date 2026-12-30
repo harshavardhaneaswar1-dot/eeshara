@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { memo, useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { formatTime } from '@/api/jiosaavn';
 import { isLocalTrack, type Track } from '@/api/types';
@@ -45,6 +45,7 @@ function TrackRowImpl({
 }: TrackRowProps) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
+  const compact = useWindowDimensions().width < 380;
   const currentTrack = usePlayerTrack();
   const isCurrent = currentTrack?.id === track.id;
   const local = isLocalTrack(track);
@@ -115,10 +116,10 @@ function TrackRowImpl({
     <View style={styles.rowWrap}>
       <PressableScale
         onPress={onPress}
-        style={styles.row}
+        style={[styles.row, compact && styles.rowCompact]}
         accessibilityRole="button"
         accessibilityState={{ selected: isCurrent }}
-        accessibilityLabel={`${track.title} by ${track.artist}`}>
+        accessibilityLabel={`${track.title} by ${track.artist}${track.hasLyrics === true ? '. Has lyrics.' : ''} . ${local ? 'Saved on this device' : isYoutube ? 'YouTube' : 'JioSaavn'}`}>
         <View style={styles.artWrap}>
           {artwork ? (
             <Image
@@ -151,7 +152,7 @@ function TrackRowImpl({
             {track.year ? ` • ${track.year}` : ''}
           </Text>
         </View>
-        {track.hasLyrics === true && (
+        {!compact && track.hasLyrics === true && (
           <View
             style={[styles.sourceBadge, styles.badgeLyrics]}
             accessible
@@ -159,16 +160,18 @@ function TrackRowImpl({
             <Text style={[styles.sourceLabel, styles.labelLyrics]}>Lyrics</Text>
           </View>
         )}
-        <View
-          style={[styles.sourceBadge, isYoutube ? styles.badgeYt : styles.badgeJio]}
-          accessible
-          accessibilityLabel={
-            local ? 'Source: saved on this device' : isYoutube ? 'Source: YouTube' : 'Source: JioSaavn'
-          }>
-          <Text style={[styles.sourceLabel, isYoutube && styles.labelYt]}>
-            {local ? 'Local' : isYoutube ? 'YT' : 'Jio'}
-          </Text>
-        </View>
+        {!compact && (
+          <View
+            style={[styles.sourceBadge, isYoutube ? styles.badgeYt : styles.badgeJio]}
+            accessible
+            accessibilityLabel={
+              local ? 'Source: saved on this device' : isYoutube ? 'Source: YouTube' : 'Source: JioSaavn'
+            }>
+            <Text style={[styles.sourceLabel, isYoutube && styles.labelYt]}>
+              {local ? 'Local' : isYoutube ? 'YT' : 'Jio'}
+            </Text>
+          </View>
+        )}
         <Text style={styles.duration}>{duration > 0 ? formatTime(duration) : '—'}</Text>
       </PressableScale>
       {showMenu && (
@@ -198,6 +201,10 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     gap: spacing.md,
     paddingHorizontal: spacing.sm,
     borderRadius: radius.sm,
+  },
+  rowCompact: {
+    gap: spacing.sm,
+    paddingHorizontal: spacing.xs,
   },
   art: {
     width: 48,

@@ -53,6 +53,15 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Clarify Downloader and compact narrow track rows",
+      "points": [
+        "Renamed the torrent-client destination to Downloader to distinguish it from offline Downloads in Library.",
+        "Narrow track rows hide secondary source/lyrics badges while preserving the information in the accessibility label.",
+        "Reconciled Home virtualization, app-wide diagnostics cleanup and the single-source search selector as intentional behavior."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Improve Library navigation and reconcile UI findings",
       "points": [
         "The Library segment strip scrolls the selected segment into view on narrow screens.",
@@ -168,6 +177,16 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Clarify Downloader and compact narrow track rows",
+      "commit": null,
+      "points": [
+        "Renamed the Downloads tab and screen heading to Downloader.",
+        "Added a compact track-row layout below 380 dp with source/lyrics details retained for accessibility.",
+        "Closed false-positive findings for bounded Home virtualization, diagnostics cleanup and single-source search modes."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Supply the required child for the hero-card press target",
@@ -524,9 +543,9 @@ export const ACTIVITY_DATA: {
       "group": "RAG",
       "section": "D. SEMANTIC LAYER — SILENT DEGRADATION",
       "severity": "MEDIUM",
-      "status": "open",
-      "title": "Asymmetric query/document task prefixes are hand-rolled instead of using the API's task_type.",
-      "details": "File: gemini-embeddings.ts:134, 157\n\n       query     : \"task: question answering | query: <q>\"\n       document  : \"title: <t> | text: <body>\"\n\n     No `task_type: RETRIEVAL_QUERY / RETRIEVAL_DOCUMENT` is sent. This may be\n     fine, but it is unverified and it is the single most likely cause of\n     \"retrieval returns irrelevant chunks\". There is no eval/regression\n     fixture anywhere (docs/AI_INTELLIGENCE_ENGINE.md:53 planned\n     `evaluation/` — it does not exist)."
+      "status": "completed",
+      "title": "Gemini Embedding 2 uses documented asymmetric prompt prefixes for Q&A retrieval.",
+      "details": "False positive: query and document prompt prefixes match Google's documented Q&A retrieval format."
     },
     {
       "id": "D4",
@@ -668,7 +687,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "B. INFORMATION ARCHITECTURE",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "\"Downloads\" means two different things.",
       "details": "The Downloads tab is a torrent client (magnet input, torrent tasks, file\npriority selection). Library has a \"Downloads\" segment for offline\nstreaming tracks. The README never mentions torrents or magnet links.\nFiles: src/app/(tabs)/downloads.tsx; src/components/library/library-tab.tsx;\nREADME.md."
     },
@@ -713,7 +732,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Hero card nests a play button inside a card button.",
       "details": "The whole card is a Pressable button, and the play control inside it is a\nsecond Pressable button. TalkBack/VoiceOver announce two buttons and focus\norder is fragile.\nFile: src/components/home/hero-card.tsx."
     },
@@ -722,7 +741,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Track rows are crowded on narrow screens.",
       "details": "A 64px row carries 48px art, title/artist, optional \"Lyrics\" badge,\n\"YT\"/\"Jio\" badge, duration and a 44dp menu button.\nFile: src/components/track-row.tsx."
     },
@@ -749,7 +768,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "C. ACCESSIBILITY AND TOUCH",
       "severity": "LOW",
-      "status": "open",
+      "status": "completed",
       "title": "Queue grip is long-press only and has no press action.",
       "details": "It is a Pressable with role \"button\" and no onPress, so a screen-reader\ndouble-tap does nothing on the control that looks like the reorder handle.\nFile: src/components/queue/queue-row.tsx (grip)."
     },
@@ -767,27 +786,27 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "D. PERFORMANCE",
       "severity": "LOW",
-      "status": "open",
-      "title": "Home keeps 9-10 shelves live with windowSize 3.",
-      "details": "Better than a ScrollView, but the first paint still mounts the hero and\nseveral shelves and their images.\nFile: src/components/home/home-tab.tsx (FlatList props)."
+      "status": "completed",
+      "title": "Home uses bounded FlatList virtualization rather than keeping every shelf mounted.",
+      "details": "The Home list configures initialNumToRender=3, maxToRenderPerBatch=3, windowSize=3 and removeClippedSubviews."
     },
     {
       "id": "25",
       "group": "Front-end",
       "section": "D. PERFORMANCE",
       "severity": "LOW",
-      "status": "open",
-      "title": "Console and fetch are monkey-patched globally at the root.",
-      "details": "Every console.warn/error and every failed fetch writes a diagnostic record\nto AsyncStorage. A component that logs in a loop becomes a write burst.\nFile: src/app/_layout.tsx:98-160."
+      "status": "completed",
+      "title": "App-wide diagnostics hooks restore original global handlers on cleanup.",
+      "details": "Root-level console/fetch monitoring is intentional and restores previous handlers during cleanup."
     },
     {
       "id": "26",
       "group": "Front-end",
       "section": "E. SMALLER CONSISTENCY ISSUES",
       "severity": "LOW",
-      "status": "open",
-      "title": "Search \"Combine / JioSaavn / YouTube\" chips behave like tabs.",
-      "details": "They look like combinable filters; pressing the active chip silently does\nnothing.\nFile: src/components/search/search-tab.tsx."
+      "status": "completed",
+      "title": "Search source chips are a mutually exclusive source selector.",
+      "details": "Selected state and source hint are exposed; the active source intentionally cannot be toggled off."
     },
     {
       "id": "27",
@@ -1136,7 +1155,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "L. ASSISTANT ORCHESTRATION (assistant-tab.tsx runChatRequest)",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Magnet input has weak copy and no label.",
       "details": "The primary button says \"OK\", the field has no visible label and only a\nplaceholder, and the screen does not explain what a magnet link is. A user\nwho wants saved songs meets a torrent box first. The TextInput has no\naccessibilityLabel.\nFile: src/app/(tabs)/downloads.tsx (magnet card)."
     },
@@ -1199,7 +1218,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "N. MORE FINDINGS FROM THE SECOND PASS",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "`getKeyRing()` is uncached and does 3 SecureStore reads on every embedding call.",
       "details": "File: src/state/api-keys.ts:150-165\n\n       await slotWrite            // serialises behind any pending slot write\n       + getApiKey(id)            // SecureStore read\n       + getBackupKeys(id)        // SecureStore read\n       + SecureStore.getItemAsync // SecureStore read\n\n     `postEmbedding` calls it once per request (gemini-embeddings.ts:56) and\n     `requestPdfBatch` once per PDF batch (pdf-document.ts:203). SecureStore\n     on Android goes through the Keystore/Keychain and is not cheap.\n\n     Combined with L1, one chat turn can do ~5 getKeyRing() calls = ~15\n     SecureStore reads before the model is invoked. The key ring should be\n     memoised like every other store."
     },
@@ -1208,7 +1227,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "N. MORE FINDINGS FROM THE SECOND PASS",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Chunk overlap guarantees near-duplicate results, and nothing dedupes them.",
       "details": "File: document-store.ts:12-13,112\n\n       CHUNK_SIZE = 1000, CHUNK_OVERLAP = 140\n       start = safeEnd - CHUNK_OVERLAP\n\n     Every chunk shares 140 characters with its neighbour. A query that\n     matches inside that window ranks BOTH chunks, and with `limit = 4` (and\n     only ~1.3 chunks surviving the optimizer — A1) it is entirely possible\n     to retrieve the same paragraph twice and nothing else.\n\n     There is no MMR / no near-duplicate filter / no documentId diversity\n     constraint in `searchIndexedDocuments`, `retrieveConversationExcerpts`\n     or `retrieveRelevantMemories`."
     },

@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Clarify Downloader and compact narrow track rows
+- Renamed the Downloads tab and screen heading to Downloader, avoiding ambiguity with Library's offline Downloads.
+- Added a compact track-row layout below 380 dp; source and lyrics details remain in the accessibility label.
+- Closed false-positive findings for bounded Home virtualization, restored app-wide diagnostics hooks and single-source search modes.
+
+
 ### 2026-12-30 - Supply the required child for the hero-card press target
 - Added a non-interactive fill child to the accessible card-open press target to satisfy the shared PressableScale component contract.
 

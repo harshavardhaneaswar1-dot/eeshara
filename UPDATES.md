@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Clarify Downloader and compact narrow track rows
+- Renamed the torrent-client destination to Downloader so it is distinct from offline Downloads in Library.
+- Narrow track rows hide secondary source/lyrics badges while preserving that information in the row's accessibility label.
+- Reconciled the documented Home virtualization, app-wide diagnostics cleanup and single-source search selector as intentional behavior.
+
+
 ### 2026-12-30 - Improve Library navigation and reconcile UI findings
 - The Library segment strip now scrolls the selected segment into view on narrow screens.
 - Added an explicit accessibility label and permission-focused hint to the magnet input.
