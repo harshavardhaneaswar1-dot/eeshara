@@ -122,6 +122,7 @@ import {
   embedSearchQuery,
 } from '@/intelligence/embeddings/gemini-embeddings';
 import { recordIntelligenceIssue } from '@/intelligence/observability';
+import { recordIntelligenceMetric } from '@/intelligence/metrics';
 import { buildRetrievalQuery } from '@/intelligence/retrieval/query-context';
 
 type ChatMessage = ChatSessionMessage & {
@@ -1596,6 +1597,16 @@ export function AssistantTab() {
     nextMessages: ChatMessage[],
     prepared: ChatAttachment[],
   ) => {
+    const startedAt = Date.now();
+    const providerAttempts: { provider: string; model: string }[] = [];
+    let retrievalMs = 0;
+    let promptTokensEstimate = 0;
+    let retrievedTokensEstimate = 0;
+    let summarySavingsTokensEstimate = 0;
+    let memoryFacts = 0;
+    let conversationCount = 0;
+    let documentChunks = 0;
+    let conversationRelevance: number | null = null;
     const requestToken = ++requestRef.current;
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -1629,6 +1640,7 @@ export function AssistantTab() {
         (memoryNotes.length > 0 || indexedDocuments.length > 0 || hasOlderConversation);
       // One query embedding is shared by memory, conversation and document
       // retrieval; if Gemini is unavailable, each retriever uses lexical search.
+      const retrievalStartedAt = Date.now();
       let queryVector: number[] | null = null;
       if (hasSemanticSources) {
         try {
@@ -1683,7 +1695,19 @@ export function AssistantTab() {
             }),
           ])
         : ['', [], ''];
+      retrievalMs = Date.now() - retrievalStartedAt;
       const retrievedContext = formatConversationExcerpts(conversationExcerpts);
+      memoryFacts = (memoryContext.match(/^- /gm) ?? []).length;
+      conversationCount = conversationExcerpts.length;
+      documentChunks = (documentContext.match(/\[Indexed document:/g) ?? []).length;
+      if (conversationExcerpts.length > 0) {
+        conversationRelevance =
+          conversationExcerpts.reduce((sum, item) => sum + item.score, 0) /
+          conversationExcerpts.length;
+      }
+      retrievedTokensEstimate = estimateTextTokens(
+        [memoryContext, retrievedContext, documentContext].filter(Boolean).join('\n'),
+      );
       let activeSummary = summary;
       let contextParts = optimizeContextParts({
         summary: activeSummary?.text,
@@ -1751,6 +1775,24 @@ export function AssistantTab() {
         role: message.role === 'user' ? ('user' as const) : ('assistant' as const),
         content: message.text,
       }));
+      const promptContext = [
+        contextParts.summary,
+        contextParts.memory,
+        contextParts.retrieved,
+        contextParts.documents,
+        ...turns.map((turn) => turn.content),
+      ].filter(Boolean).join('\n');
+      promptTokensEstimate = estimateTextTokens(promptContext);
+      if (activeSummary && activeSummary.coveredMessageCount > 0) {
+        const coveredMessages = history
+          .slice(0, Math.min(activeSummary.coveredMessageCount, history.length))
+          .map((message) => message.text)
+          .join('\n');
+        summarySavingsTokensEstimate = Math.max(
+          0,
+          estimateTextTokens(coveredMessages) - estimateTextTokens(activeSummary.text),
+        );
+      }
       const reply = await requestChatReply(turns, keys, prepared, {
         activeSessionId,
         model: modelChoice,
@@ -1777,6 +1819,9 @@ export function AssistantTab() {
         onToolStatus: (status) => {
           if (requestRef.current === requestToken) setToolStatus(status);
         },
+        onProviderAttempt: ({ provider, model }) => {
+          providerAttempts.push({ provider, model });
+        },
         onKeySwitch: ({ provider, from, to, reason }) => {
           if (requestRef.current === requestToken) {
             const name = PROVIDERS.find((item) => item.id === provider)?.name ?? provider;
@@ -1785,6 +1830,22 @@ export function AssistantTab() {
         },
       });
       if (requestRef.current !== requestToken) return;
+      void recordIntelligenceMetric({
+        success: true,
+        durationMs: Date.now() - startedAt,
+        retrievalMs,
+        promptTokensEstimate,
+        retrievedTokensEstimate,
+        summarySavingsTokensEstimate,
+        completionTokensEstimate: estimateTextTokens(reply.text),
+        providerAttempts,
+        model: reply.model,
+        memoryFacts,
+        conversationExcerpts: conversationCount,
+        documentChunks,
+        conversationRelevance,
+        attachmentCount: prepared.length,
+      });
       setMessages((previous) => [
         ...previous,
         {
@@ -1826,6 +1887,27 @@ export function AssistantTab() {
       AccessibilityInfo.announceForAccessibility(`Assistant: ${spoken.slice(0, 300)}`);
     } catch (error) {
       if (requestRef.current !== requestToken) return;
+      void recordIntelligenceMetric({
+        success: false,
+        durationMs: Date.now() - startedAt,
+        retrievalMs,
+        promptTokensEstimate,
+        retrievedTokensEstimate,
+        summarySavingsTokensEstimate,
+        completionTokensEstimate: 0,
+        providerAttempts,
+        memoryFacts,
+        conversationExcerpts: conversationCount,
+        documentChunks,
+        conversationRelevance,
+        attachmentCount: prepared.length,
+        failureKind:
+          error instanceof NoApiKeysError
+            ? 'missing_api_key'
+            : controller.signal.aborted
+              ? 'cancelled'
+              : 'request_error',
+      });
       if (error instanceof NoApiKeysError) {
         setKeyErrorProvider(selectedModel.provider ?? requiredProviders[0] ?? 'gemini');
       }
