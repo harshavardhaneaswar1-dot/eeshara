@@ -53,6 +53,18 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Add Gemini embedding model failover",
+      "points": [
+        "Added Gemini Embedding 2 as the primary document-embedding model and Gemini Embedding 001 as the automatic fallback.",
+        "Added independent API-key rotation for each model and record the actual model and vector dimensions on indexed chunks.",
+        "Retrieval now builds a query vector for each stored model space and compares only compatible vectors.",
+        "Removed former fixed document and PDF size/page caps while retaining existing PDF extraction checkpoints; device memory and storage remain practical limits.",
+        "Added a regression fixture for primary-key exhaustion and fallback selection. Full regression, TypeScript and lint verification is still pending.",
+        "Android APK build remains disabled for ordinary pushes."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Complete UI and RAG audit follow-through",
       "points": [
         "Standardized player sheet control dimensions and rounded styling.",
@@ -261,6 +273,19 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Implement Gemini embedding failover and model-aware retrieval",
+      "commit": null,
+      "points": [
+        "Area: RAG / Gemini embeddings / GitHub CI",
+        "Added Embedding 2 primary and Embedding 001 fallback paths with independent in-process API-key cursors.",
+        "Persisted the actual embedding model and vector dimensions per indexed chunk; retrieval creates and compares vectors within matching model spaces.",
+        "Removed fixed document and PDF limits while preserving PDF extraction checkpoints; documented large-file device-memory constraints.",
+        "Added a deterministic primary-key exhaustion/fallback regression case.",
+        "Kept APK builds manual-only; full AI regression, TypeScript and lint results remain unverified pending CI."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Complete UI and RAG audit follow-through",
@@ -589,6 +614,11 @@ export const ACTIVITY_DATA: {
       "date": "2026-12-30",
       "sender": "desktop",
       "body": "Hi! This is our shared note board. Write a message on GitHub and it will show up here after the next snapshot build or app publish. You can keep using CHANGE_REQUESTS.md for change requests as before."
+    },
+    {
+      "date": "2026-12-30",
+      "sender": "desktop",
+      "body": "Today’s Eeshara work is now reflected in Activity: the UI/RAG audit follow-through, regression coverage, indexed-knowledge search, AI telemetry, PDF checkpoint/resume work, chat-storage safeguards, and the Gemini embedding failover stage. The latest embedding change uses Gemini Embedding 2 first and Gemini Embedding 001 as fallback, rotates keys independently per model, stores model/dimension metadata with chunks, and keeps retrieval vectors separated by model. The Settings page already links to Activity & messages, so no navigation change was needed. Important: the 25-worker quota-aware scheduler, exact token-budget chunking, durable key cursors, and final CI verification are still open; no APK was built."
     }
   ],
   "drawbacks": [
