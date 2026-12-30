@@ -18,6 +18,10 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Remove stale PDF index function tail
+- Removed the obsolete duplicate indexPdfDocument tail left behind during checkpoint-resume integration.
+
+
 ### 2026-12-30 - Implement content-free AI observability
 - Added a bounded local AI metrics store and a provider-attempt callback.
 - Instrumented assistant requests for estimated tokens, summary savings, total/retrieval latency, source counts, relevance, model attempts and failures.

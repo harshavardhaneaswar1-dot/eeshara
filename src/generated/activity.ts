@@ -215,6 +215,14 @@ export const ACTIVITY_DATA: {
   "workLog": [
     {
       "date": "2026-12-30",
+      "title": "Remove stale PDF index function tail",
+      "commit": null,
+      "points": [
+        "Removed the obsolete duplicate indexPdfDocument tail left behind during checkpoint-resume integration."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Implement content-free AI observability",
       "commit": null,
       "points": [

@@ -654,3 +654,4 @@ export async function indexPdfDocument(args: {
     });
   }
   return { pageCount, chunkCount };
+}
