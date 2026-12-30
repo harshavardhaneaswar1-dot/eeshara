@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
   Platform,
+  Linking,
   Pressable,
   StyleSheet,
   Text,
@@ -24,7 +25,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import type { ChatToolStatus } from '@/api/chat-ai';
+import type { ChatSource, ChatToolStatus } from '@/api/chat-ai';
 import { InlineReplyImages } from '@/components/chat/image-block';
 import { ThinkingIndicator } from '@/components/chat/thinking-indicator';
 import { PressableScale } from '@/components/pressable-scale';
@@ -206,7 +207,7 @@ function BubbleImpl({
                 <SymbolView
                   name={{ ios: 'doc.fill', android: 'description', web: 'description' }}
                   size={14}
-                  tintColor={tc.textSecondary}
+                  tintColor={c.textSecondary}
                 />
                 <Text numberOfLines={1} style={styles.fileChipText}>
                   {file.name}
@@ -302,7 +303,7 @@ function BubbleImpl({
                           : { ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' }
                       }
                       size={14}
-                      tintColor={copied ? tc.accent : tc.textSecondary}
+                      tintColor={copied ? tc.accent : c.textSecondary}
                     />
                     <Text style={[styles.msgActionText, copied && styles.msgActionTextDone]}>
                       {copied ? 'Copied' : 'Copy'}
@@ -320,7 +321,7 @@ function BubbleImpl({
                     <SymbolView
                       name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }}
                       size={14}
-                      tintColor={tc.textSecondary}
+                      tintColor={c.textSecondary}
                     />
                     <Text style={styles.msgActionText}>Retry</Text>
                   </PressableScale>
@@ -618,7 +619,7 @@ export function ChatPanel({
               <SymbolView
                 name={{ ios: 'plus', android: 'add', web: 'add' }}
                 size={20}
-                tintColor={tc.textSecondary}
+                tintColor={c.textSecondary}
               />
             </PressableScale>
           ) : null}
@@ -626,7 +627,7 @@ export function ChatPanel({
             value={draft}
             onChangeText={updateDraft}
             placeholder={placeholder}
-            placeholderTextColor={tc.textSecondary}
+            placeholderTextColor={c.textSecondary}
             style={styles.input}
             multiline
             enterKeyHint="enter"
@@ -663,7 +664,7 @@ export function ChatPanel({
                   <SymbolView
                     name={{ ios: micActive ? 'stop.fill' : 'mic.fill', android: micActive ? 'stop' : 'mic', web: micActive ? 'stop' : 'mic' }}
                     size={18}
-                    tintColor={micActive ? tc.onAccent : tc.textSecondary}
+                    tintColor={micActive ? tc.onAccent : c.textSecondary}
                   />
                 </PressableScale>
               ) : null}
@@ -825,28 +826,28 @@ const stylesFactory = (c: ThemeColors) =>
     gap: spacing.xs,
   },
   sourceListLabel: {
-    color: tc.textMuted,
+    color: c.textSecondary,
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 0.8,
   },
   sourceCard: {
     borderWidth: 1,
-    borderColor: tc.border,
-    backgroundColor: tc.surface,
+    borderColor: c.hairlineSoft,
+    backgroundColor: c.surface1,
     borderRadius: radius.sm,
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xs,
     gap: 2,
   },
   sourceKind: {
-    color: tc.textMuted,
+    color: c.textSecondary,
     fontSize: 9,
     fontWeight: '700',
     letterSpacing: 0.6,
   },
   sourceTitle: {
-    color: tc.text,
+    color: c.text,
     fontSize: 12,
     lineHeight: 16,
   },

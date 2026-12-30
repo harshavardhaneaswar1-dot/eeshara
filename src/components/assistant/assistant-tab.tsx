@@ -1820,9 +1820,9 @@ export function AssistantTab() {
         setSleepTimer: setSleepTimerFromChat,
         retrievedSources: [
           ...conversationExcerpts.map((excerpt) => ({
-            title: `Saved chat: ${excerpt.sessionTitle}`,
+            title: `Saved chat: ${excerpt.title}`,
             kind: 'conversation' as const,
-            id: `${excerpt.sessionId}:${excerpt.messageId}`,
+            id: `${excerpt.sessionId}:${excerpt.messageIndex}`,
           })),
           ...extractIndexedDocumentSources(documentContext),
         ],
