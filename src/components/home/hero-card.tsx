@@ -278,7 +278,9 @@ function HeroCardView({
                   : ''
               } — ${track.title} by ${track.artist}`
         }
-        accessibilityHint={onPress ? (live ? 'Opens the full player' : 'Starts playback') : undefined} />
+        accessibilityHint={onPress ? (live ? 'Opens the full player' : 'Starts playback') : undefined}>
+        <View pointerEvents="none" style={StyleSheet.absoluteFill} />
+      </PressableScale>
 
       <View style={styles.badge} pointerEvents="none">
         <SymbolView

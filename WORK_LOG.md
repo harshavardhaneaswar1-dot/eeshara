@@ -18,6 +18,10 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Supply the required child for the hero-card press target
+- Added a non-interactive fill child to the accessible card-open press target to satisfy the shared PressableScale component contract.
+
+
 ### 2026-12-30 - Fix retrieval regression test naming and zero-limit behavior
 - Corrected a test variable collision found by the AI regression workflow.
 - Preserved the document-search contract that a zero result limit returns an empty string.

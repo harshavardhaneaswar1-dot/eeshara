@@ -170,6 +170,14 @@ export const ACTIVITY_DATA: {
   "workLog": [
     {
       "date": "2026-12-30",
+      "title": "Supply the required child for the hero-card press target",
+      "commit": null,
+      "points": [
+        "Added a non-interactive fill child to the accessible card-open press target to satisfy the shared PressableScale component contract."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Fix retrieval regression test naming and zero-limit behavior",
       "commit": null,
       "points": [
