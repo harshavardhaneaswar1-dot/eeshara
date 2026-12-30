@@ -121,6 +121,39 @@ async function main() {
   const emptyEvidence = evidenceVerifier.verifyRetrievalEvidence('unrelated query', []);
   assert.equal(emptyEvidence.status, 'insufficient', 'empty evidence must never be marked supported');
 
+  let orchestratedMemoryCalls = 0;
+  let orchestratedDocumentCalls = 0;
+  const orchestrator = loadTsModule('src/intelligence/retrieval/orchestrator.ts', {
+    '@/intelligence/embeddings/gemini-embeddings': {
+      compressEmbedding: vector => vector,
+      embedSearchQuery: async () => [1, 2, 3],
+    },
+    '@/intelligence/memory/retriever': {
+      retrieveRelevantMemories: async () => { orchestratedMemoryCalls += 1; return '- vector graph'; },
+    },
+    '@/intelligence/retrieval/conversation-retriever': {
+      formatConversationExcerpts: () => '',
+      retrieveConversationExcerpts: async () => [],
+    },
+    '@/intelligence/rag/document-store': {
+      searchIndexedDocuments: async () => { orchestratedDocumentCalls += 1; return ''; },
+    },
+    '@/intelligence/observability': { recordIntelligenceIssue() {} },
+    '@/intelligence/retrieval/knowledge-graph': knowledgeGraph,
+    '@/intelligence/retrieval/evidence-verifier': evidenceVerifier,
+  });
+  const orchestrated = await orchestrator.orchestrateRetrieval({
+    query: 'vector database embeddings semantic',
+    memoryNotes: [{ id: 'm1', text: 'vector graph', createdAt: 1 }],
+    sessions: [],
+    activeSessionId: 'active',
+    activeMessages: [],
+  });
+  assert.equal(orchestrated.secondPassUsed, true, 'weak evidence should trigger the bounded graph retry');
+  assert.equal(orchestratedMemoryCalls, 2, 'agentic retrieval must stop after one retry');
+  assert.equal(orchestratedDocumentCalls, 2, 'document retrieval must stop after one retry');
+  assert.ok(orchestrated.expandedQuery?.includes('graph'), 'retry query should use a graph-connected term');
+
   const knowledgeCalls = [];
   const knowledgeIssues = [];
   let failKnowledgeQueryEmbedding = false;

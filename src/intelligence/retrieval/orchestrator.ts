@@ -35,7 +35,7 @@ export async function orchestrateRetrieval(args: {
   };
   const query = args.query.trim().replace(/\s+/g, ' ').slice(0, 1_000);
   if (!query || args.signal?.aborted) return empty;
-  const hasSources = args.hasDocumentSources || args.memoryNotes.length > 0 ||
+  const hasSources = args.hasDocumentSources || args.activeMessages.length > 20 || args.memoryNotes.length > 0 ||
     args.sessions.some(session => session.id !== args.activeSessionId &&
       (session.messages.length > 0 || Boolean(session.summary?.text)));
   let queryVector: number[] | null = null;
