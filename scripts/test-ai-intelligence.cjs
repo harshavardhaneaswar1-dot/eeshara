@@ -789,10 +789,18 @@ async function main() {
     ),
     JSON.stringify([{ locator: 'page 2', text: 'Actual text' }]),
   );
-  await assert.rejects(
-    pdfModule.splitPdfPageBatches(await makePdf(101)),
-    /up to 100 pages/,
-  );
+  const largePdfBatches = await pdfModule.splitPdfPageBatches(await makePdf(101));
+  assert.equal(largePdfBatches.pageCount, 101,
+    'PDF ingestion must support documents beyond the former 100-page ceiling');
+  assert.equal(largePdfBatches.batches.length, 17,
+    'large PDFs must be split into bounded six-page requests');
+  assert.equal(largePdfBatches.batches[0].startPage, 1);
+  assert.equal(largePdfBatches.batches[0].endPage, 6);
+  assert.equal(largePdfBatches.batches.at(-1).startPage, 97);
+  assert.equal(largePdfBatches.batches.at(-1).endPage, 101);
+  assert.ok(largePdfBatches.batches.every((batch) =>
+    batch.endPage - batch.startPage + 1 <= pdfModule.PDF_PAGES_PER_REQUEST),
+  'no generated PDF batch may exceed the configured per-request page limit');
 
   const noKeyPdfModule = loadTsModule(
     'src/intelligence/rag/pdf-document.ts',
