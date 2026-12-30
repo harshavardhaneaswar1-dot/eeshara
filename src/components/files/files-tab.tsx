@@ -260,6 +260,7 @@ export function FilesTab({
   selectedUris = [],
   onToggleSelected,
   onDeleteSelected,
+  onClearSelection,
 }: {
   sort?: FileSort;
   /** Opens the file details sheet from the Details chip or a short hold. */
@@ -271,6 +272,7 @@ export function FilesTab({
   selectedUris?: string[];
   onToggleSelected?: (file: RecentFile) => void;
   onDeleteSelected?: () => void;
+  onClearSelection?: () => void;
 }) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
@@ -566,7 +568,7 @@ export function FilesTab({
           {selectedUris.length > 0 ? (
             <View style={styles.selectionBar}>
               <Text style={styles.selectionCount}>{selectedUris.length} selected</Text>
-              <PressableScale onPress={() => selectedUris.forEach((uri) => { const file = supportedFiles.find((item) => item.uri === uri); if (file) onToggleSelected?.(file); })} accessibilityRole="button"><Text style={styles.selectionAction}>Clear</Text></PressableScale>
+              <PressableScale onPress={onClearSelection} accessibilityRole="button"><Text style={styles.selectionAction}>Clear</Text></PressableScale>
               <PressableScale onPress={onDeleteSelected} accessibilityRole="button" style={styles.selectionDelete}>
                 <SymbolView name={{ ios: 'trash', android: 'delete', web: 'delete' }} size={16} tintColor={tc.danger} />
                 <Text style={styles.selectionDeleteText}>Delete selected</Text>
