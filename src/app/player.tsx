@@ -1,3 +1,4 @@
+import { RouteErrorFallback } from '@/components/route-error-fallback';
 import {
   type ThemeColors,
   useThemedColors,
@@ -2404,3 +2405,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     minWidth: 180,
   },
 });
+
+
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
+  return <RouteErrorFallback error={error} retry={retry} screen="player" />;
+}

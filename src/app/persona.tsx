@@ -1,3 +1,4 @@
+import { RouteErrorFallback } from '@/components/route-error-fallback';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useState } from 'react';
@@ -307,3 +308,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     backgroundColor: c.hairlineSoft,
   },
 });
+
+
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
+  return <RouteErrorFallback error={error} retry={retry} screen="persona" />;
+}

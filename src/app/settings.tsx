@@ -1,3 +1,4 @@
+import { RouteErrorFallback } from '@/components/route-error-fallback';
 import Constants from 'expo-constants';
 import { router, useIsFocused, useNavigation } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
@@ -941,3 +942,8 @@ const stylesFactory = (c: ThemeColors) =>
     color: c.textSecondary,
   },
 });
+
+
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
+  return <RouteErrorFallback error={error} retry={retry} screen="settings" />;
+}
