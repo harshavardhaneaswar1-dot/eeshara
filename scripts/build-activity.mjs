@@ -191,16 +191,16 @@ function parseDrawbacks(markdown) {
       continue;
     }
 
-    const frontEnd = /^\[(CRITICAL|HIGH|MEDIUM|LOW)\]\s+(\d+)\.\s+(.*)$/i.exec(line);
+    const frontEnd = /^\[(CRITICAL|HIGH|MEDIUM|LOW)\]\s+(?:\[(COMPLETED|DONE|FIXED)\]\s*)?(\d+)\.\s+(.*)$/i.exec(line);
     if (frontEnd) {
       finish();
       current = {
-        id: frontEnd[2],
+        id: frontEnd[3],
         group,
         section,
         severity: frontEnd[1].toUpperCase(),
-        status: 'open',
-        title: frontEnd[3].trim(),
+        status: frontEnd[2] ? 'completed' : 'open',
+        title: frontEnd[4].trim(),
         bodyLines: [],
       };
       titleOpen = true;

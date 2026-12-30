@@ -18,6 +18,13 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Preserve completed drawback statuses
+- Area: Settings / Activity
+- Updated the Activity snapshot parser to recognise [COMPLETED], [DONE], and [FIXED] tags on front-end drawback entries.
+- Kept the existing severity and item-number parsing intact.
+- Runtime regeneration and app tests are pending local verification.
+
+
 ### 2026-12-30 - Drawbacks review inside Activity
 - Area: Settings
 - Added a Drawbacks tab listing all 100 review items from DRAWBACKS.md.

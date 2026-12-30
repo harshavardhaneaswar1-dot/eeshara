@@ -18,6 +18,11 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Activity completed-status parsing
+- The Activity snapshot builder now recognises completed tags on front-end drawback items.
+- Existing completed and open statuses remain intact when the snapshot is regenerated.
+
+
 ### 2026-12-30 - Drawbacks checklist in Activity
 - Activity page now has a Drawbacks tab with every review item, grouped by area.
 - Filter by Open or Done, and tap any item to read the full description.
