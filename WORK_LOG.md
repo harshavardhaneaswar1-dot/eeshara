@@ -18,6 +18,11 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Correct CI type errors in Library navigation and magnet input
+- Used the ScrollView instance ref type expected by the current React Native component API.
+- Removed the duplicate magnet input accessibility label while retaining its explanatory hint.
+
+
 ### 2026-12-30 - Finish Library and UI audit follow-through
 - Added selected-segment auto-scroll for narrow Library layouts.
 - Added accessible labeling to the magnet input.

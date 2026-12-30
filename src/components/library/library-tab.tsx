@@ -3,7 +3,7 @@ import { File } from 'expo-file-system';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import {
   FlatList,
   ScrollView,
@@ -110,7 +110,7 @@ export function LibraryTab() {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
   const [segment, setSegment] = useState<Segment>('playlists');
-  const segmentScrollRef = useRef<ScrollView>(null);
+  const segmentScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const segmentOffsets = useRef<Partial<Record<Segment, number>>>({});
   const { playlists } = useSavedPlaylists();
   const { favorites } = useFavorites();
