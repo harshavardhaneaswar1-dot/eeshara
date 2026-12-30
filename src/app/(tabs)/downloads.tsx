@@ -1,3 +1,4 @@
+import { RouteErrorFallback } from '@/components/route-error-fallback';
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -1031,3 +1032,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
   },
 });
+
+
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
+  return <RouteErrorFallback error={error} retry={retry} screen="downloads" />;
+}

@@ -1,3 +1,4 @@
+import { RouteErrorFallback } from '@/components/route-error-fallback';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { router } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
@@ -1513,3 +1514,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     color: c.onAccent,
   },
 });
+
+
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
+  return <RouteErrorFallback error={error} retry={retry} screen="files" />;
+}
