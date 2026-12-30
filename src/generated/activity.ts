@@ -247,6 +247,17 @@ export const ACTIVITY_DATA: {
         "Chat history, memory notes, and documents are saved more reliably.",
         "Bad or unrelated search results are ignored so answers stay on topic."
       ]
+    },
+    {
+      "date": "2026-12-30",
+      "title": "Gemini embedding failover foundation",
+      "points": [
+        "Added Gemini Embedding 2 as primary and Gemini Embedding 001 as automatic fallback after primary key-ring exhaustion.",
+        "Added independent in-process round-robin key cursors and model-specific query/vector matching.",
+        "Removed fixed app-side document character, stored-chunk, PDF byte-size and PDF page-count ceilings.",
+        "Preserved six-page PDF extraction batches and extraction checkpoints.",
+        "25-worker quota-aware scheduling and exact token-budget chunking remain outstanding; APK build skipped."
+      ]
     }
   ],
   "workLog": [
@@ -558,6 +569,18 @@ export const ACTIVITY_DATA: {
       "points": [
         "Area: RAG, Assistant",
         "Added PDF text extraction and document management in the Memory screen."
+      ]
+    },
+    {
+      "date": "2026-12-30",
+      "title": "Gemini embedding failover foundation",
+      "commit": "712cd5f",
+      "points": [
+        "Added model-specific API-key rotation and automatic primary-to-fallback embedding failover.",
+        "Stored per-chunk model/dimension metadata and queried matching vector spaces separately.",
+        "Removed fixed document and PDF size/page caps while preserving extraction batching and checkpoints.",
+        "Added a deterministic primary-key exhaustion regression fixture.",
+        "Quota-aware 25-worker scheduling, exact token chunking and durable per-model cursor persistence remain outstanding; APK build skipped."
       ]
     }
   ],
@@ -1468,6 +1491,51 @@ export const ACTIVITY_DATA: {
       "status": "completed",
       "title": "Shared lexical tokenization uses locale-independent toLowerCase normalization.",
       "details": ""
+    },
+    {
+      "id": "Q1",
+      "group": "RAG",
+      "section": "Q. GEMINI EMBEDDING MODEL FAILOVER — 2026-12-30",
+      "severity": "HIGH",
+      "status": "open",
+      "title": "The 25-worker scheduler and quota-aware RPM/TPM/RPD governor are not implemented yet.",
+      "details": "Current embedding batches are processed sequentially. The exported worker ceiling is a specification constant, not active concurrency."
+    },
+    {
+      "id": "Q2",
+      "group": "RAG",
+      "section": "Q. GEMINI EMBEDDING MODEL FAILOVER — 2026-12-30",
+      "severity": "MEDIUM",
+      "status": "open",
+      "title": "The 7K / 1K input budgets are conservative character bounds, not exact token-count enforcement.",
+      "details": "Existing chunks remain below both targets, but no tokenizer guarantees exact 7,000 / 1,000 token sizing."
+    },
+    {
+      "id": "Q3",
+      "group": "RAG",
+      "section": "Q. GEMINI EMBEDDING MODEL FAILOVER — 2026-12-30",
+      "severity": "MEDIUM",
+      "status": "open",
+      "title": "Per-model API-key cursors currently live in process memory.",
+      "details": "Each model advances its own cursor after successful requests; cursor position resets when the app process restarts."
+    },
+    {
+      "id": "Q4",
+      "group": "RAG",
+      "section": "Q. GEMINI EMBEDDING MODEL FAILOVER — 2026-12-30",
+      "severity": "HIGH",
+      "status": "open",
+      "title": "Removing fixed document/PDF caps does not make arbitrarily large files safe for every device.",
+      "details": "PDF parsing still loads bytes into memory. Device memory and storage can still be exhausted by exceptionally large files."
+    },
+    {
+      "id": "Q5",
+      "group": "RAG",
+      "section": "Q. GEMINI EMBEDDING MODEL FAILOVER — 2026-12-30",
+      "severity": "MEDIUM",
+      "status": "open",
+      "title": "Regression and CI verification are pending for the new failover and model-specific retrieval changes.",
+      "details": "A deterministic primary-key exhaustion fixture was added. Full AI regression, TypeScript and lint results must be read from GitHub Actions."
     }
   ]
 };
