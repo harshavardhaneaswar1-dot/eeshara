@@ -574,6 +574,7 @@ function hasAdjacentChunkOverlap(
 
   const selected: typeof ranked = [];
   const maxResults = Math.max(0, Math.floor(limit));
+  if (maxResults === 0) return '';
   for (const item of ranked) {
     if (selected.some((kept) => hasAdjacentChunkOverlap(kept.chunk, item.chunk))) continue;
     selected.push(item);

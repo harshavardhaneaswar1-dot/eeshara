@@ -18,6 +18,11 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Fix retrieval regression test naming and zero-limit behavior
+- Corrected a test variable collision found by the AI regression workflow.
+- Preserved the document-search contract that a zero result limit returns an empty string.
+
+
 ### 2026-12-30 - Correct CI type errors in Library navigation and magnet input
 - Used the ScrollView instance ref type expected by the current React Native component API.
 - Removed the duplicate magnet input accessibility label while retaining its explanatory hint.

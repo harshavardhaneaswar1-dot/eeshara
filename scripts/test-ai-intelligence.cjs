@@ -266,25 +266,25 @@ async function main() {
     setItemAsync: async (key, value) => { secureValues.set(key, value); },
     deleteItemAsync: async (key) => { secureValues.delete(key); },
   };
-  const apiKeys = loadTsModule('src/state/api-keys.ts', {
+  const secureKeyModule = loadTsModule('src/state/api-keys.ts', {
     'expo-secure-store': secureStoreMock,
   });
-  await apiKeys.saveApiKey('gemini', 'primary-key');
-  await apiKeys.saveBackupKey('gemini', 2, 'backup-key');
+  await secureKeyModule.saveApiKey('gemini', 'primary-key');
+  await secureKeyModule.saveBackupKey('gemini', 2, 'backup-key');
   const beforeKeyRing = secureReads;
   const [ringA, ringB] = await Promise.all([
-    apiKeys.getKeyRing('gemini'),
-    apiKeys.getKeyRing('gemini'),
+    secureKeyModule.getKeyRing('gemini'),
+    secureKeyModule.getKeyRing('gemini'),
   ]);
   assert.deepEqual(ringA, ringB);
   assert.equal(secureReads - beforeKeyRing, 3,
     'concurrent key-ring reads should share the same three SecureStore reads');
   const cachedKeyReads = secureReads;
-  await apiKeys.getKeyRing('gemini');
+  await secureKeyModule.getKeyRing('gemini');
   assert.equal(secureReads, cachedKeyReads, 'a warm key ring should not reread SecureStore');
-  await apiKeys.saveBackupKey('gemini', 3, 'third-key');
+  await secureKeyModule.saveBackupKey('gemini', 3, 'third-key');
   const beforeKeyRefresh = secureReads;
-  const refreshedRing = await apiKeys.getKeyRing('gemini');
+  const refreshedRing = await secureKeyModule.getKeyRing('gemini');
   assert.equal(secureReads - beforeKeyRefresh, 3,
     'editing a backup key must invalidate the cached key ring');
   assert.equal(refreshedRing.keys[2], 'third-key');
@@ -368,6 +368,8 @@ async function main() {
   });
   assert.ok(overlapCount >= 2, 'overlap fixture must produce adjacent chunks');
   const overlapResult = await documentStore.searchIndexedDocuments('sharedkeyword', 4, null);
+  assert.equal(await documentStore.searchIndexedDocuments('sharedkeyword', 0, null), '',
+    'a zero result limit must return no document excerpts');
   assert.equal((overlapResult.match(/\[Indexed document:/g) ?? []).length, 1,
     'adjacent chunks that share the same matching overlap should not be returned twice');
   await documentStore.removeIndexedDocument('file://overlap.txt');
