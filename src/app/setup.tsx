@@ -1,3 +1,4 @@
+import { RouteErrorFallback } from '@/components/route-error-fallback';
 import { getLocales } from 'expo-localization';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -409,3 +410,8 @@ const stylesFactory = (c: ThemeColors) =>
     marginTop: spacing.sm,
   },
 });
+
+
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
+  return <RouteErrorFallback error={error} retry={retry} screen="setup" />;
+}

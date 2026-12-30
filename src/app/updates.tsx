@@ -1,3 +1,4 @@
+import { RouteErrorFallback } from '@/components/route-error-fallback';
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
@@ -643,3 +644,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     color: c.accent,
   },
 });
+
+
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
+  return <RouteErrorFallback error={error} retry={retry} screen="updates" />;
+}
