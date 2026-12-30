@@ -74,7 +74,7 @@ const SETTINGS_SECTIONS = [
   { title: 'Profile', keywords: 'name language region save' },
   { title: 'Appearance', keywords: 'accent colour color theme palette' },
   { title: 'Playback', keywords: 'sleep timer stats autoplay audio quality data saver' },
-  { title: 'Assistant', keywords: 'ai providers keys persona' },
+  { title: 'Assistant', keywords: 'ai providers keys persona documents upload embeddings knowledge base' },
   { title: 'Data', keywords: 'history recent memory share storage cache reset diagnostics errors crash logs' },
   { title: 'About', keywords: 'version updates terms jiosaavn youtube' },
 ] as const;
@@ -684,6 +684,11 @@ export default function SettingsScreen() {
             label="Assistant persona"
             icon={{ ios: 'person.crop.circle', android: 'account_circle', web: 'account_circle' }}
             onPress={() => router.push('/persona')}
+          />
+          <SettingsRow
+            label="AI Documents"
+            icon={{ ios: 'doc.text.magnifyingglass', android: 'manage_search', web: 'manage_search' }}
+            onPress={() => router.push('/ai-documents')}
           />
           <Text style={styles.hint}>
             Keys stay on this device. Persona shapes how the assistant replies.

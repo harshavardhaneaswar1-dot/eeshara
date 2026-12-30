@@ -323,6 +323,7 @@ function RootNav({ fontsLoaded, hydrated }: RootNavProps) {
                   <Stack.Screen name="api-keys" options={pushOptions()} />
                   <Stack.Screen name="persona" options={pushOptions()} />
                   <Stack.Screen name="memory" options={pushOptions()} />
+                  <Stack.Screen name="ai-documents" options={pushOptions()} />
                   <Stack.Screen name="cache" options={pushOptions()} />
                   <Stack.Screen name="diagnostics" options={pushOptions()} />
                   <Stack.Screen name="updates" options={pushOptions()} />

@@ -194,3 +194,10 @@ HOW THE AI UPDATES THIS PAGE
 ### 2026-12-29 - PDF ingestion for document RAG (d807034)
 - Area: RAG, Assistant
 - Added PDF text extraction and document management in the Memory screen.
+
+
+### 2026-12-30 - Implement AI Documents manager
+- Added Settings route, multi-file queue, category filters, processing states and retry actions.
+- Reused the existing RAG document store and PDF ingestion; added OCR and office/text extraction.
+- Added indexed-document listing/removal and upload/embedding size reporting.
+- Preserved original files; no APK build requested.

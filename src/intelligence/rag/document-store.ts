@@ -643,6 +643,14 @@ export async function listIndexedDocuments(): Promise<IndexedDocumentSummary[]> 
   return summarizeDocuments(chunks).sort((a, b) => b.createdAt - a.createdAt);
 }
 
+/** Quantized embedding payload size per source URI, in bytes. */
+export async function getIndexedDocumentEmbeddingSizes(): Promise<Record<string, number>> {
+  const chunks = await loadIndexedDocuments();
+  const sizes: Record<string, number> = {};
+  for (const chunk of chunks) sizes[chunk.sourceUri] = (sizes[chunk.sourceUri] ?? 0) + (chunk.embedding?.length ?? 0);
+  return sizes;
+}
+
 export async function removeIndexedDocument(sourceUri: string): Promise<void> {
   await enqueueMutation(async () => {
     const revision = loadRevision;

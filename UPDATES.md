@@ -141,3 +141,10 @@ HOW THE AI UPDATES THIS PAGE
 - Long PDFs are split safely and retried if a page fails.
 - Chat history, memory notes, and documents are saved more reliably.
 - Bad or unrelated search results are ignored so answers stay on topic.
+
+
+### 2026-12-30 - Add AI Documents manager
+- Added Settings > AI Documents with multi-file import, category filters, progress, retryable failures and indexed-document management.
+- Reused the existing local RAG index and PDF pipeline; added image OCR and common spreadsheet, DOCX and text extraction.
+- Displayed original upload size and quantized embedding payload size; source files remain untouched.
+- APK build intentionally skipped.
