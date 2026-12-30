@@ -296,26 +296,26 @@ Severity: [HIGH] loses user data or breaks a core flow
 A. REAL BUGS AND BROKEN BEHAVIOR
 ----------------------------------------------------------------------
 
-[HIGH] 1. YouTube tracks show "0:00" in every list.
+[HIGH] [COMPLETED] 1. YouTube tracks show "0:00" in every list.
 TrackRow and QueueRow always print formatTime(track.duration). YouTube rows
 often arrive with duration 0 (the player code says so itself). The player
 fills the real length only after the stream loads, but list rows never update.
 Files: src/components/track-row.tsx:168, src/components/queue/queue-row.tsx:188,
 src/api/jiosaavn.ts:980 (formatTime).
 
-[HIGH] 2. Mini-player down-swipe deletes the session with no warning.
+[HIGH] [COMPLETED] 2. Mini-player down-swipe deletes the session with no warning.
 A small downward drag (STOP_Y = 48px) calls stop(). stop() clears the
 current track, hides the mini-player, and deletes the saved queue and
 resume point from disk. No confirm, no undo, no visible hint.
 Files: src/components/now-playing-bubble.tsx:59, 289-293;
 src/state/player.tsx:1889-1925.
 
-[MEDIUM] 3. Tapping the mini-player artwork pauses playback.
+[MEDIUM] [COMPLETED] 3. Tapping the mini-player artwork pauses playback.
 The artwork Pressable calls togglePlay(). Most users tap the cover to open
 the player. Here it pauses the song.
 File: src/components/now-playing-bubble.tsx (artPress onPress).
 
-[MEDIUM] 4. Torrent tracks are fake YouTube tracks.
+[MEDIUM] [COMPLETED] 4. Torrent tracks are fake YouTube tracks.
 makeTorrentTrack and makeStoredTorrentTrack set source: 'youtube' and
 videoId: 'local-<id>' for local files. The row shows a "YT" badge for a
 local file, duration is 0 ("0:00"), and watch-link builders can create
@@ -333,12 +333,12 @@ Panes render with conditionals ({segment === 'x' && <Pane />}), so each
 switch unmounts the FlatList and rebuilds it at the top.
 File: src/components/library/library-tab.tsx.
 
-[MEDIUM] 7. Home pull-to-refresh spinner is on during the first load.
+[MEDIUM] [COMPLETED] 7. Home pull-to-refresh spinner is on during the first load.
 refreshControl refreshing includes moods.status === 'loading', which is
 true on mount.
 File: src/components/home/home-tab.tsx (RefreshControl).
 
-[MEDIUM] 8. Home refresh refreshes only 3 of the shelves.
+[MEDIUM] [COMPLETED] 8. Home refresh refreshes only 3 of the shelves.
 refreshHome() reloads trending, allTrending and moods only. Picks,
 artists, history, favourites and downloads stay as they were.
 File: src/components/home/home-tab.tsx (refreshHome).

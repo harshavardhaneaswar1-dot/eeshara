@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Search layout and verified checklist cleanup
+- Area: Search, Player, Home, Settings / Activity
+- Hid the recent-search list while live suggestions are shown, removing stacked scroll areas.
+- Reconciled six existing drawback statuses against the current implementation without changing prior completed records.
+- Added a commit-message guard so pushes marked [no-apk] skip the Android APK job; no APK is requested for this repair.
+
 ### 2026-12-30 - Preserve completed drawback statuses
 - Area: Settings / Activity
 - Updated the Activity snapshot parser to recognise [COMPLETED], [DONE], and [FIXED] tags on front-end drawback entries.

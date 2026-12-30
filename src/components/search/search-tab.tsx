@@ -170,6 +170,9 @@ export function SearchTab({ pushed = false }: { pushed?: boolean } = {}) {
 
   const renderResults = () => {
     if (search.status === 'idle') {
+      // Suggestions already occupy the results area; hide recent searches until
+      // the suggestion list closes so two independent scroll views never stack.
+      if (visibleSuggestions.length > 0) return null;
       if (search.history.length === 0) {
         return (
           <View style={styles.emptyState}>

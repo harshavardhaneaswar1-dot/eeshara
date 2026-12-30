@@ -18,6 +18,10 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Search suggestions layout repair
+- Recent searches no longer create a second scroll area while suggestions are visible.
+- Verified player and Home fixes are now marked complete in the Activity checklist.
+
 ### 2026-12-30 - Activity completed-status parsing
 - The Activity snapshot builder now recognises completed tags on front-end drawback items.
 - Existing completed and open statuses remain intact when the snapshot is regenerated.

@@ -53,6 +53,14 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Search suggestions layout repair",
+      "points": [
+        "Recent searches no longer create a second scroll area while suggestions are visible.",
+        "Verified player and Home fixes are now marked complete in the Activity checklist."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Activity completed-status parsing",
       "points": [
         "The Activity snapshot builder now recognises completed tags on front-end drawback items.",
@@ -99,6 +107,17 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Search layout and verified checklist cleanup",
+      "commit": null,
+      "points": [
+        "Area: Search, Player, Home, Settings / Activity",
+        "Hid the recent-search list while live suggestions are shown, removing stacked scroll areas.",
+        "Reconciled six existing drawback statuses against the current implementation without changing prior completed records.",
+        "Added a commit-message guard so pushes marked [no-apk] skip the Android APK job; no APK is requested for this repair."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Preserve completed drawback statuses",
@@ -385,7 +404,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "A. REAL BUGS AND BROKEN BEHAVIOR",
       "severity": "HIGH",
-      "status": "open",
+      "status": "completed",
       "title": "YouTube tracks show \"0:00\" in every list.",
       "details": "TrackRow and QueueRow always print formatTime(track.duration). YouTube rows\noften arrive with duration 0 (the player code says so itself). The player\nfills the real length only after the stream loads, but list rows never update.\nFiles: src/components/track-row.tsx:168, src/components/queue/queue-row.tsx:188,\nsrc/api/jiosaavn.ts:980 (formatTime)."
     },
@@ -394,7 +413,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "A. REAL BUGS AND BROKEN BEHAVIOR",
       "severity": "HIGH",
-      "status": "open",
+      "status": "completed",
       "title": "Mini-player down-swipe deletes the session with no warning.",
       "details": "A small downward drag (STOP_Y = 48px) calls stop(). stop() clears the\ncurrent track, hides the mini-player, and deletes the saved queue and\nresume point from disk. No confirm, no undo, no visible hint.\nFiles: src/components/now-playing-bubble.tsx:59, 289-293;\nsrc/state/player.tsx:1889-1925."
     },
@@ -403,7 +422,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "A. REAL BUGS AND BROKEN BEHAVIOR",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Tapping the mini-player artwork pauses playback.",
       "details": "The artwork Pressable calls togglePlay(). Most users tap the cover to open\nthe player. Here it pauses the song.\nFile: src/components/now-playing-bubble.tsx (artPress onPress)."
     },
@@ -412,7 +431,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "A. REAL BUGS AND BROKEN BEHAVIOR",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Torrent tracks are fake YouTube tracks.",
       "details": "makeTorrentTrack and makeStoredTorrentTrack set source: 'youtube' and\nvideoId: 'local-<id>' for local files. The row shows a \"YT\" badge for a\nlocal file, duration is 0 (\"0:00\"), and watch-link builders can create\nyoutube.com/watch?v=local-... links.\nFiles: src/app/(tabs)/downloads.tsx; src/components/assistant/assistant-tab.tsx\n(toChatTrack, trackLink)."
     },
@@ -439,7 +458,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "A. REAL BUGS AND BROKEN BEHAVIOR",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Home pull-to-refresh spinner is on during the first load.",
       "details": "refreshControl refreshing includes moods.status === 'loading', which is\ntrue on mount.\nFile: src/components/home/home-tab.tsx (RefreshControl)."
     },
@@ -448,7 +467,7 @@ export const ACTIVITY_DATA: {
       "group": "Front-end",
       "section": "A. REAL BUGS AND BROKEN BEHAVIOR",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "completed",
       "title": "Home refresh refreshes only 3 of the shelves.",
       "details": "refreshHome() reloads trending, allTrending and moods only. Picks,\nartists, history, favourites and downloads stay as they were.\nFile: src/components/home/home-tab.tsx (refreshHome)."
     },
