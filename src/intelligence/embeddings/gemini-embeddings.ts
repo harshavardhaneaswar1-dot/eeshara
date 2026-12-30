@@ -169,12 +169,28 @@ export async function embedDocumentChunksWithModel(
   return result;
 }
 
-/** Compatibility API for existing callers that only consume vector arrays. */
+/** Compatibility API for memory/conversation caches pinned to the primary vector space. */
 export async function embedDocumentChunks(
   chunks: { title: string; text: string }[],
   signal?: AbortSignal,
 ): Promise<number[][]> {
-  return (await embedDocumentChunksWithModel(chunks, signal)).map((item) => item.vector);
+  const result: number[][] = [];
+  for (let offset = 0; offset < chunks.length; offset += MAX_BATCH_SIZE) {
+    if (signal?.aborted) throw new EmbeddingRequestError('Embedding request cancelled.');
+    const batch = chunks.slice(offset, offset + MAX_BATCH_SIZE);
+    const response = await postEmbedding(GEMINI_EMBEDDING_MODEL, 'batchEmbedContents', {
+      requests: batch.map((chunk) => ({
+        model: `models/${GEMINI_EMBEDDING_MODEL}`,
+        content: { parts: [{ text: `title: ${chunk.title.slice(0, 180)} | text: ${chunk.text.slice(0, 28_000)}` }] },
+        output_dimensionality: GEMINI_EMBEDDING_DIMENSIONS,
+      })),
+    }, signal);
+    if (!Array.isArray(response.embeddings) || response.embeddings.length !== batch.length) {
+      throw new EmbeddingRequestError('Gemini returned an incomplete batch of embeddings.', undefined, GEMINI_EMBEDDING_MODEL);
+    }
+    result.push(...response.embeddings.map((item) => normalize(item.values)));
+  }
+  return result;
 }
 
 export function compressEmbedding(vector: number[]): number[] {
