@@ -351,6 +351,7 @@ export default function FilesRoute() {
   const [reloadToken, setReloadToken] = useState(0);
   const [searchMode, setSearchMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedFiles, setSelectedFiles] = useState<RecentFile[]>([]);
   const handleMediaFilesChange = useCallback((mediaFiles: RecentFile[]) => {
     setKnownFiles((current) => {
       const byUri = new Map(current.map((file) => [file.uri, file]));
@@ -381,6 +382,50 @@ export default function FilesRoute() {
   };
 
   const closeSheet = () => setMenuVisible(false);
+
+  const selectFileForBulkAction = (file: RecentFile) => {
+    setSelectedFiles((current) => current.some((item) => item.uri === file.uri) ? current : [...current, file]);
+    closeSheet();
+    toast('File selected');
+  };
+
+  const toggleSelectedFile = (file: RecentFile) => {
+    setSelectedFiles((current) => current.some((item) => item.uri === file.uri)
+      ? current.filter((item) => item.uri !== file.uri)
+      : [...current, file]);
+  };
+
+  const deleteSelectedFiles = () => {
+    if (selectedFiles.length === 0) return;
+    const batch = [...selectedFiles];
+    void confirm({
+      title: `Delete ${batch.length} selected ${batch.length === 1 ? 'file' : 'files'}?`,
+      message: 'These files will be permanently removed from this phone. This cannot be undone.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    }).then(async (approved) => {
+      if (!approved) return;
+      if (!isFileAccessGranted()) {
+        toast('Allow Eeshara “All files access” to delete device files.', 'warning');
+        openFileAccessSettings();
+        return;
+      }
+      let deletedCount = 0;
+      for (const file of batch) {
+        try {
+          if (await deleteDeviceFile(file)) {
+            deletedCount += 1;
+            for (const group of groups) {
+              if (group.files.some((item) => item.uri === file.uri)) removeFileFromGroup(group.id, file.uri);
+            }
+          }
+        } catch { /* Continue with the remaining selected files. */ }
+      }
+      setSelectedFiles([]);
+      setReloadToken((value) => value + 1);
+      toast(deletedCount === batch.length ? `Deleted ${deletedCount} files` : `Deleted ${deletedCount} of ${batch.length} files`, deletedCount === batch.length ? 'success' : 'warning');
+    });
+  };
 
   /** YouTube-style: tapping the top search icon swaps the title row for a field. */
   const enterSearch = () => setSearchMode(true);
@@ -805,6 +850,11 @@ export default function FilesRoute() {
               }}
             />
             <ActionTile
+              label="Select"
+              icon={{ ios: 'checkmark.circle', android: 'check_circle_outline', web: 'check_circle_outline' }}
+              onPress={() => selectFileForBulkAction(file)}
+            />
+            <ActionTile
               label="Delete from device"
               icon={DELETE_ICON}
               onPress={deleteActiveFile}
@@ -992,6 +1042,9 @@ export default function FilesRoute() {
         ) : activeCategory === 'files' ? (
           <FilesTab
             sort={sort}
+            selectedUris={selectedFiles.map((file) => file.uri)}
+            onToggleSelected={toggleSelectedFile}
+            onDeleteSelected={deleteSelectedFiles}
             onFileLongPress={openFileDetails}
             onFilesChange={setKnownFiles}
             reloadToken={reloadToken}
