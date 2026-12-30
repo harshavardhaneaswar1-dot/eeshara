@@ -1189,7 +1189,7 @@ async function main() {
   assert.equal(reciprocalRank, 1,
     'the deterministic semantic fixture should place its relevant source at rank 1 (MRR@1 = 1)');
 
-  // Document store: whole-document eviction, per-document storage and management API.
+  // Document store: unlimited app-side section cap, per-document storage and management API.
   const evictionStorage = makeStorage();
   const evictionStore = loadTsModule(
     'src/intelligence/rag/document-store.ts',
@@ -1210,27 +1210,29 @@ async function main() {
     sourceUri: 'file://old.pdf',
     sections: manySections('olddoc', 300),
   });
-  const evictionNotices = [];
+  const documentNotices = [];
   await evictionStore.indexDocumentSections({
     name: 'New.pdf',
     sourceUri: 'file://new.pdf',
     sections: manySections('newdoc', 300),
-    onNotice: (message) => evictionNotices.push(message),
+    onNotice: (message) => documentNotices.push(message),
   });
-  assert.equal(await evictionStore.isDocumentIndexed('file://old.pdf'), false,
-    'the oldest whole document must be evicted at the section cap');
+  assert.equal(await evictionStore.isDocumentIndexed('file://old.pdf'), true,
+    'older documents must remain indexed when no app-side section cap is configured');
   assert.equal(await evictionStore.isDocumentIndexed('file://new.pdf'), true);
   const listedDocuments = await evictionStore.listIndexedDocuments();
-  assert.equal(listedDocuments.length, 1);
-  assert.equal(listedDocuments[0].name, 'New.pdf');
-  assert.equal(listedDocuments[0].chunkCount, 300);
+  assert.equal(listedDocuments.length, 2);
+  assert.equal(listedDocuments.find((document) => document.name === 'Old.pdf')?.chunkCount, 300);
+  assert.equal(listedDocuments.find((document) => document.name === 'New.pdf')?.chunkCount, 300);
   assert.ok(
     [...evictionStorage.values.keys()].some((key) => key.startsWith('@music:ai-doc:')),
     'documents must be persisted per document instead of one giant array',
   );
-  assert.ok(evictionNotices.some((message) => /Removed 1 older indexed document/.test(message)));
+  assert.equal(documentNotices.some((message) => /Removed .* older indexed document/.test(message)), false,
+    'indexing without a configured section cap must not evict older documents');
   await evictionStore.removeIndexedDocument('file://new.pdf');
-  assert.equal((await evictionStore.listIndexedDocuments()).length, 0);
+  assert.equal((await evictionStore.listIndexedDocuments()).length, 1);
+  assert.equal(await evictionStore.isDocumentIndexed('file://old.pdf'), true);
 
   // PDF ingestion: key fallback on network error, missing-page retry, MAX_TOKENS split, cancel.
   const retryCalls = [];
