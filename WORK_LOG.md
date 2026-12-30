@@ -18,6 +18,10 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Make PDF checkpoint test cross-runtime safe
+- Compared checkpoint page values without relying on array prototype identity across the test VM boundary.
+
+
 ### 2026-12-30 - Complete durable PDF extraction resume
 - Added content-addressed PDF extraction checkpoints with serialized merge writes and bounded retention.
 - Saved each completed page range and made retries request only uncovered pages.

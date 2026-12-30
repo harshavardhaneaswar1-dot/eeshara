@@ -206,6 +206,14 @@ export const ACTIVITY_DATA: {
   "workLog": [
     {
       "date": "2026-12-30",
+      "title": "Make PDF checkpoint test cross-runtime safe",
+      "commit": null,
+      "points": [
+        "Compared checkpoint page values without relying on array prototype identity across the test VM boundary."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Complete durable PDF extraction resume",
       "commit": null,
       "points": [

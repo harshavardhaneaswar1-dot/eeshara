@@ -358,7 +358,7 @@ async function main() {
     [1],
   );
   const savedPdfCheckpoint = await documentStore.loadPdfExtractionCheckpoint('checkpoint-fixture', 2);
-  assert.deepEqual(savedPdfCheckpoint.coveredPages, [1]);
+  assert.equal(savedPdfCheckpoint.coveredPages.join(','), '1');
   assert.match(savedPdfCheckpoint.sections[0].text, /Saved PDF progress/);
   await documentStore.clearIndexedDocuments();
   assert.equal(
