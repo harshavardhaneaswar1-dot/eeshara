@@ -3689,7 +3689,7 @@ export async function requestChatReply(
           call.name === 'merge_playlists' ? readPlaylistMergeArgs(call) : null;
         const chatTitle = call.name === 'rename_chat' ? readChatTitle(call) : null;
         const memoryFact = call.name === 'save_memory' ? readMemoryFact(call) : null;
-        const knowledgeQuery = call.name === 'search_knowledge' ? readSearchQuery(call) : '';
+        const knowledgeQuery = call.name === 'search_knowledge' ? readSearchQuery(call, turns) : '';
         const knowledgeLimit = call.name === 'search_knowledge' ? readSearchLimit(call, 4, 6) : 4;
         const sessionSearch = call.name === 'search_session_history' ? readSessionSearch(call) : null;
         const sessionGrep = call.name === 'grep_session_history' ? readSessionGrep(call) : null;
