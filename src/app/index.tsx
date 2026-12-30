@@ -1,3 +1,4 @@
+import { RouteErrorFallback } from '@/components/route-error-fallback';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
@@ -397,3 +398,8 @@ const stylesFactory = (c: ThemeColors) =>
       opacity: 0.65,
     },
   });
+
+
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
+  return <RouteErrorFallback error={error} retry={retry} screen="index" />;
+}

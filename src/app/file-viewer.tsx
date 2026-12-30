@@ -1,3 +1,4 @@
+import { RouteErrorFallback } from '@/components/route-error-fallback';
 import { Image } from 'expo-image';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as Linking from 'expo-linking';
@@ -652,3 +653,8 @@ const stylesFactory = (c: ThemeColors) =>
     sheetTabTextActive: { color: c.accent },
     pdf: { flex: 1, width: '100%' },
   });
+
+
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
+  return <RouteErrorFallback error={error} retry={retry} screen="file viewer" />;
+}

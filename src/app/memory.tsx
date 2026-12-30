@@ -1,3 +1,4 @@
+import { RouteErrorFallback } from '@/components/route-error-fallback';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -708,3 +709,8 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     marginBottom: spacing.sm,
   },
 });
+
+
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
+  return <RouteErrorFallback error={error} retry={retry} screen="memory" />;
+}

@@ -1,3 +1,4 @@
+import { RouteErrorFallback } from '@/components/route-error-fallback';
 import { Redirect } from 'expo-router';
 
 /**
@@ -7,4 +8,9 @@ import { Redirect } from 'expo-router';
  */
 export default function LyricsScreen() {
   return <Redirect href="/player?showLyrics=1" />;
+}
+
+
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
+  return <RouteErrorFallback error={error} retry={retry} screen="lyrics" />;
 }

@@ -1,3 +1,4 @@
+import { RouteErrorFallback } from '@/components/route-error-fallback';
 /**
  * Gemini Live talk screen.
  *
@@ -605,3 +606,8 @@ const stylesFactory = (c: ThemeColors) =>
     geminiLabel: { ...type.bodyBold, color: c.accent },
     hint: { ...type.caption, color: c.textSecondary, textAlign: 'center' },
   });
+
+
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
+  return <RouteErrorFallback error={error} retry={retry} screen="live" />;
+}
