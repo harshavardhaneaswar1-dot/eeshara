@@ -122,9 +122,15 @@ function dayLabel(ms: number): string {
 function FileRow({
   item,
   onLongPress,
+  selected,
+  selectionMode,
+  onToggleSelected,
 }: {
   item: RecentFile;
   onLongPress?: (file: RecentFile) => void;
+  selected?: boolean;
+  selectionMode?: boolean;
+  onToggleSelected?: (file: RecentFile) => void;
 }) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
@@ -138,6 +144,7 @@ function FileRow({
     <View style={styles.row}>
       <PressableScale
         onPress={() => {
+          if (selectionMode) { onToggleSelected?.(item); return; }
           // A completed long-press already opened the details sheet; ignore the
           // release's tap so it does not also launch the viewer underneath.
           if (longPressed.current) return;
@@ -165,6 +172,9 @@ function FileRow({
         accessibilityRole="button"
         accessibilityLabel={`Open ${item.name}`}
         accessibilityHint={onLongPress ? 'Hold for file details' : undefined}>
+        {selectionMode ? (
+          <SymbolView name={selected ? { ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' } : { ios: 'circle', android: 'radio_button_unchecked', web: 'radio_button_unchecked' }} size={23} tintColor={selected ? tc.accent : tc.textSecondary} />
+        ) : null}
         <View style={[styles.fileIcon, { backgroundColor: visual.background }]}>
           <SymbolView name={visual.icon} size={22} tintColor={visual.tint} />
         </View>
@@ -247,6 +257,9 @@ export function FilesTab({
   onFileLongPress,
   onFilesChange,
   reloadToken = 0,
+  selectedUris = [],
+  onToggleSelected,
+  onDeleteSelected,
 }: {
   sort?: FileSort;
   /** Opens the file details sheet from the Details chip or a short hold. */
@@ -255,6 +268,9 @@ export function FilesTab({
   onFilesChange?: (files: RecentFile[]) => void;
   /** Bumped by the route after an outside change (delete) to re-read storage. */
   reloadToken?: number;
+  selectedUris?: string[];
+  onToggleSelected?: (file: RecentFile) => void;
+  onDeleteSelected?: () => void;
 }) {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
@@ -547,6 +563,16 @@ export function FilesTab({
       }
       ListHeaderComponent={
         <View>
+          {selectedUris.length > 0 ? (
+            <View style={styles.selectionBar}>
+              <Text style={styles.selectionCount}>{selectedUris.length} selected</Text>
+              <PressableScale onPress={() => selectedUris.forEach((uri) => { const file = supportedFiles.find((item) => item.uri === uri); if (file) onToggleSelected?.(file); })} accessibilityRole="button"><Text style={styles.selectionAction}>Clear</Text></PressableScale>
+              <PressableScale onPress={onDeleteSelected} accessibilityRole="button" style={styles.selectionDelete}>
+                <SymbolView name={{ ios: 'trash', android: 'delete', web: 'delete' }} size={16} tintColor={tc.danger} />
+                <Text style={styles.selectionDeleteText}>Delete selected</Text>
+              </PressableScale>
+            </View>
+          ) : null}
           <SectionHeader
             title="Recent files"
             caption={`${filteredFiles.length} ${filteredFiles.length === 1 ? 'file' : 'files'}`}
@@ -577,7 +603,7 @@ export function FilesTab({
       renderSectionHeader={({ section }) => (
         <Text style={styles.sectionTitle}>{section.title}</Text>
       )}
-      renderItem={({ item }) => <FileRow item={item} onLongPress={onFileLongPress} />}
+      renderItem={({ item }) => <FileRow item={item} onLongPress={onFileLongPress} selectionMode={selectedUris.length > 0} selected={selectedUris.includes(item.uri)} onToggleSelected={onToggleSelected} />}
       ItemSeparatorComponent={() => <View style={styles.separator} />}
       ListEmptyComponent={
         <View style={styles.filterEmpty}>
@@ -684,6 +710,15 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     ...type.bodyMedium,
     color: c.accent,
   },
+  selectionBar: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.md,
+    marginHorizontal: spacing.md, marginTop: spacing.sm, padding: spacing.md,
+    borderRadius: radius.md, backgroundColor: c.surface1, borderWidth: 1, borderColor: c.hairlineSoft,
+  },
+  selectionCount: { ...type.bodyMedium, color: c.text, flex: 1 },
+  selectionAction: { ...type.bodySm, color: c.accent },
+  selectionDelete: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  selectionDeleteText: { ...type.bodySm, color: c.danger },
   sectionTitle: {
     ...type.overline,
     color: c.textSecondary,
