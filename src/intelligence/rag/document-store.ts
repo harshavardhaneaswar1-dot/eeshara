@@ -194,8 +194,10 @@ export function clearPdfExtractionCheckpoint(fingerprint: string): Promise<void>
 
 const CHUNK_SIZE = 1_000;
 const CHUNK_OVERLAP = 140;
-export const MAX_DOCUMENT_CHARS = 280_000;
-export const MAX_STORED_CHUNKS = 500;
+// No arbitrary app-side document or chunk-count ceiling. Device/storage limits
+// remain the practical boundary; writes are still atomic per document.
+export const MAX_DOCUMENT_CHARS = Number.MAX_SAFE_INTEGER;
+export const MAX_STORED_CHUNKS = Number.MAX_SAFE_INTEGER;
 
 export type IndexedDocumentChunk = {
   documentId: string;
@@ -720,7 +722,7 @@ export async function searchIndexedDocuments(
       .map((chunk) => chunk.embeddingModel ?? GEMINI_EMBEDDING_MODEL),
   );
   if (suppliedQueryVector) queryVectors.set(GEMINI_EMBEDDING_MODEL, suppliedQueryVector);
-  for (const model of storedModels) {
+  for (const model of suppliedQueryVector === null ? [] : storedModels) {
     if (queryVectors.has(model)) continue;
     try {
       const vector = await embedSearchQueryForModel(
