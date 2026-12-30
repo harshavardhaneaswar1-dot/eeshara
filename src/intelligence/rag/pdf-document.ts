@@ -654,20 +654,3 @@ export async function indexPdfDocument(args: {
     });
   }
   return { pageCount, chunkCount };
-}): Promise<PdfIndexResult> {
-  const { pageCount, sections } = await extractPdfSections(args.bytes, {
-    onNotice: args.onNotice,
-    signal: args.signal,
-    onProgress: (done, total) =>
-      args.onProgress?.({ stage: 'extract', done, total }),
-  });
-  args.onProgress?.({ stage: 'embed' });
-  const chunkCount = await indexDocumentSections({
-    name: args.name,
-    sourceUri: args.sourceUri,
-    sections,
-    signal: args.signal,
-    onNotice: args.onNotice,
-  });
-  return { pageCount, chunkCount };
-}
