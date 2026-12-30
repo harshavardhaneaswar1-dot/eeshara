@@ -1,5 +1,7 @@
 name: Android APK
 
+# Manual build requested after audit completion.
+
 on:
   pull_request:
     branches: [master]
