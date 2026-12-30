@@ -170,7 +170,7 @@ C. PDF INGESTION
      with no error and the PDF reports success:
          "Eeshara indexed N text sections from M PDF pages."
 
-[C2] [HIGH] extractPdfSections() is all-or-nothing across ~17 sequential batches.
+[C2] [HIGH] PDF extraction now retries failed multi-page batches as smaller ranges, but extracted pages are still held only in memory until every page succeeds. One unrecoverable page late in a long PDF still forces the user to retry the whole extraction; no durable partial-progress checkpoint or resume exists.
      File: pdf-document.ts:324-341
 
        for (batch of batches) { raw = await requestPdfBatch(batch); ... }

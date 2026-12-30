@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Updates
 
+### 2026-12-30 - Recover PDF extraction from failed multi-page batches
+- Failed multi-page PDF requests now retry as smaller page ranges down to individual pages.
+- Cancellation is never retried, and a failed single page still reports an error rather than silently indexing incomplete content.
+- Partial page progress is not yet persisted; the remaining resume/checkpoint limitation stays open in DRAWBACKS.md.
+
+
 ### 2026-12-30 - Improve retrieval for short follow-up questions
 - Short or referential follow-up questions now include a bounded recent-turn context when building the shared retrieval query.
 - Standalone longer questions remain unchanged to avoid adding irrelevant history.

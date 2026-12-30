@@ -809,6 +809,51 @@ async function main() {
   assert.ok(splitPdfCalls.some(([start, end]) => start === 1 && end === 2),
     'MAX_TOKENS must split the batch into smaller page ranges');
 
+  const resilientPdfCalls = [];
+  const resilientPdfModule = loadTsModule(
+    'src/intelligence/rag/pdf-document.ts',
+    {
+      'pdf-lib': { PDFDocument },
+      'crypto-js': CryptoJS,
+      '@/state/api-keys': pdfKeys,
+      '@/state/model-choice': pdfModels,
+      '@/intelligence/rag/document-store': pdfDocStore,
+      '@/intelligence/observability': observabilityStub,
+    },
+    {
+      Array, Uint8Array, ArrayBuffer,
+      fetch: async (url, init) => {
+        const body = JSON.parse(init.body);
+        const prompt = body.contents[0].parts[0].text;
+        const range = prompt.match(/original pages (\d+) through (\d+)/);
+        const start = Number(range[1]);
+        const end = Number(range[2]);
+        resilientPdfCalls.push([start, end]);
+        if (end > start) throw new Error('simulated multi-page provider failure');
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            candidates: [{
+              content: { parts: [{ text: `--- PAGE ${start} ---\\nRecovered page ${start} text.` }] },
+              finishReason: 'STOP',
+            }],
+          }),
+        };
+      },
+    },
+  );
+  const resilientPdf = await resilientPdfModule.indexPdfDocument({
+    name: 'Resilient.pdf',
+    sourceUri: 'file://resilient.pdf',
+    bytes: await makePdf(3),
+  });
+  assert.equal(resilientPdf.chunkCount, 3,
+    'failed multi-page PDF batches must retry as smaller page ranges');
+  assert.ok(resilientPdfCalls.some(([start, end]) => start === 1 && end === 1));
+  assert.ok(resilientPdfCalls.some(([start, end]) => start === 2 && end === 2));
+  assert.ok(resilientPdfCalls.some(([start, end]) => start === 3 && end === 3));
+
   const cancelPdfController = new AbortController();
   cancelPdfController.abort();
   await assert.rejects(

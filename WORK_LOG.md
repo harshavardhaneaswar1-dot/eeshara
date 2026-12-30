@@ -18,6 +18,12 @@ HOW THE AI UPDATES THIS PAGE
 
 ## Work log
 
+### 2026-12-30 - Add PDF batch recovery
+- Multi-page PDF batch failures now split into smaller ranges and retry down to individual pages.
+- Added a regression scenario where multi-page requests fail but single-page extraction succeeds.
+- Kept the durable partial-progress/resume limitation open rather than marking the whole PDF finding complete.
+
+
 ### 2026-12-30 - Add contextual retrieval query construction
 - Added a bounded recent-turn query builder for short follow-up questions.
 - Shared the contextual query across memory, conversation and document retrieval and query embedding.

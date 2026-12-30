@@ -53,6 +53,15 @@ export const ACTIVITY_DATA: {
   "updates": [
     {
       "date": "2026-12-30",
+      "title": "Recover PDF extraction from failed multi-page batches",
+      "points": [
+        "Failed multi-page PDF requests retry as smaller page ranges down to individual pages.",
+        "Cancellation is not retried; single-page failures remain visible.",
+        "Durable partial-progress resume is still an open limitation."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "Improve retrieval for short follow-up questions",
       "points": [
         "Short follow-ups include bounded recent-turn context in the shared retrieval query.",
@@ -150,6 +159,16 @@ export const ACTIVITY_DATA: {
     }
   ],
   "workLog": [
+    {
+      "date": "2026-12-30",
+      "title": "Add PDF batch recovery",
+      "commit": null,
+      "points": [
+        "Multi-page PDF failures split into smaller ranges and retry down to individual pages.",
+        "Added regression coverage for a multi-page failure recovered by single-page extraction.",
+        "Kept durable partial-progress resume marked open."
+      ]
+    },
     {
       "date": "2026-12-30",
       "title": "Add contextual retrieval query construction",
@@ -389,8 +408,8 @@ export const ACTIVITY_DATA: {
       "section": "C. PDF INGESTION",
       "severity": "HIGH",
       "status": "open",
-      "title": "extractPdfSections() is all-or-nothing across ~17 sequential batches.",
-      "details": "File: pdf-document.ts:324-341\n\n       for (batch of batches) { raw = await requestPdfBatch(batch); ... }\n\n     A 100-page PDF = 17 sequential Gemini calls (6 pages each), each with a\n     60s timeout -> up to ~17 minutes with NO AbortSignal anywhere in the\n     chain (indexPdfDocument takes no `signal`). The user cannot cancel, and\n     if batch 14 fails, all 13 successfully extracted batches are thrown\n     away — nothing is persisted, nothing is retried."
+      "title": "PDF extraction retries failed multi-page batches as smaller ranges, but successful earlier batches are not durably checkpointed. A later unrecoverable page still forces the full extraction to be repeated.",
+      "details": "Failed multi-page requests now split recursively down to individual pages, except when the user cancels. However, extracted sections are held in memory until all pages succeed. Durable partial-progress checkpoints and resume are not implemented."
     },
     {
       "id": "C3",

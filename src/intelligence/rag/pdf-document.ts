@@ -437,13 +437,12 @@ async function extractPdfBatch(args: {
   try {
     raw = await requestPdfBatch({ ...batch, signal: args.signal });
   } catch (error) {
-    if (
-      error instanceof PdfBatchError &&
-      (error.code === 'MAX_TOKENS' || error.code === 'PAYLOAD_TOO_LARGE') &&
-      batch.endPage > batch.startPage
-    ) {
-      // Too much text or too large a payload for one request: halve the range
-      // and transcribe each half independently.
+    const cancelled = error instanceof PdfBatchError && error.code === 'CANCELLED';
+    if (!cancelled && batch.endPage > batch.startPage) {
+      // A multi-page request can fail even when it is not too large (for
+      // example, one page triggers a transient provider/parser failure).
+      // Split the range and retry smaller units; single-page failures still
+      // surface to the caller, and cancellation is never retried.
       const mid = Math.floor((batch.startPage + batch.endPage) / 2);
       const left = await buildPdfBatch(
         args.bytes,
