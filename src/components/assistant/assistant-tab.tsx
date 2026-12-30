@@ -1814,6 +1814,10 @@ export function AssistantTab() {
         mergePlaylists: mergePlaylistsFromChat,
         renameChat: renameChatFromHost,
         setSleepTimer: setSleepTimerFromChat,
+        searchKnowledge: async (query, limit) => {
+          const vector = await embedSearchQuery(query, controller.signal).catch(() => null);
+          return searchIndexedDocuments(query, limit, vector, controller.signal);
+        },
         attachments: prepared,
         signal: controller.signal,
         onToolStatus: (status) => {

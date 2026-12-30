@@ -37,6 +37,9 @@ function formatHost(url: string): string {
  * screen-reader announcement in the assistant tab.
  */
 export function toolStatusText(status: ChatToolStatus): string {
+  if (status.kind === 'knowledge') {
+    return `Searching your indexed documents for “${status.query}”…`;
+  }
   if (status.kind === 'search') {
     return `Searching the web for “${status.query}”…`;
   }

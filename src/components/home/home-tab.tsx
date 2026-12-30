@@ -205,7 +205,7 @@ function HomeTabImpl({ language }: HomeTabProps) {
   // Sections are FlatList items, not ScrollView children: shelves outside the
   // window now unmount instead of every card on Home staying decoded for the
   // whole session. The hero stays in the header (it is always the top item).
-  const sections: HomeSection[] = [
+  const sections = useMemo(() => {\n  const sections: HomeSection[] = [
     {
       key: 'history',
       index: 1,
@@ -519,6 +519,27 @@ function HomeTabImpl({ language }: HomeTabProps) {
       ),
     });
   }
+  return sections;
+}, [
+  history,
+  player.playFromList,
+  downloadedTracks,
+  activeTracks,
+  topTracks,
+  distinctTracks,
+  picks,
+  seedPlays,
+  trending,
+  trendingTitle,
+  languageCode,
+  favorites,
+  moods,
+  allTrending,
+  savedPlaylists,
+  openMood,
+  openSavedPlaylist,
+  playSavedPlaylist,
+]);
 
   const offline =
     trending.status === 'error' &&
@@ -540,11 +561,11 @@ function HomeTabImpl({ language }: HomeTabProps) {
     });
   };
 
-  const renderSection = ({ item }: ListRenderItemInfo<HomeSection>) => (
+  const renderSection = useCallback(({ item }: ListRenderItemInfo<HomeSection>) => (
     <Animated.View style={styles.block} entering={sectionEntrance(item.index, reduceMotion)}>
       {item.content}
     </Animated.View>
-  );
+  ), [reduceMotion, styles.block]);
 
   return (
     <View style={styles.root}>
