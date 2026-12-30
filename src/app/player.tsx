@@ -2247,7 +2247,7 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    minHeight: 52,
+    minHeight: control.touch,
     paddingHorizontal: spacing.md,
     borderRadius: radius.md2,
     backgroundColor: c.surface1,

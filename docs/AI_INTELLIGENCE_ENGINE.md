@@ -50,7 +50,7 @@ The existing music assistant, tool handlers, Gemini/NVIDIA provider routing, per
 - `retrieval/`: conversation/document search and ranking
 - `rag/`: document ingestion, chunking, and indexing
 - `optimization/`: caching, background work, metrics, and provider-aware budgeting
-- `evaluation/`: regression fixtures and quality measurements
+- `evaluation/`: deterministic Recall@k and MRR helpers used by offline regression fixtures
 
 The actual directory layout may be adjusted after checking existing dependencies and storage constraints. Avoid adding a database or embedding dependency until its native-build impact and SDK 58 compatibility have been verified.
 
@@ -78,7 +78,7 @@ Deduplicate context and apply a token budget before sending it to a provider.
 - Distinguish confirmed user decisions from assistant suggestions.
 - Validate the summary before saving it.
 - Save a new version atomically; retain the previous valid version if generation or validation fails.
-- If the 20-message protected window alone exceeds the available budget, do not silently discard it. Use a safe request-budget fallback and report the limit.
+- If the 20-message protected window alone exceeds the available budget, preserve it unchanged and emit a user-visible warning that the request may exceed the usual context limit.
 
 ## Memory behavior
 

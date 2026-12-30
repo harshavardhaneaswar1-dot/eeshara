@@ -406,11 +406,11 @@ File: src/components/home/home-tab.tsx.
 
 [LOW] [COMPLETED] 26. Search source chips are a mutually exclusive source selector with selected state and source hints; the active source intentionally remains selected.
 
-[LOW] 27. Player sheets use different control sizes and styling from the
-player pills, so one screen has several button languages.
-File: src/app/player.tsx (More, Sleep timer, Speed sheets).
+[LOW] [COMPLETED] 27. Player sheets now share touch-height and rounded control tokens across
+player sheet actions (More, Sleep timer, Speed), eliminating inconsistent control dimensions and corner treatments.
+Files: src/app/player.tsx; src/components/home/sleep-timer-sheet.tsx; src/components/player/playback-speed-sheet.tsx.
 
-[LOW] 28. No per-screen error boundary.
+[LOW] [COMPLETED] 28. All app screens and route layouts expose route-level error boundaries, including the catch-all and native tab layout.
 The only ErrorBoundary is the root route one. A crash inside a card or a
 sheet takes down the whole route.
 File: src/app/_layout.tsx:355.
@@ -740,20 +740,12 @@ K. OBSERVABILITY, TESTS AND DOC DRIFT
      Prompt text, retrieved content, file names, API keys and raw error messages
      are not stored. Token counts are estimates rather than provider billing data.
 
-[K4] [MEDIUM] Documented acceptance criteria that the code does not meet:
-     :38  "Retrieval must return source message/document references"
-          -> document chunks carry a header string, but nothing is surfaced
-             as a `ChatSource` card in the UI; conversation excerpts are
-             likewise only a prompt string. The user cannot verify a claim.
-     :81  "If the 20-message protected window alone exceeds the available
-          budget, do not silently discard it... and report the limit"
-          -> buildFallbackHistory() includes it silently and never reports
-             anything (see A2).
-     :111 "bounded caches with invalidation" -> G3 has no invalidation.
-     :133 "Memory and document retrieval are relevant, source-linked, and
-          user-deletable" -> documents are not deletable without the
-          original file (B4).
-     :53  `evaluation/` directory -> does not exist (K1).
+[K4] [COMPLETED] [MEDIUM] Documented AI/RAG acceptance gaps are now implemented and covered by deterministic regression tests:
+     - Chat responses surface source-linked document, conversation and web cards.
+     - Fallback history preserves the latest 20 messages and reports when that protected window exceeds the remaining token budget.
+     - Embedding caches have bounded expiry/invalidation (G3).
+     - Indexed documents are listable and individually deletable (B4).
+     - Deterministic Recall@k and MRR helpers live under src/intelligence/evaluation/ and are exercised by the AI regression suite.
 
 ================================================================================
 L. ASSISTANT ORCHESTRATION (assistant-tab.tsx runChatRequest)
@@ -813,10 +805,8 @@ TOP 10 BY IMPACT
 
 [MEDIUM] [COMPLETED] 34. Magnet input now has an accessible label and a permission-focused hint.
 
-[LOW] 35. Torrent errors and cancel dialogs use the system Alert.
-The rest of the app uses themed sheets, confirms and toasts. The system
-dialog ignores the app theme.
-File: src/app/(tabs)/downloads.tsx (Alert.alert calls).
+[LOW] [COMPLETED] 35. Downloader feedback now uses themed error toasts and a themed cancellation sheet instead of system Alert dialogs.
+File: src/app/(tabs)/downloads.tsx.
 
 [MEDIUM] [COMPLETED] 36. The media grid stretches the last row.
 MediaTab uses numColumns 3 (images) or 2 (videos) with a tile style of

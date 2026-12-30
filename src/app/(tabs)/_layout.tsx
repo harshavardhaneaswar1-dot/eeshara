@@ -3,6 +3,7 @@ import { Keyboard, Platform } from 'react-native';
 import { NativeTabs } from 'expo-router/native-tabs';
 
 import { usePalette } from '@/theme';
+import { RouteErrorFallback } from '@/components/route-error-fallback';
 
 /**
  * Five permanent destinations, owned by the platform's own tab bar.
@@ -84,4 +85,8 @@ export default function TabsLayout() {
       
     </NativeTabs>
   );
+}
+
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
+  return <RouteErrorFallback error={error} retry={retry} screen="tabs" />;
 }

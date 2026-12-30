@@ -135,7 +135,7 @@ const stylesFactory = (c: ThemeColors) =>
       alignItems: 'center',
       justifyContent: 'center',
       gap: spacing.xs,
-      borderRadius: radius.sm,
+      borderRadius: radius.md2,
       backgroundColor: c.surface1,
       borderWidth: 1,
       borderColor: c.hairlineSoft,

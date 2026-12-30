@@ -1,11 +1,12 @@
 import { RouteErrorFallback } from '@/components/route-error-fallback';
+import { AnimatedSheet } from '@/components/animated-sheet';
+import { useToast } from '@/components/toast';
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   ScrollView,
   StyleSheet,
   Text,
@@ -167,6 +168,7 @@ function torrentTaskMeta(task: TorrentTask): string {
 export default function DownloadsRoute() {
   const c = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
+  const toast = useToast();
   const support = torrentSupport();
   const { activeTracks, downloadedTracks, progress, addLocalDownload, toggleDownload } =
     useDownloads();
@@ -177,6 +179,7 @@ export default function DownloadsRoute() {
   const [selectedFiles, setSelectedFiles] = useState<Record<number, boolean>>({});
   const [nextBusy, setNextBusy] = useState(false);
   const [taskActionId, setTaskActionId] = useState<string | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<TorrentTask | null>(null);
   const [tasks, setTasks] = useState<TorrentTask[]>([]);
   const [storedFiles, setStoredFiles] = useState<StoredTorrentFile[]>([]);
   const storedSignaturesRef = useRef(new Map<string, string>());
@@ -346,7 +349,7 @@ export default function DownloadsRoute() {
       if (text) setMagnet(text);
     } catch (error) {
       void recordError('Torrent paste magnet link', error, 'warning', 'torrent');
-      Alert.alert('Paste failed', 'Could not read the clipboard.');
+      toast('Paste failed: Could not read the clipboard.', 'error');
     }
   }, []);
 
@@ -354,7 +357,7 @@ export default function DownloadsRoute() {
     const value = magnet.trim();
     if (!value) return;
     if (!isMagnetLink(value)) {
-      Alert.alert('Invalid link', 'Paste a magnet link that starts with magnet:?xt=urn:btih:');
+      toast('Invalid link: paste a magnet link that starts with magnet:?xt=urn:btih:', 'error');
       return;
     }
     setBusy(true);
@@ -368,7 +371,7 @@ export default function DownloadsRoute() {
     } catch (e) {
       void recordError('Torrent add magnet', e, 'error', 'torrent');
       const msg = e instanceof Error ? e.message : 'Could not start download.';
-      Alert.alert('Could not add download', msg);
+      toast(`Could not add download: ${msg}`, 'error');
     } finally {
       setBusy(false);
     }
@@ -380,7 +383,7 @@ export default function DownloadsRoute() {
       .filter((file) => selectedFiles[file.index] ?? file.selected)
       .map((file) => file.index);
     if (indexes.length === 0) {
-      Alert.alert('No files selected', 'Select at least one file to download.');
+      toast('Select at least one file to download.', 'warning');
       return;
     }
     setNextBusy(true);
@@ -394,7 +397,7 @@ export default function DownloadsRoute() {
     } catch (e) {
       void recordError('Torrent file selection', e, 'error', 'torrent');
       const msg = e instanceof Error ? e.message : 'Could not update file selection.';
-      Alert.alert('Download', msg);
+      toast(`Download: ${msg}`, 'error');
     } finally {
       setNextBusy(false);
     }
@@ -446,7 +449,7 @@ export default function DownloadsRoute() {
     } catch (e) {
       void recordError('Torrent pause or resume', e, 'error', 'torrent');
       const msg = e instanceof Error ? e.message : 'Could not update download.';
-      Alert.alert('Download', msg);
+      toast(`Download: ${msg}`, 'error');
     } finally {
       setTaskActionId(null);
     }
@@ -490,7 +493,7 @@ export default function DownloadsRoute() {
       } catch (e) {
         void recordError('Torrent remove', e, 'error', 'torrent');
         const msg = e instanceof Error ? e.message : 'Could not cancel download.';
-        Alert.alert('Download', msg);
+        toast(`Download: ${msg}`, 'error');
       } finally {
         setTaskActionId(null);
       }
@@ -499,23 +502,8 @@ export default function DownloadsRoute() {
   );
 
   const onCancelTorrent = useCallback(
-    (task: TorrentTask) => {
-      const name = task.name || 'this download';
-      Alert.alert('Cancel download?', `Do you want to stop "${name}"?`, [
-        { text: 'Keep downloading', style: 'cancel' },
-        {
-          text: 'Cancel download',
-          style: 'destructive',
-          onPress: () => void cancelTorrentTask(task, false),
-        },
-        {
-          text: 'Delete files too',
-          style: 'destructive',
-          onPress: () => void cancelTorrentTask(task, true),
-        },
-      ]);
-    },
-    [cancelTorrentTask],
+    (task: TorrentTask) => setCancelTarget(task),
+    [],
   );
 
   const activeTorrentTasks = useMemo(
@@ -809,11 +797,33 @@ export default function DownloadsRoute() {
           </>
         )}
       </ScrollView>
+      <AnimatedSheet visible={cancelTarget !== null} onClose={() => setCancelTarget(null)}>
+        <View style={styles.cancelDialog}>
+          <Text style={styles.cancelDialogTitle} accessibilityRole="header">Cancel download?</Text>
+          <Text style={styles.cancelDialogBody}>Do you want to stop “{cancelTarget?.name || 'this download'}”?</Text>
+          <PressableScale onPress={() => setCancelTarget(null)} style={styles.cancelDialogButton} accessibilityRole="button">
+            <Text style={styles.cancelDialogButtonText}>Keep downloading</Text>
+          </PressableScale>
+          <PressableScale onPress={() => { const target = cancelTarget; setCancelTarget(null); if (target) void cancelTorrentTask(target, false); }} style={styles.cancelDialogButton} accessibilityRole="button">
+            <Text style={styles.cancelDialogButtonText}>Cancel download</Text>
+          </PressableScale>
+          <PressableScale onPress={() => { const target = cancelTarget; setCancelTarget(null); if (target) void cancelTorrentTask(target, true); }} style={[styles.cancelDialogButton, styles.cancelDialogDanger]} accessibilityRole="button">
+            <Text style={styles.cancelDialogDangerText}>Delete files too</Text>
+          </PressableScale>
+        </View>
+      </AnimatedSheet>
     </TabScreen>
   );
 }
 
 const stylesFactory = (c: ThemeColors) => StyleSheet.create({
+  cancelDialog: { gap: spacing.sm },
+  cancelDialogTitle: { ...type.heading, color: c.text },
+  cancelDialogBody: { ...type.bodySm, color: c.textSecondary, marginBottom: spacing.xs },
+  cancelDialogButton: { minHeight: control.touch, borderRadius: radius.md2, borderWidth: 1, borderColor: c.hairlineSoft, backgroundColor: c.surface1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md },
+  cancelDialogButtonText: { ...type.bodyMedium, color: c.text },
+  cancelDialogDanger: { backgroundColor: c.danger, borderColor: c.danger },
+  cancelDialogDangerText: { ...type.bodyMedium, color: c.onAccent },
   headerWrap: {
     gap: spacing.xs,
   },

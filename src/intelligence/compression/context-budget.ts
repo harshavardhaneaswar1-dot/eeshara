@@ -9,6 +9,8 @@ export const CONVERSATION_CONTEXT_BUDGET_TOKENS = 8_000;
 export const COMPRESSION_THRESHOLD_RATIO = 0.7;
 export const PRESERVED_RECENT_MESSAGES = 20;
 
+export type FallbackBudgetOverflow = { protectedMessageCount: number; requiredTokens: number; availableTokens: number };
+
 export type CompressionAssessment = {
   shouldCompress: boolean;
   protectedStart: number;
@@ -69,6 +71,7 @@ export function assessCompression(
 export function buildFallbackHistory(
   messages: ChatSessionMessage[],
   reservedContextTokens = 0,
+  onProtectedWindowOverflow?: (details: FallbackBudgetOverflow) => void,
 ): ChatSessionMessage[] {
   const recent = messages.slice(-PRESERVED_RECENT_MESSAGES);
   const availableTokens = Math.max(
@@ -76,6 +79,7 @@ export function buildFallbackHistory(
     CONVERSATION_CONTEXT_BUDGET_TOKENS - Math.max(0, reservedContextTokens),
   );
   let used = estimateMessageTokens(recent);
+  if (used > availableTokens) onProtectedWindowOverflow?.({ protectedMessageCount: recent.length, requiredTokens: used, availableTokens });
   const older: ChatSessionMessage[] = [];
 
   for (let index = messages.length - PRESERVED_RECENT_MESSAGES - 1; index >= 0; index -= 1) {

@@ -1774,7 +1774,9 @@ export function AssistantTab() {
       const unsummarized = activeSummary
         ? history.slice(Math.min(activeSummary.coveredMessageCount, history.length))
         : history;
-      const promptHistory = buildFallbackHistory(unsummarized, contextParts.estimatedTokens);
+      const promptHistory = buildFallbackHistory(unsummarized, contextParts.estimatedTokens, ({ protectedMessageCount, requiredTokens, availableTokens }) => {
+        toast(`The latest ${protectedMessageCount} messages need about ${requiredTokens} tokens, above the ${availableTokens}-token history budget. They were preserved; this request may exceed the usual context limit.`, 'warning');
+      });
       const turns = promptHistory.map((message) => ({
         role: message.role === 'user' ? ('user' as const) : ('assistant' as const),
         content: message.text,

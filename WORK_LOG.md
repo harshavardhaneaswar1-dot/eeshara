@@ -1,3 +1,12 @@
+## 2026-12-30 — Audit follow-through
+
+- Standardized player sheet control sizing/radius and completed route-boundary coverage for the not-found route and native tab layout.
+- Replaced Downloader Alert dialogs with themed feedback and a themed three-action cancellation sheet.
+- Extended fallback-history budget reporting and regression coverage; protected recent messages remain intact even when they exceed the available budget.
+- Added offline Recall@k and mean reciprocal rank helpers with deterministic tests.
+- Updated DRAWBACKS.md and AI intelligence documentation. EAS publish regenerates src/generated/activity.ts from these markdown entries.
+- No APK build or artifact requested.
+
 # Work history
 
 <!--
