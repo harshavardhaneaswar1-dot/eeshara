@@ -208,9 +208,36 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
-      - name: Upload APK
+      - name: Verify release APK
+        run: |
+          set -euo pipefail
+          APK="$(find android/app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          if [ -z "$APK" ]; then
+            echo "::error::No release APK was generated"
+            exit 1
+          fi
+          SIZE="$(stat -c%s "$APK")"
+          echo "APK: $APK"
+          echo "APK size: $SIZE bytes"
+          if [ "$SIZE" -lt 10485760 ]; then
+            echo "::error::APK is unexpectedly small ($SIZE bytes)"
+            exit 1
+          fi
+          unzip -t "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::Android apksigner was not found"
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose "$APK"
+          mkdir -p artifacts
+          cp "$APK" artifacts/eeshara-release.apk
+          sha256sum artifacts/eeshara-release.apk > artifacts/SHA256SUMS.txt
+          ls -lh artifacts/
+      - name: Upload verified APK
         uses: actions/upload-artifact@v4
         with:
-          name: eeshara-apk
-          path: android/app/build/outputs/apk/release/*.apk
+          name: eeshara-apk-verified
+          path: artifacts/*
           if-no-files-found: error
+          compression-level: 0
