@@ -26,8 +26,10 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import * as Clipboard from 'expo-clipboard';
 import {
   Linking,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -1048,14 +1050,7 @@ function MarkdownTextImpl({
             />
           );
         } else {
-          content = (
-            <View style={styles.codeBlock}>
-              {block.lang ? <Text style={styles.codeLang}>{block.lang}</Text> : null}
-              <Text selectable style={styles.codeText}>
-                {block.text}
-              </Text>
-            </View>
-          );
+          content = <CodeBlock text={block.text} lang={block.lang} />;
         }
         rendered.push(
           <Animated.View key={index} entering={entering}>
@@ -1106,6 +1101,75 @@ function MarkdownTextImpl({
   }
 
   return <View style={styles.root}>{rendered}</View>;
+}
+
+const CODE_TOKEN_RE =
+  /(\/\/[^\n]*|#(?![0-9a-fA-F]{3,8}\b)[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b(?:const|let|var|function|return|if|else|for|while|import|from|export|class|def|async|await|true|false|null|undefined|None|True|False|type|interface|new|try|catch|throw|in|of|not|and|or)\b|\b\d+(?:\.\d+)?\b)/g;
+
+/** Code fence with a language label, Copy button, and lightweight highlighting. */
+function CodeBlock({ text, lang }: { text: string; lang?: string | null }) {
+  const styles = useThemedStyles(stylesFactory);
+  const [copied, setCopied] = useState(false);
+  const resetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (resetRef.current) clearTimeout(resetRef.current);
+    },
+    [],
+  );
+  const copy = () => {
+    void Clipboard.setStringAsync(text)
+      .then(() => {
+        setCopied(true);
+        if (resetRef.current) clearTimeout(resetRef.current);
+        resetRef.current = setTimeout(() => setCopied(false), 1600);
+      })
+      .catch(() => undefined);
+  };
+
+  const spans: ReactNode[] = [];
+  let last = 0;
+  let match: RegExpExecArray | null;
+  const tokenRe = new RegExp(CODE_TOKEN_RE.source, CODE_TOKEN_RE.flags);
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > last) spans.push(text.slice(last, match.index));
+    const token = match[0];
+    const tokenStyle = token.startsWith('//') || token.startsWith('#') || token.startsWith('/*')
+      ? styles.codeComment
+      : token.startsWith('"') || token.startsWith("'") || token.startsWith('`')
+        ? styles.codeString
+        : /^\d/.test(token)
+          ? styles.codeNumber
+          : styles.codeKeyword;
+    spans.push(
+      <Text key={`${match.index}-${token.length}`} style={tokenStyle}>
+        {token}
+      </Text>,
+    );
+    last = match.index + token.length;
+  }
+  if (last < text.length) spans.push(text.slice(last));
+
+  return (
+    <View style={styles.codeBlock}>
+      <View style={styles.codeHeader}>
+        <Text style={styles.codeLang}>{(lang || 'code').toUpperCase()}</Text>
+        <Pressable
+          onPress={copy}
+          hitSlop={8}
+          style={styles.codeCopyBtn}
+          accessibilityRole="button"
+          accessibilityLabel={copied ? 'Code copied' : 'Copy code'}>
+          <Text style={[styles.codeCopyText, copied && styles.codeCopyTextDone]}>
+            {copied ? 'Copied' : 'Copy'}
+          </Text>
+        </Pressable>
+      </View>
+      <Text selectable style={styles.codeText}>
+        {spans}
+      </Text>
+    </View>
+  );
 }
 
 /**
@@ -1256,16 +1320,36 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
   },
+  codeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.xs2,
+    gap: spacing.sm,
+  },
   codeLang: {
     ...type.overline,
     color: c.textSecondary,
     textTransform: 'uppercase',
-    marginBottom: spacing.xs2,
   },
+  codeCopyBtn: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+    backgroundColor: c.glassWeak,
+    borderWidth: 1,
+    borderColor: c.hairline,
+  },
+  codeCopyText: { ...type.caption, color: c.textSecondary },
+  codeCopyTextDone: { color: c.accent },
   codeText: {
     ...type.code,
     color: c.text,
   },
+  codeKeyword: { color: c.accent },
+  codeString: { color: c.text },
+  codeNumber: { color: c.accent },
+  codeComment: { color: c.textSecondary, fontStyle: 'italic' },
   quote: {
     borderLeftWidth: 2,
     borderLeftColor: c.accentBorder,

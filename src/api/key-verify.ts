@@ -61,26 +61,6 @@ async function verifyGemini(key: string): Promise<VerifyResult> {
   }
 }
 
-// ── NVIDIA ─────────────────────────────────────────────────────────────────
-
-async function verifyNvidia(key: string): Promise<VerifyResult> {
-  const ctrl = withTimeout(10_000);
-  try {
-    const response = await fetch('https://integrate.api.nvidia.com/v1/models', {
-      signal: ctrl.signal,
-      headers: {
-        Authorization: `Bearer ${key}`,
-        Accept: 'application/json',
-      },
-    });
-    if (response.ok) return { ok: true };
-    const reason = await extractErrorMessage(response);
-    return { ok: false, reason };
-  } catch {
-    return { ok: false, reason: 'Network error — check your connection' };
-  }
-}
-
 // ── FreeAI ─────────────────────────────────────────────────────────────────
 
 async function verifyFreeAi(key: string): Promise<VerifyResult> {
@@ -132,7 +112,7 @@ async function verifyTavily(key: string): Promise<VerifyResult> {
 
 // ── entry point ────────────────────────────────────────────────────────────
 
-export type VerifiableProviderId = 'gemini' | 'nvidia' | 'freeai' | 'tavily';
+export type VerifiableProviderId = 'gemini' | 'freeai' | 'tavily';
 
 /**
  * Runs a cheap test request for the given provider key.
@@ -149,8 +129,6 @@ export async function verifyKey(
   switch (id) {
     case 'gemini':
       return verifyGemini(trimmed);
-    case 'nvidia':
-      return verifyNvidia(trimmed);
     case 'freeai':
       return verifyFreeAi(trimmed);
     case 'tavily':

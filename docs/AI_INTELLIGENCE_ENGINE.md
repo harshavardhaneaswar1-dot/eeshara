@@ -12,7 +12,7 @@ Build four cooperating capabilities for the existing Android-first Expo/React Na
 3. Retrieval-augmented generation (RAG)
 4. Context, latency, and API-cost optimization
 
-The existing music assistant, tool handlers, Gemini/NVIDIA provider routing, persona, attachments, and live player context must continue to work.
+The existing music assistant, tool handlers, Gemini/FreeAI provider routing, persona, attachments, and live player context must continue to work.
 
 ## Repository facts established during inspection
 
@@ -24,7 +24,7 @@ The existing music assistant, tool handlers, Gemini/NVIDIA provider routing, per
 - The Memory screen currently manages up to 20 user-authored notes (500 characters each) under `@music/memory-v1`.
 - The memory store is not currently passed into `requestChatReply`; it is not yet automatic conversational memory.
 - `src/api/chat-ai.ts` owns provider adapters, key-ring fallback, tool routing, prompt construction, and music/app context.
-- Gemini is the automatic text route; NVIDIA Nemotron is a selectable text-only route. Attachments currently require Gemini.
+- Gemini is the automatic text route; FreeAI's auto routes are selectable text-only options. Attachments currently require Gemini.
 - Tavily is used for live web search. It is not a persistent private conversation/document retrieval index.
 - Existing open draft PRs #2–#4 are independent of this feature branch's planned chat changes. Do not merge or rewrite them as part of this work.
 
@@ -120,7 +120,7 @@ Do not label live Tavily web search as private RAG. External web results remain 
 3. Connect existing manual memory to prompt construction; then add controlled automatic memory extraction.
 4. Add local conversation retrieval with original-message references.
 5. Add document ingestion and Gemini Embedding 2 semantic/hybrid retrieval. No new native dependency is required.
-6. Integrate one context builder with Gemini and NVIDIA, preserving attachment restrictions and tool behavior.
+6. Integrate one context builder with Gemini and FreeAI, preserving attachment restrictions and tool behavior.
 7. Add regression tests/fixtures, typecheck/lint, performance checks, and a final implementation report.
 
 ## Acceptance criteria

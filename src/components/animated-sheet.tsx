@@ -33,6 +33,8 @@ type AnimatedSheetProps = {
   maxHeight?: DimensionValue;
   /** Disable backdrop and drag dismissal while a request is in flight. */
   dismissible?: boolean;
+  /** Slide up from the bottom (default) or in from the left as a full-height drawer. */
+  side?: 'bottom' | 'left';
 };
 
 const CLOSE_DISTANCE = 110;
@@ -52,13 +54,16 @@ export function AnimatedSheet({
   children,
   maxHeight,
   dismissible = true,
+  side = 'bottom',
 }: AnimatedSheetProps) {
   const styles = useThemedStyles(stylesFactory);
   const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const isLeft = side === 'left';
+  const hiddenOffset = isLeft ? windowWidth : windowHeight;
   const reduceMotion = useReducedMotion();
   const [mounted, setMounted] = useState(visible);
-  const translateY = useSharedValue(windowHeight);
+  const translateY = useSharedValue(hiddenOffset);
   /** Positive, frame-synced IME height. Never added to the safe-area inset. */
   const imeHeight = useSharedValue(0);
   /** True from the moment a dismissal is requested until it settles. */
@@ -118,7 +123,7 @@ export function AnimatedSheet({
     if (visible) {
       if (!mounted) {
         // eslint-disable-next-line react-hooks/immutability
-        translateY.value = windowHeight;
+        translateY.value = hiddenOffset;
         // Deferred to avoid a synchronous setState inside the effect.
         const timer = setTimeout(() => setMounted(true), 0);
         return () => clearTimeout(timer);
@@ -129,7 +134,7 @@ export function AnimatedSheet({
 
     if (!mounted) return;
     translateY.value = withTiming(
-      windowHeight,
+      hiddenOffset,
       {
         // A reduced-motion user gets the same state change without the slide.
         duration: reduceMotion ? 0 : motion.standard,
@@ -141,37 +146,42 @@ export function AnimatedSheet({
     );
     // translateY is a stable shared value — intentionally not a dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, mounted, windowHeight, reduceMotion]);
+  }, [visible, mounted, hiddenOffset, reduceMotion]);
 
   const backdropStyle = useAnimatedStyle(() => ({
     opacity: interpolate(
       translateY.value,
-      [0, Math.max(windowHeight, 1)],
+      [0, Math.max(hiddenOffset, 1)],
       [1, 0],
       Extrapolation.CLAMP,
     ),
   }));
 
   const sheetStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: translateY.value }],
+    transform: [isLeft ? { translateX: translateY.value } : { translateY: translateY.value }],
   }));
 
   const dragGesture = useMemo(
     () =>
       Gesture.Pan()
         .enabled(dismissible)
-        .activeOffsetY(8)
-        .failOffsetX([-24, 24])
+        .activeOffsetY(isLeft ? [-10000, 10000] : 8)
+        .activeOffsetX(isLeft ? -8 : [-10000, 10000])
+        .failOffsetX(isLeft ? [-10000, 10000] : [-24, 24])
+        .failOffsetY(isLeft ? [-24, 24] : [-10000, 10000])
         .onUpdate((event) => {
           // eslint-disable-next-line react-hooks/immutability
-          translateY.value = Math.max(0, event.translationY);
+          translateY.value = isLeft
+            ? Math.min(0, event.translationX)
+            : Math.max(0, event.translationY);
         })
         // The close callback deliberately reads a ref to avoid crossing the UI
         // thread boundary; this gesture is created with that JS callback.
         // eslint-disable-next-line react-hooks/refs
         .onEnd((event) => {
-          const shouldClose =
-            event.translationY > CLOSE_DISTANCE || event.velocityY > CLOSE_VELOCITY;
+          const shouldClose = isLeft
+            ? event.translationX < -CLOSE_DISTANCE || event.velocityX < -CLOSE_VELOCITY
+            : event.translationY > CLOSE_DISTANCE || event.velocityY > CLOSE_VELOCITY;
           if (shouldClose) {
             runOnJS(requestClose)();
           } else {
@@ -201,7 +211,7 @@ export function AnimatedSheet({
       // that intentionally blocks closing during a request (add-playlist)
       // still disappears when the user presses back.
       onRequestClose={requestClose}>
-      <GestureHandlerRootView style={styles.root}>
+      <GestureHandlerRootView style={[styles.root, isLeft && styles.rootLeft]}>
         <Animated.View style={[styles.backdrop, backdropStyle]}>
           <Pressable
             style={StyleSheet.absoluteFill}
@@ -216,9 +226,15 @@ export function AnimatedSheet({
           />
         </Animated.View>
 
-        <View style={styles.keyboard} pointerEvents="box-none">
+        <View style={[styles.keyboard, isLeft && styles.keyboardLeft]} pointerEvents="box-none">
           <Animated.View
-            style={[styles.sheet, { maxHeight }, keyboardStyle, sheetStyle]}
+            style={[
+              styles.sheet,
+              isLeft ? styles.sheetLeft : { maxHeight },
+              !isLeft && keyboardStyle,
+              isLeft && { paddingTop: Math.max(insets.top, spacing.lg) },
+              sheetStyle,
+            ]}
             // Traps VoiceOver focus inside the sheet. The role is deliberately
             // absent: these sheets contain forms and pickers, so "menu" was
             // both wrong and misleading to screen readers.
@@ -250,6 +266,11 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     flex: 1,
     justifyContent: 'flex-end',
   },
+  rootLeft: { justifyContent: 'flex-start' },
+  keyboardLeft: {
+    justifyContent: 'flex-start',
+    alignItems: 'stretch',
+  },
   backdrop: {
     position: 'absolute',
     top: 0,
@@ -268,6 +289,20 @@ const stylesFactory = (c: ThemeColors) => StyleSheet.create({
     paddingBottom: spacing.lg,
     gap: spacing.md,
     borderRadius: radius.md,
+    backgroundColor: c.surface3,
+    borderWidth: 1,
+    borderColor: c.hairlineSoft,
+  },
+  sheetLeft: {
+    width: '86%',
+    maxWidth: 380,
+    height: '100%',
+    marginHorizontal: 0,
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.lg,
+    gap: spacing.md,
+    borderTopRightRadius: radius.lg,
+    borderBottomRightRadius: radius.lg,
     backgroundColor: c.surface3,
     borderWidth: 1,
     borderColor: c.hairlineSoft,

@@ -2,9 +2,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import type { ProviderId } from '@/state/api-keys';
 
-/** The single NVIDIA pick exposed in the dropdown. */
-export const NVIDIA_MODEL_ID = 'nvidia-nemotron-3.5-lightning' as const;
-
 /** FreeAI's stable free Auto routes exposed in the dropdown. */
 export const FREEAI_MODEL_IDS = {
   chat: 'freeai-auto-chat',
@@ -19,7 +16,6 @@ export const FREEAI_MODEL_IDS = {
  */
 export type ChatModelId =
   | 'auto'
-  | typeof NVIDIA_MODEL_ID
   | (typeof FREEAI_MODEL_IDS)[keyof typeof FREEAI_MODEL_IDS]
   | 'gemini-3.5-flash-lite'
   | 'gemini-3.1-flash-lite';
@@ -40,7 +36,7 @@ export type ChatModelOption = {
 };
 
 /**
- * What the picker offers: Gemini Auto, FreeAI's free Auto routes and NVIDIA.
+ * What the picker offers: Gemini Auto and FreeAI's free Auto routes.
  * Only free-tier routes are listed; paid-only Gemini models stay removed.
  */
 export const CHAT_MODELS: readonly ChatModelOption[] = [
@@ -77,15 +73,6 @@ export const CHAT_MODELS: readonly ChatModelOption[] = [
     short: 'FreeAI Reason',
     hint: 'FreeAI auto · deeper reasoning · text only',
     provider: 'freeai',
-    supportsAttachments: false,
-  },
-  {
-    id: NVIDIA_MODEL_ID,
-    apiModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
-    label: 'NVIDIA Nemotron 3.5 Lightning',
-    short: 'Nemotron 3.5',
-    hint: 'NVIDIA free tier · text only',
-    provider: 'nvidia',
     supportsAttachments: false,
   },
 ];

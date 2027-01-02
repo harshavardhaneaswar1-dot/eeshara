@@ -1,5 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import type { DocumentPickerAsset } from 'expo-document-picker';
+import { File as ExpoFile, Paths } from 'expo-file-system';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -10,7 +11,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ComponentProps,
 } from 'react';
 import {
   AccessibilityInfo,
@@ -48,7 +48,7 @@ import { resolveMusicLink } from '@/api/music-link';
 import { isLocalTrack, type Track } from '@/api/types';
 import { IS_WEB } from '@/api/web-proxy';
 import { searchYouTube } from '@/api/youtube';
-import { AnimatedSheet } from '@/components/animated-sheet';
+import { AssistantDrawer } from '@/components/assistant/assistant-drawer';
 import { ChatPanel } from '@/components/chat/chat-panel';
 import { toolStatusText } from '@/components/chat/thinking-indicator';
 import { VoiceStatusCard } from '@/components/assistant/voice-status-card';
@@ -324,32 +324,6 @@ function toLibraryPlaylist(playlist: SavedPlaylist): ChatLibraryPlaylist {
   };
 }
 
-/** One tile in the assistant sheet's 2×2 action grid. */
-function SheetAction({
-  label,
-  icon,
-  onPress,
-}: {
-  label: string;
-  icon: ComponentProps<typeof SymbolView>['name'];
-  onPress: () => void;
-}) {
-  const tc = useThemedColors();
-  const styles = useThemedStyles(stylesFactory);
-  return (
-    <PressableScale
-      onPress={onPress}
-      style={styles.sheetAction}
-      accessibilityRole="button"
-      accessibilityLabel={label}>
-      <View style={styles.sheetActionIcon}>
-        <SymbolView name={icon} size={16} tintColor={tc.accent} />
-      </View>
-      <Text style={styles.sheetActionLabel}>{label}</Text>
-    </PressableScale>
-  );
-}
-
 /**
  * Chat models occasionally answer with HTML fragments — inline `<font>` or
  * `<br>` tags especially. The clipboard should carry the words, not the
@@ -379,6 +353,7 @@ export function AssistantTab() {
   // True while a provider request is in flight — drives the typing row and
   // blocks a second send until the reply lands.
   const [busy, setBusy] = useState(false);
+  const [streamingText, setStreamingText] = useState<string | null>(null);
   // The tool the assistant is currently running, if any.
   const [toolStatus, setToolStatus] = useState<ChatToolStatus | null>(null);
   const requestRef = useRef(0);
@@ -421,12 +396,7 @@ export function AssistantTab() {
   const selectedModel = chatModel(modelChoice);
   // Card title while a reply is pending: the chosen route, or "Auto" when the
   // provider chain picks a model behind the scenes.
-  const thinkingModelName =
-    modelChoice === 'auto'
-      ? 'Auto'
-      : selectedModel.provider === 'nvidia'
-        ? selectedModel.short
-        : selectedModel.label;
+  const thinkingModelName = modelChoice === 'auto' ? 'Auto' : selectedModel.label;
   // Gemini Auto can use Gemini or FreeAI for text; file attachments still need
   // Gemini because it is the only provider wired for inline files.
   const requiredProviders: ProviderId[] = selectedModel.provider
@@ -638,6 +608,26 @@ export function AssistantTab() {
     abortRef.current = null;
     setBusy(false);
     setToolStatus(null);
+    setStreamingText(null);
+  };
+
+  // Stop keeps whatever text already streamed instead of discarding it.
+  const stopCurrentReply = () => {
+    const partial = streamingText;
+    cancelChatRequest();
+    if (partial && partial.trim()) {
+      const text = partial;
+      setMessages((previous) => [
+        ...previous,
+        {
+          role: 'bot',
+          text,
+          variants: [text],
+          variantIndex: 0,
+          interrupted: true,
+        },
+      ]);
+    }
   };
 
   const resetConversation = () => {
@@ -667,7 +657,7 @@ export function AssistantTab() {
     closeChatSheet();
   };
 
-  const openSidebarPage = (path: '/memory' | '/persona' | '/api-keys') => {
+  const openSidebarPage = (path: '/memory' | '/persona' | '/api-keys' | '/settings') => {
     haptics.light();
     closeChatSheet();
     router.push(path);
@@ -1586,12 +1576,14 @@ export function AssistantTab() {
   //
   // Chat runs on the saved provider keys: Gemini Auto walks 3.5 → 3.1
   // Flash-Lite with FreeAI Chat as fallback, and the header picker can pin a
-  // FreeAI route or NVIDIA's text-only model instead.
+  // FreeAI text-only route instead.
   // Failures land as a bot line so the log never hangs on a dead request.
   const runChatRequest = async (
     nextMessages: ChatMessage[],
     prepared: ChatAttachment[],
+    regenerateIndex?: number,
   ) => {
+    let streamedText = '';
     const startedAt = Date.now();
     const providerAttempts: { provider: string; model: string }[] = [];
     let retrievalMs = 0;
@@ -1610,6 +1602,7 @@ export function AssistantTab() {
     const controller = new AbortController();
     abortRef.current = controller;
     setBusy(true);
+    setStreamingText(null);
     setKeyErrorProvider(null);
     try {
       const keys = await getAllApiKeys();
@@ -1773,6 +1766,61 @@ export function AssistantTab() {
         onToolStatus: (status) => {
           if (requestRef.current === requestToken) setToolStatus(status);
         },
+        onTextDelta: (delta) => {
+          if (requestRef.current !== requestToken) return;
+          streamedText += delta;
+          setStreamingText(streamedText);
+          setToolStatus(null);
+        },
+        requestToolPermission: ({ label }) =>
+          confirm({
+            title: 'Allow this tool?',
+            message: label,
+            confirmLabel: 'Allow once',
+            cancelLabel: 'Deny',
+          }),
+        createFile: async ({ name, format, content }) => {
+          const mimeTypes = {
+            txt: 'text/plain',
+            md: 'text/markdown',
+            csv: 'text/csv',
+            json: 'application/json',
+          } as const;
+          const file = new ExpoFile(Paths.cache, `${name}.${format}`);
+          file.create({ overwrite: true, intermediates: true });
+          file.write(content);
+          return {
+            name: `${name}.${format}`,
+            uri: file.uri,
+            mimeType: mimeTypes[format],
+            size: content.length,
+          };
+        },
+        setReminder: async ({ title, at }) => {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const Notifications = require('expo-notifications') as {
+            requestPermissionsAsync: () => Promise<{ status: string }>;
+            scheduleNotificationAsync: (request: unknown) => Promise<string>;
+            setNotificationHandler?: (handler: unknown) => void;
+          };
+          Notifications.setNotificationHandler?.({
+            handleNotification: async () => ({
+              shouldShowBanner: true,
+              shouldShowList: true,
+              shouldPlaySound: true,
+              shouldSetBadge: false,
+            }),
+          });
+          const permission = await Notifications.requestPermissionsAsync();
+          if (permission.status !== 'granted') {
+            throw new Error('Notification permission was denied.');
+          }
+          const id = await Notifications.scheduleNotificationAsync({
+            content: { title: 'Eeshara reminder', body: title, sound: true },
+            trigger: { type: 'date', date: new Date(at) },
+          });
+          return { id, title, at };
+        },
         onProviderAttempt: ({ provider, model }) => {
           providerAttempts.push({ provider, model });
         },
@@ -1803,18 +1851,48 @@ export function AssistantTab() {
         retrievalSecondPassUsed,
         attachmentCount: prepared.length,
       });
-      setMessages((previous) => [
-        ...previous,
-        {
-          role: 'bot',
-          text: reply.text,
-          kind: reply.kind,
-          tools: reply.tools,
-          sources: reply.sources,
-          images: reply.images,
-          reveal: true,
-        },
-      ]);
+      setStreamingText(null);
+      if (regenerateIndex != null) {
+        setMessages((previous) =>
+          previous.map((message, index) => {
+            if (index !== regenerateIndex || message.role !== 'bot') return message;
+            const existing = message.variants ?? [message.text];
+            const variants = [...existing, reply.text];
+            return {
+              ...message,
+              text: reply.text,
+              variants,
+              variantIndex: variants.length - 1,
+              kind: reply.kind,
+              tools: reply.tools,
+              sources: reply.sources,
+              images: reply.images,
+              files: reply.files,
+              reminders: reply.reminders,
+              feedback: undefined,
+              interrupted: false,
+              reveal: false,
+            };
+          }),
+        );
+      } else {
+        setMessages((previous) => [
+          ...previous,
+          {
+            role: 'bot',
+            text: reply.text,
+            kind: reply.kind,
+            tools: reply.tools,
+            sources: reply.sources,
+            images: reply.images,
+            files: reply.files,
+            reminders: reply.reminders,
+            variants: [reply.text],
+            variantIndex: 0,
+            reveal: streamedText.length === 0,
+          },
+        ]);
+      }
       setLastModel(reply.model);
 
       // Automatic memory is opt-in and runs in the background every three
@@ -1871,12 +1949,44 @@ export function AssistantTab() {
       if (error instanceof NoApiKeysError) {
         setKeyErrorProvider(selectedModel.provider ?? requiredProviders[0] ?? 'gemini');
       }
+      const rawMessage = error instanceof Error ? error.message : 'Something went wrong. Try again.';
+      setStreamingText(null);
+      // Text already reached the screen before the failure — keep it and mark
+      // the reply as cut short rather than appending a second bubble.
+      if (streamedText.trim()) {
+        const partial = streamedText;
+        setMessages((previous) =>
+          regenerateIndex != null
+            ? previous.map((message, index) =>
+                index === regenerateIndex && message.role === 'bot'
+                  ? { ...message, text: partial, interrupted: true }
+                  : message,
+              )
+            : [
+                ...previous,
+                {
+                  role: 'bot',
+                  text: partial,
+                  variants: [partial],
+                  variantIndex: 0,
+                  interrupted: true,
+                },
+              ],
+        );
+        if (!controller.signal.aborted) toast(rawMessage, 'error');
+        AccessibilityInfo.announceForAccessibility(`Reply stopped: ${partial.slice(0, 300)}`);
+        return;
+      }
+      if (regenerateIndex != null) {
+        toast(rawMessage, 'error');
+        return;
+      }
       const message =
         error instanceof NoApiKeysError
           ? modelChoice === 'auto'
             ? 'I need a Gemini or FreeAI API key first. Add one above, then ask me again.'
             : `I need a ${keyProviderName} API key first. Add one above, then ask me again.`
-          : `⚠️ ${error instanceof Error ? error.message : 'Something went wrong. Try again.'}`;
+          : `⚠️ ${rawMessage}`;
       setMessages((previous) => [...previous, { role: 'bot', text: message }]);
       AccessibilityInfo.announceForAccessibility(message);
     } finally {
@@ -1884,6 +1994,7 @@ export function AssistantTab() {
       if (requestRef.current === requestToken) {
         setBusy(false);
         setToolStatus(null);
+        setStreamingText(null);
       }
     }
   };
@@ -1938,20 +2049,67 @@ export function AssistantTab() {
     await runChatRequest(nextMessages, prepared);
   };
 
-  // A failed turn leaves a trailing ⚠️ line. Drop that line and replay the same
-  // history instead of repeating the user's message in the log.
+  // Regenerate the last assistant reply as a new variant while keeping the
+  // previous answer reachable through the variant arrows.
   const retryLastTurn = () => {
     if (busy) return;
     speech.stop();
-    const last = messages[messages.length - 1];
+    const lastIndex = messages.length - 1;
+    const last = messages[lastIndex];
     if (!last || last.role !== 'bot') return;
-    // Drop the last bot response (error or normal) and regenerate from the same
-    // user turn.
     haptics.light();
-    const trimmed = messages.slice(0, -1);
-    setMessages(trimmed);
-    void runChatRequest(trimmed, lastAttachmentsRef.current);
+    const history = messages.slice(0, lastIndex);
+    void runChatRequest(history, lastAttachmentsRef.current, lastIndex);
   };
+
+  const editUserMessage = (index: number, text: string) => {
+    if (busy) return;
+    const target = messages[index];
+    if (!target || target.role !== 'user') return;
+    speech.stop();
+    haptics.light();
+    setMessages(messages.slice(0, index));
+    setDraft(text);
+    setPendingAttachments([]);
+    lastAttachmentsRef.current = [];
+  };
+
+  const changeVariant = (index: number, delta: number) => {
+    if (busy) return;
+    haptics.light();
+    setMessages((previous) =>
+      previous.map((message, itemIndex) => {
+        if (itemIndex !== index || message.role !== 'bot') return message;
+        const variants = message.variants ?? [message.text];
+        const current = message.variantIndex ?? 0;
+        const next = Math.min(Math.max(0, current + delta), variants.length - 1);
+        if (next === current) return message;
+        return {
+          ...message,
+          text: variants[next] ?? message.text,
+          variantIndex: next,
+        };
+      }),
+    );
+  };
+
+  const setMessageFeedback = (index: number, value: 'good' | 'bad') => {
+    haptics.light();
+    setMessages((previous) =>
+      previous.map((message, itemIndex) =>
+        itemIndex === index && message.role === 'bot'
+          ? { ...message, feedback: message.feedback === value ? undefined : value }
+          : message,
+      ),
+    );
+  };
+
+  const speakMessage = useCallback(
+    (text: string, key: string) => {
+      speech.toggle(key, text);
+    },
+    [speech],
+  );
 
   // Upload tray: picked files are held in the composer so they can be reviewed
   // and removed before Send — nothing reaches the log on pick alone.
@@ -2181,8 +2339,8 @@ export function AssistantTab() {
                 hitSlop={10}
                 style={styles.headerButton}
                 accessibilityRole="button"
-                accessibilityLabel="Open assistant menu"
-                accessibilityHint="Opens chat history, memory, persona and API keys">
+                accessibilityLabel="Open assistant drawer"
+                accessibilityHint="Opens new chat, history, memory, persona, API keys and settings">
                 <SymbolView
                   name={{ ios: 'line.3.horizontal', android: 'menu', web: 'menu' }}
                   size={22}
@@ -2257,9 +2415,17 @@ export function AssistantTab() {
             }}
             onReadAloud={(message) => {
               const text = message.kind === 'notes' ? plainNotesReply(message.text) : message.text;
-              speech.toggle(message.id ?? `assistant-${text.slice(0, 32)}`, text);
+              speech.toggle(message.id ?? `assistant-${message.text.slice(0, 32)}`, text);
             }}
             onRetryLast={retryLastTurn}
+            onRegenerate={retryLastTurn}
+            onStop={stopCurrentReply}
+            onEditMessage={editUserMessage}
+            onSpeakMessage={speakMessage}
+            speakingKey={speech.activeKey}
+            onFeedback={setMessageFeedback}
+            onVariantChange={changeVariant}
+            streamingText={streamingText}
             onReplyRevealDone={clearReplyReveal}
             canRetryLast={canRetryLast}
             thinkingModel={thinkingModelName}
@@ -2320,130 +2486,20 @@ export function AssistantTab() {
         </View>
       </TabScreen>
 
-      <AnimatedSheet
+      <AssistantDrawer
         visible={sheetVisible}
         onClose={closeChatSheet}
-        maxHeight="82%">
-        <View style={styles.sheetHead}>
-          <Text style={styles.sheetTitle} accessibilityRole="header">
-            Assistant menu
-          </Text>
-          <Text style={styles.sheetCaption}>
-            Recent chats, memory, persona and keys
-          </Text>
-        </View>
-
-        <View style={styles.sheetActions}>
-          <SheetAction
-            label="New chat"
-            icon={{ ios: 'square.and.pencil', android: 'add_comment', web: 'add_comment' }}
-            onPress={startNewChat}
-          />
-          <SheetAction
-            label="Memory"
-            icon={{ ios: 'brain', android: 'psychology', web: 'psychology' }}
-            onPress={() => openSidebarPage('/memory')}
-          />
-          <SheetAction
-            label="Persona"
-            icon={{ ios: 'person.crop.circle', android: 'person', web: 'person' }}
-            onPress={() => openSidebarPage('/persona')}
-          />
-          <SheetAction
-            label="API keys"
-            icon={{ ios: 'key.fill', android: 'key', web: 'key' }}
-            onPress={() => openSidebarPage('/api-keys')}
-          />
-        </View>
-
-        <View style={styles.sheetDivider} />
-
-        <View style={styles.historyHead}>
-          <Text style={styles.sheetSection}>Recent conversations</Text>
-          {historyNeedle ? (
-            <Text style={styles.historyCount}>
-              {filteredSessions.length} of {recentSessions.length}
-            </Text>
-          ) : null}
-        </View>
-
-        {recentSessions.length > 0 ? (
-          <View style={styles.historySearch}>
-            <SymbolView
-              name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
-              size={16}
-              tintColor={tc.textSecondary}
-            />
-            <TextInput
-              value={historyQuery}
-              onChangeText={setHistoryQuery}
-              placeholder="Search chats"
-              placeholderTextColor={tc.textSecondary}
-              style={styles.historyInput}
-              accessibilityLabel="Search chat history"
-              returnKeyType="search"
-              autoCorrect={false}
-              autoCapitalize="none"
-            />
-            {historyQuery.length > 0 ? (
-              <PressableScale
-                onPress={() => setHistoryQuery('')}
-                hitSlop={8}
-                style={styles.historyClear}
-                accessibilityRole="button"
-                accessibilityLabel="Clear chat search">
-                <SymbolView
-                  name={{ ios: 'xmark.circle.fill', android: 'cancel', web: 'cancel' }}
-                  size={18}
-                  tintColor={tc.textSecondary}
-                />
-              </PressableScale>
-            ) : null}
-          </View>
-        ) : null}
-
-        {recentSessions.length === 0 ? (
-          <Text style={styles.sheetEmpty}>
-            Your chats will show up here once you send a message.
-          </Text>
-        ) : filteredSessions.length === 0 ? (
-          <View style={styles.historyEmpty}>
-            <Text style={styles.sheetEmpty}>
-              No chats match “{historyQuery.trim()}”.
-            </Text>
-            <PressableScale
-              onPress={() => setHistoryQuery('')}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Clear chat search">
-              <Text style={styles.historyEmptyAction}>Clear search</Text>
-            </PressableScale>
-          </View>
-        ) : (
-          <ScrollView
-            style={styles.sheetList}
-            contentContainerStyle={styles.sheetListContent}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled">
-            {pinnedSessions.length > 0 ? (
-              <View style={styles.sessionGroup}>
-                <Text style={styles.sessionGroupLabel} accessibilityRole="header">
-                  Pinned
-                </Text>
-                {pinnedSessions.map(renderSessionRow)}
-              </View>
-            ) : null}
-            {sessionGroups.map((group) => (
-              <View key={group.key} style={styles.sessionGroup}>
-                <Text style={styles.sessionGroupLabel} accessibilityRole="header">
-                  {group.label}
-                </Text>
-                {group.sessions.map(renderSessionRow)}
-              </View>
-            ))}
-          </ScrollView>
-        )}
-      </AnimatedSheet>
+        onNewChat={startNewChat}
+        onOpenPage={openSidebarPage}
+        sessions={recentSessions}
+        filteredSessions={filteredSessions}
+        pinnedSessions={pinnedSessions}
+        sessionGroups={sessionGroups}
+        historyQuery={historyQuery}
+        onHistoryQueryChange={setHistoryQuery}
+        historyNeedle={historyNeedle}
+        renderSessionRow={renderSessionRow}
+      />
 
       <FilePickSheet
         visible={attachSheetVisible}

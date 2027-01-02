@@ -16,6 +16,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
   type ScrollViewInstance,
 } from 'react-native';
@@ -26,21 +27,32 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
+import { VOICE_SYSTEM_PROMPT } from '@/api/gemini-live';
 import { getMovieSongs } from '@/api/movie-songs';
 import { searchYouTube } from '@/api/youtube';
 import { resolveMusicLink } from '@/api/music-link';
 import type { Track } from '@/api/types';
+import { AnimatedSheet } from '@/components/animated-sheet';
 import { EmptyBlock } from '@/components/home/empty-block';
 import { PressableScale } from '@/components/pressable-scale';
 import { ScreenHeader } from '@/components/screen-header';
 import { useToast } from '@/components/toast';
-import { control, radius, spacing, type } from '@/constants/tokens';
+import { control, fonts, radius, spacing, type } from '@/constants/tokens';
 import { fetchPlaylistTracks } from '@/hooks/use-playlist-tracks';
 import { runSearch } from '@/hooks/use-track-search';
 import { useLiveSession, type LiveToolHandlers } from '@/hooks/use-live-session';
 import { getKeyRing, saveActiveSlot } from '@/state/api-keys';
 import { useDownloadsActions, useDownloadsShelf } from '@/state/downloads';
 import { useFavorites } from '@/state/favorites';
+import {
+  DEFAULT_LIVE_VOICE_ID,
+  LIVE_VOICE_GROUPS,
+  liveVoiceOption,
+  loadLiveVoice,
+  saveLiveVoice,
+  type LiveVoiceOption,
+} from '@/state/live-voice';
+import { loadPersona, onPersonaChange, type Persona } from '@/state/persona';
 import { usePlayStats } from '@/state/play-stats';
 import { usePlayerActions } from '@/state/player';
 import { useSavedPlaylists } from '@/state/playlists';
@@ -304,22 +316,81 @@ function useOrbPulse(active: boolean) {
   return useAnimatedStyle(() => ({ opacity: value.value }));
 }
 
+/** Voice prompt with the saved persona's name and personality folded in. */
+function buildVoiceInstruction(persona: Persona): string {
+  const name = persona.name.trim().slice(0, 50);
+  const description = persona.description.trim().slice(0, 2000);
+  const base = name ? VOICE_SYSTEM_PROMPT.replace('eeshara', name) : VOICE_SYSTEM_PROMPT;
+  if (!description) return base;
+  return name
+    ? `${base}\n\n${description}`
+    : `${base}\n\nPersonality and tone:\n${description}`;
+}
+
 export default function LiveScreen() {
   const tc = useThemedColors();
   const styles = useThemedStyles(stylesFactory);
+  const { height: windowHeight } = useWindowDimensions();
   const tools = useVoiceTools();
-  const live = useLiveSession({ tools });
+  const [voiceId, setVoiceId] = useState(DEFAULT_LIVE_VOICE_ID);
+  const [voiceSheetOpen, setVoiceSheetOpen] = useState(false);
+  const [persona, setPersona] = useState<Persona>({ name: '', description: '' });
+
+  useEffect(() => {
+    let active = true;
+    void loadLiveVoice().then((saved) => {
+      if (active) setVoiceId(saved);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Persona edits made on another screen reach the next dial (and, mid-call,
+  // the hook's contextUpdate effect).
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      void loadPersona().then((next) => {
+        if (active) setPersona(next);
+      });
+    };
+    refresh();
+    const unsubscribe = onPersonaChange(refresh);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  const voice = liveVoiceOption(voiceId);
+  const systemInstruction = useMemo(() => buildVoiceInstruction(persona), [persona]);
+  const live = useLiveSession({
+    tools,
+    voice: voice.voiceName,
+    voiceLanguage: voice.languageCode,
+    systemInstruction,
+  });
   const [typed, setTyped] = useState('');
   const transcriptRef = useRef<ScrollViewInstance>(null);
 
   const orbStyle = useOrbPulse(live.status === 'live');
   const isLive = live.status === 'live';
   const connecting = live.status === 'connecting';
+  const voiceLocked = isLive || connecting;
+
+  const handleChooseVoice = useCallback((option: LiveVoiceOption) => {
+    setVoiceId(option.id);
+    setVoiceSheetOpen(false);
+    void saveLiveVoice(option.id);
+  }, []);
 
   // Keep the newest caption in view.
   useEffect(() => {
     transcriptRef.current?.scrollToEnd({ animated: true });
   }, [live.lines.length]);
+
+  const { start: startLive } = live;
 
   const handleStart = useCallback(async () => {
     haptics.light();
@@ -335,13 +406,13 @@ export default function LiveScreen() {
         .sort((a, b) => a.distance - b.distance);
 
       if (attempts.length === 0) {
-        await live.start('');
+        await startLive('');
         return;
       }
 
       let lastError: string | null = null;
       for (const attempt of attempts) {
-        lastError = await live.start(attempt.key);
+        lastError = await startLive(attempt.key);
         if (lastError === null) {
           await saveActiveSlot('gemini', attempt.slot);
           return;
@@ -358,20 +429,28 @@ export default function LiveScreen() {
       haptics.error();
       console.log('[live] start failed', error);
     }
-  }, [live]);
+  }, [startLive]);
 
+  // The hook's actions are stable callbacks; keeping them in local constants
+  // avoids depending on the whole changing `live` object.
+  const { stop: stopLive, stopSpeaking, sendText } = live;
   const handleStop = useCallback(() => {
     haptics.light();
-    live.stop();
-  }, [live]);
+    stopLive();
+  }, [stopLive]);
+
+  const handleStopSpeaking = useCallback(() => {
+    haptics.light();
+    stopSpeaking();
+  }, [stopSpeaking]);
 
   const handleSendText = useCallback(() => {
     const text = typed.trim();
     if (!text || !isLive) return;
     haptics.light();
-    live.sendText(text);
+    sendText(text);
     setTyped('');
-  }, [isLive, live, typed]);
+  }, [isLive, sendText, typed]);
 
   return (
     <View style={styles.fill}>
@@ -399,6 +478,37 @@ export default function LiveScreen() {
             />
             <Text style={styles.statusText}>{live.statusNote}</Text>
           </View>
+          <PressableScale
+            onPress={() => setVoiceSheetOpen(true)}
+            disabled={voiceLocked}
+            haptic={!voiceLocked}
+            hitSlop={8}
+            style={styles.voiceChip}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: voiceLocked }}
+            accessibilityLabel={`Voice: ${voice.label}. Tap to change.`}
+            accessibilityHint={
+              voiceLocked ? 'End the session to change voice.' : 'Opens the voice picker.'
+            }>
+            <SymbolView
+              name={{ ios: 'waveform', android: 'graphic_eq', web: 'graphic_eq' }}
+              size={12}
+              tintColor={tc.textSecondary}
+            />
+            <Text
+              numberOfLines={1}
+              style={[styles.voiceChipText, voiceLocked && styles.voiceChipTextLocked]}>
+              Voice: {voice.label}
+            </Text>
+            <SymbolView
+              name={{ ios: 'chevron.down', android: 'expand_more', web: 'expand_more' }}
+              size={11}
+              tintColor={tc.textSecondary}
+            />
+          </PressableScale>
+          <Text style={styles.voiceCaption}>
+            {voiceLocked ? 'End the session to change voice.' : voice.accent}
+          </Text>
         </View>
 
         {!isLive ? (
@@ -436,6 +546,15 @@ export default function LiveScreen() {
                 {live.muted ? 'Muted' : 'Mute'}
               </Text>
             </PressableScale>
+            {live.speaking ? (
+              <PressableScale
+                style={[styles.secondaryButton, styles.secondaryActive]}
+                onPress={handleStopSpeaking}
+                accessibilityRole="button"
+                accessibilityLabel="Stop Gemini speaking">
+                <Text style={[styles.secondaryLabel, styles.secondaryLabelActive]}>Stop Gemini</Text>
+              </PressableScale>
+            ) : null}
             <PressableScale style={styles.stopButton} onPress={handleStop}>
               <Text style={styles.stopLabel}>End</Text>
             </PressableScale>
@@ -492,11 +611,66 @@ export default function LiveScreen() {
         {isLive && (
           <Text style={styles.hint}>
             {live.speaking
-              ? 'Gemini is speaking — mic held to avoid echo.'
-              : 'Listening… talk over Gemini any time.'}
+              ? 'Gemini is speaking — tap Stop Gemini to cut in.'
+              : 'Listening… speak when you are ready.'}
           </Text>
         )}
       </ScrollView>
+
+      <AnimatedSheet
+        visible={voiceSheetOpen}
+        onClose={() => setVoiceSheetOpen(false)}
+        maxHeight={Math.round(windowHeight * 0.75)}>
+        <View style={styles.sheetHead}>
+          <Text style={styles.sheetTitle}>Voice</Text>
+          <Text style={styles.sheetBody}>
+            Pick how the assistant sounds — Auto, or a Boy or Girl voice. Accent and language follow each voice; changes apply to your next session.
+          </Text>
+        </View>
+
+        <ScrollView
+          style={styles.voiceListScroll}
+          contentContainerStyle={styles.voiceList}
+          showsVerticalScrollIndicator={false}
+          bounces={false}
+          nestedScrollEnabled>
+          {LIVE_VOICE_GROUPS.map((group) => (
+            <View key={group.key} style={styles.voiceGroup}>
+              {group.title ? (
+                <Text style={styles.voiceGroupTitle}>{group.title}</Text>
+              ) : null}
+              {group.options.map((option) => {
+                const selected = option.id === voiceId;
+                return (
+                  <PressableScale
+                    key={option.id}
+                    onPress={() => handleChooseVoice(option)}
+                    haptic
+                    style={[styles.voiceRow, selected && styles.voiceRowSelected]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={`${group.title ? `${group.title}. ` : ''}${option.label}. ${option.accent}. ${option.description}`}>
+                    <View style={styles.voiceRowBody}>
+                      <Text style={[styles.voiceLabel, selected && styles.voiceLabelSelected]}>
+                        {option.label}
+                      </Text>
+                      <Text style={styles.voiceAccent}>{option.accent}</Text>
+                      <Text style={styles.voiceHint}>{option.description}</Text>
+                    </View>
+                    {selected && (
+                      <SymbolView
+                        name={{ ios: 'checkmark', android: 'check', web: 'check' }}
+                        size={16}
+                        tintColor={tc.accent}
+                      />
+                    )}
+                  </PressableScale>
+                );
+              })}
+            </View>
+          ))}
+        </ScrollView>
+      </AnimatedSheet>
     </View>
   );
 }
@@ -530,6 +704,54 @@ const stylesFactory = (c: ThemeColors) =>
     dotError: { backgroundColor: c.danger },
     dotIdle: { backgroundColor: c.textSecondary },
     statusText: { ...type.body, color: c.textSecondary },
+    voiceChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      height: control.md,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.pill,
+      backgroundColor: c.surface1,
+      borderWidth: 1,
+      borderColor: c.hairlineSoft,
+    },
+    voiceChipText: { ...type.label, color: c.text, maxWidth: 170 },
+    voiceChipTextLocked: { color: c.textSecondary },
+    voiceCaption: { ...type.caption, color: c.textSecondary, textAlign: 'center' },
+    sheetHead: { gap: spacing.xxs },
+    sheetTitle: { ...type.heading, color: c.text },
+    sheetBody: { ...type.bodySm, color: c.textSecondary },
+    voiceListScroll: { flexShrink: 1 },
+    voiceList: { gap: spacing.md },
+    voiceGroup: { gap: spacing.xs },
+    voiceGroupTitle: {
+      ...type.overline,
+      letterSpacing: 1.2,
+      textTransform: 'uppercase',
+      color: c.textSecondary,
+      paddingHorizontal: spacing.sm,
+      paddingTop: spacing.xs,
+    },
+    voiceRow: {
+      minHeight: control.md,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.sm,
+      borderWidth: 1,
+      borderColor: 'transparent',
+    },
+    voiceRowSelected: {
+      backgroundColor: c.accentSoft,
+      borderColor: c.accentLine,
+    },
+    voiceRowBody: { flex: 1, gap: spacing.xxs },
+    voiceLabel: { ...type.body, fontFamily: fonts.bodySemiBold, color: c.text },
+    voiceLabelSelected: { color: c.accent },
+    voiceAccent: { ...type.caption, color: c.textSecondary },
+    voiceHint: { ...type.bodySm, color: c.textSecondary },
     buttonRow: { flexDirection: 'row', justifyContent: 'center', gap: spacing.md },
     primaryButton: {
       flexDirection: 'row',

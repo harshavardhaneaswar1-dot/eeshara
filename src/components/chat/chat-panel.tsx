@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Platform,
@@ -11,6 +11,7 @@ import {
   type ListRenderItemInfo,
 } from 'react-native';
 import { Image } from 'expo-image';
+import * as Sharing from 'expo-sharing';
 import { SymbolView } from 'expo-symbols';
 import { useKeyboardHandler } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -25,17 +26,32 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import type { ChatSource, ChatToolStatus } from '@/api/chat-ai';
+import type {
+  ChatReplyFile,
+  ChatReplyReminder,
+  ChatSource,
+  ChatToolTrace,
+  ChatToolStatus,
+} from '@/api/chat-ai';
 import { InlineReplyImages } from '@/components/chat/image-block';
 import { ThinkingIndicator } from '@/components/chat/thinking-indicator';
 import { PressableScale } from '@/components/pressable-scale';
 import { control, fonts, motion, radius, spacing, type } from '@/constants/tokens';
 import { type ThemeColors, useThemedColors, useThemedStyles } from '@/theme';
 
-const STARTER_PROMPTS = [
-  'Play something chill',
-  'Build me a workout playlist',
-  'What have I been playing lately?',
+const STARTER_GROUPS = [
+  {
+    label: 'Play',
+    prompts: ['Play something chill', 'Build me a workout playlist', 'Play my favorites'],
+  },
+  {
+    label: 'Discover',
+    prompts: ['What have I been playing lately?', 'Find songs like this one', 'Recommend a new artist'],
+  },
+  {
+    label: 'Ask',
+    prompts: ['Summarize this song’s meaning', 'Make me a study playlist', 'What can you do?'],
+  },
 ] as const;
 
 export type ChatPanelAttachment = {
@@ -53,6 +69,13 @@ export type ChatPanelMessage = {
   attachments?: ChatPanelAttachment[];
   images?: { url: string; caption?: string }[];
   sources?: ChatSource[];
+  tools?: ChatToolTrace[];
+  variants?: string[];
+  variantIndex?: number;
+  feedback?: 'good' | 'bad';
+  interrupted?: boolean;
+  files?: ChatReplyFile[];
+  reminders?: ChatReplyReminder[];
   /** Fresh assistant reply: reveal it letter by letter on mount. */
   reveal?: boolean;
 };
@@ -75,6 +98,17 @@ type ChatPanelProps = {
   onShareMessage?: (message: ChatPanelMessage) => void;
   onReadAloud?: (message: ChatPanelMessage) => void;
   onRetryLast?: () => void;
+  /** Stops the in-flight reply. Shown as a square in the send slot while loading. */
+  onStop?: () => void;
+  /** Regenerates the last assistant reply as a new variant. */
+  onRegenerate?: () => void;
+  onEditMessage?: (index: number, text: string) => void;
+  onSpeakMessage?: (text: string, key: string) => void;
+  speakingKey?: string | null;
+  onFeedback?: (index: number, value: 'good' | 'bad') => void;
+  onVariantChange?: (index: number, delta: number) => void;
+  /** Live text of the in-flight streamed reply, if any tokens have arrived. */
+  streamingText?: string | null;
   /** Called once a fresh reply has finished revealing, so callers can clear its flag. */
   onReplyRevealDone?: () => void;
   canRetryLast?: boolean;
@@ -108,24 +142,38 @@ function keyboardPadding(height: number, isIOS: boolean, bottomInset: number) {
 
 function BubbleImpl({
   message,
+  index,
   isLast,
   canRetryLast,
   onCopyMessage,
   onShareMessage,
   onReadAloud,
   onRetryLast,
+  onRegenerate,
+  onEditMessage,
+  onSpeakMessage,
+  speaking = false,
+  onFeedback,
+  onVariantChange,
   reveal = false,
   onRevealDone,
   tc,
   styles,
 }: {
   message: ChatPanelMessage;
+  index: number;
   isLast: boolean;
   canRetryLast?: boolean;
   onCopyMessage?: (text: string) => void | boolean | Promise<void | boolean>;
   onShareMessage?: (message: ChatPanelMessage) => void;
   onReadAloud?: (message: ChatPanelMessage) => void;
   onRetryLast?: () => void;
+  onRegenerate?: () => void;
+  onEditMessage?: (index: number, text: string) => void;
+  onSpeakMessage?: (text: string, key: string) => void;
+  speaking?: boolean;
+  onFeedback?: (index: number, value: 'good' | 'bad') => void;
+  onVariantChange?: (index: number, delta: number) => void;
   reveal?: boolean;
   onRevealDone?: () => void;
   tc: ThemeColors;
@@ -133,8 +181,33 @@ function BubbleImpl({
 }) {
   const reduceMotion = useReducedMotion();
   const [copied, setCopied] = useState(false);
-  const [feedback, setFeedback] = useState<'up' | 'down' | null>(null);
+  const [localFeedback, setLocalFeedback] = useState<'good' | 'bad' | null>(null);
   const [showSources, setShowSources] = useState(false);
+  const [showTools, setShowTools] = useState(false);
+  const variants = message.variants ?? [];
+  const variantIndex = message.variantIndex ?? 0;
+  const hasVariants = variants.length > 1;
+  const activeFeedback = message.feedback ?? localFeedback;
+  const chooseFeedback = (value: 'good' | 'bad') => {
+    if (onFeedback) {
+      onFeedback(index, value);
+      return;
+    }
+    setLocalFeedback((previous) => (previous === value ? null : value));
+  };
+  const handleReadAloud = onReadAloud
+    ? () => onReadAloud(message)
+    : onSpeakMessage
+      ? () => onSpeakMessage(message.text, `${index}`)
+      : undefined;
+  const hasSourceDetails =
+    (message.sources?.length ?? 0) > 0 || (message.tools?.length ?? 0) > 0;
+  const showSourceDetails = showSources || showTools;
+  const toggleSourceDetails = () => {
+    const next = !showSourceDetails;
+    setShowSources(next);
+    setShowTools(next);
+  };
   // Remembers that this bubble once started revealing, so its action pills
   // fade in after the typing finishes rather than popping in.
   const [startedReveal] = useState(() => Boolean(reveal) && !reduceMotion);
@@ -171,7 +244,10 @@ function BubbleImpl({
     (f) => !(f.mimeType ?? '').startsWith('image/'),
   );
   const showActions = Boolean(message.text) && !isUser;
-  const showRetry = Boolean(message.text && isLast && canRetryLast && onRetryLast);
+  const showRetry = Boolean(
+    message.text && isLast && canRetryLast && (onRetryLast || onRegenerate),
+  );
+  const showUserActions = isUser && Boolean(onEditMessage) && Boolean(message.text);
 
   const handleCopy = () => {
     if (!onCopyMessage) return;
@@ -194,6 +270,7 @@ function BubbleImpl({
       entering={entering}
       style={[styles.msgRow, isUser ? styles.msgRowUser : styles.msgRowBot]}>
       {isUser ? (
+        <View style={styles.userCol}>
         <View style={[styles.bubble, styles.bubbleUser]}>
           <View style={styles.userContent}>
             {userImages.length > 0 && (
@@ -227,6 +304,22 @@ function BubbleImpl({
             ) : null}
           </View>
         </View>
+        {showUserActions && onEditMessage ? (
+          <PressableScale
+            onPress={() => onEditMessage(index, message.text)}
+            haptic={false}
+            hitSlop={8}
+            style={styles.msgActionBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Edit message">
+            <SymbolView
+              name={{ ios: 'pencil', android: 'edit', web: 'edit' }}
+              size={16}
+              tintColor={tc.textSecondary}
+            />
+          </PressableScale>
+        ) : null}
+        </View>
       ) : (
         <View style={styles.replyCard}>
           <View style={styles.replyHead}>
@@ -246,10 +339,13 @@ function BubbleImpl({
               reveal={isRevealing}
               onRevealDone={finishReveal}
             />
+            {message.interrupted && !isRevealing ? (
+              <Text style={styles.interruptedLabel}>Stopped — partial reply kept</Text>
+            ) : null}
             {!isRevealing && showSources && (message.sources?.length ?? 0) > 0 ? (
               <View style={styles.sourceList}>
                 <Text style={styles.sourceListLabel}>SOURCES</Text>
-                {message.sources?.map((source, index) => {
+                {message.sources?.map((source, sourceIndex) => {
                   const kindLabel =
                     source.kind === 'document'
                       ? 'INDEXED DOCUMENT'
@@ -264,7 +360,7 @@ function BubbleImpl({
                   );
                   return source.url ? (
                     <PressableScale
-                      key={source.id ?? source.url ?? index}
+                      key={source.id ?? source.url ?? sourceIndex}
                       onPress={() => { void Linking.openURL(source.url!).catch(() => undefined); }}
                       haptic={false}
                       accessibilityRole="link"
@@ -272,9 +368,63 @@ function BubbleImpl({
                       {card}
                     </PressableScale>
                   ) : (
-                    <View key={source.id ?? source.title ?? index}>{card}</View>
+                    <View key={source.id ?? source.title ?? sourceIndex}>{card}</View>
                   );
                 })}
+              </View>
+            ) : null}
+            {!isRevealing && showTools && (message.tools?.length ?? 0) > 0 ? (
+              <View style={styles.sourceList}>
+                <Text style={styles.sourceListLabel}>TOOLS USED</Text>
+                {message.tools?.map((tool, toolIndex) => (
+                  <View key={`${tool.name}-${toolIndex}`} style={styles.toolRow}>
+                    <Text style={[styles.toolStatus, tool.ok ? styles.toolOk : styles.toolFail]}>
+                      {tool.ok ? '✓' : '✕'}
+                    </Text>
+                    <Text style={styles.toolLabel}>{tool.label}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+            {!isRevealing && (message.files?.length ?? 0) > 0 ? (
+              <View style={styles.sourceList}>
+                {message.files?.map((file, fileIndex) => (
+                  <PressableScale
+                    key={`${file.uri}-${fileIndex}`}
+                    onPress={() => {
+                      void Sharing.shareAsync(file.uri, {
+                        mimeType: file.mimeType,
+                        dialogTitle: `Share ${file.name}`,
+                      }).catch(() => undefined);
+                    }}
+                    haptic={false}
+                    style={styles.sourceCard}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Share ${file.name}`}>
+                    <View style={styles.fileCardRow}>
+                      <SymbolView
+                        name={{ ios: 'doc.fill', android: 'description', web: 'description' }}
+                        size={16}
+                        tintColor={tc.accent}
+                      />
+                      <Text numberOfLines={1} style={styles.sourceTitle}>{file.name}</Text>
+                      <Text style={styles.fileShareLabel}>Share</Text>
+                    </View>
+                  </PressableScale>
+                ))}
+              </View>
+            ) : null}
+            {!isRevealing && (message.reminders?.length ?? 0) > 0 ? (
+              <View style={styles.sourceList}>
+                {message.reminders?.map((reminder) => (
+                  <View key={reminder.id} style={styles.sourceCard}>
+                    <Text style={styles.sourceKind}>REMINDER</Text>
+                    <Text style={styles.sourceTitle}>{reminder.title}</Text>
+                    <Text style={styles.sourceKind}>
+                      {new Date(reminder.at).toLocaleString()}
+                    </Text>
+                  </View>
+                ))}
               </View>
             ) : null}
             {!message.text && (message.images?.length ?? 0) === 0 ? (
@@ -288,19 +438,173 @@ function BubbleImpl({
                 accessibilityLabel="Show full reply"
               />
             ) : null}
+            {hasVariants && !isRevealing ? (
+              <View style={styles.variantRow}>
+                <PressableScale
+                  onPress={() => onVariantChange?.(index, -1)}
+                  disabled={variantIndex <= 0}
+                  haptic={false}
+                  hitSlop={6}
+                  style={[styles.msgActionBtn, variantIndex <= 0 && styles.msgActionBtnDisabled]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Previous version">
+                  <SymbolView
+                    name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
+                    size={14}
+                    tintColor={tc.textSecondary}
+                  />
+                </PressableScale>
+                <Text style={styles.variantLabel}>{variantIndex + 1}/{variants.length}</Text>
+                <PressableScale
+                  onPress={() => onVariantChange?.(index, 1)}
+                  disabled={variantIndex >= variants.length - 1}
+                  haptic={false}
+                  hitSlop={6}
+                  style={[
+                    styles.msgActionBtn,
+                    variantIndex >= variants.length - 1 && styles.msgActionBtnDisabled,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Next version">
+                  <SymbolView
+                    name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                    size={14}
+                    tintColor={tc.textSecondary}
+                  />
+                </PressableScale>
+              </View>
+            ) : null}
             {showActions && !isRevealing ? (
               <Animated.View
                 entering={
                   startedReveal && !reduceMotion ? FadeIn.duration(220) : undefined
                 }
                 style={styles.msgActions}>
-                {onCopyMessage ? <PressableScale onPress={handleCopy} haptic={false} hitSlop={8} style={[styles.msgActionBtn, copied && styles.msgActionBtnDone]} accessibilityRole="button" accessibilityLabel={copied ? 'Copied' : 'Copy message'}><SymbolView name={copied ? { ios: 'checkmark', android: 'check', web: 'check' } : { ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' }} size={18} tintColor={copied ? tc.accent : tc.textSecondary} /></PressableScale> : null}
-                <PressableScale onPress={() => setFeedback(feedback === 'up' ? null : 'up')} haptic={false} hitSlop={8} style={[styles.msgActionBtn, feedback === 'up' && styles.msgActionBtnDone]} accessibilityRole="button" accessibilityLabel="Good response"><SymbolView name={{ ios: feedback === 'up' ? 'hand.thumbsup.fill' : 'hand.thumbsup', android: 'thumb_up', web: 'thumb_up' }} size={18} tintColor={feedback === 'up' ? tc.accent : tc.textSecondary} /></PressableScale>
-                <PressableScale onPress={() => setFeedback(feedback === 'down' ? null : 'down')} haptic={false} hitSlop={8} style={[styles.msgActionBtn, feedback === 'down' && styles.msgActionBtnDone]} accessibilityRole="button" accessibilityLabel="Poor response"><SymbolView name={{ ios: feedback === 'down' ? 'hand.thumbsdown.fill' : 'hand.thumbsdown', android: 'thumb_down', web: 'thumb_down' }} size={18} tintColor={feedback === 'down' ? tc.accent : tc.textSecondary} /></PressableScale>
-                {onReadAloud ? <PressableScale onPress={() => onReadAloud(message)} haptic={false} hitSlop={8} style={styles.msgActionBtn} accessibilityRole="button" accessibilityLabel="Read aloud"><SymbolView name={{ ios: 'speaker.wave.2', android: 'volume_up', web: 'volume_up' }} size={18} tintColor={tc.textSecondary} /></PressableScale> : null}
-                {onShareMessage ? <PressableScale onPress={() => onShareMessage(message)} haptic={false} hitSlop={8} style={styles.msgActionBtn} accessibilityRole="button" accessibilityLabel="Share message"><SymbolView name={{ ios: 'square.and.arrow.up', android: 'share', web: 'share' }} size={18} tintColor={tc.textSecondary} /></PressableScale> : null}
-                {(message.sources?.length ?? 0) > 0 ? <PressableScale onPress={() => setShowSources((value) => !value)} haptic={false} hitSlop={8} style={[styles.msgActionBtn, showSources && styles.msgActionBtnDone]} accessibilityRole="button" accessibilityLabel={showSources ? 'Hide tools and sources' : 'Show tools and sources'}><SymbolView name={{ ios: 'wrench.and.screwdriver', android: 'build', web: 'build' }} size={18} tintColor={showSources ? tc.accent : tc.textSecondary} /></PressableScale> : null}
-                {showRetry && onRetryLast ? <PressableScale onPress={onRetryLast} haptic={false} hitSlop={8} style={styles.msgActionBtn} accessibilityRole="button" accessibilityLabel="Retry"><SymbolView name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }} size={18} tintColor={tc.textSecondary} /></PressableScale> : null}
+                {onCopyMessage ? (
+                  <PressableScale
+                    onPress={handleCopy}
+                    haptic={false}
+                    hitSlop={8}
+                    style={[styles.msgActionBtn, copied && styles.msgActionBtnDone]}
+                    accessibilityRole="button"
+                    accessibilityLabel={copied ? 'Copied' : 'Copy message'}>
+                    <SymbolView
+                      name={
+                        copied
+                          ? { ios: 'checkmark', android: 'check', web: 'check' }
+                          : { ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' }
+                      }
+                      size={18}
+                      tintColor={copied ? tc.accent : tc.textSecondary}
+                    />
+                  </PressableScale>
+                ) : null}
+                <PressableScale
+                  onPress={() => chooseFeedback('good')}
+                  haptic={false}
+                  hitSlop={8}
+                  style={[
+                    styles.msgActionBtn,
+                    activeFeedback === 'good' && styles.msgActionBtnDone,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Good response">
+                  <SymbolView
+                    name={{
+                      ios: activeFeedback === 'good' ? 'hand.thumbsup.fill' : 'hand.thumbsup',
+                      android: 'thumb_up',
+                      web: 'thumb_up',
+                    }}
+                    size={18}
+                    tintColor={activeFeedback === 'good' ? tc.accent : tc.textSecondary}
+                  />
+                </PressableScale>
+                <PressableScale
+                  onPress={() => chooseFeedback('bad')}
+                  haptic={false}
+                  hitSlop={8}
+                  style={[
+                    styles.msgActionBtn,
+                    activeFeedback === 'bad' && styles.msgActionBtnDone,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Poor response">
+                  <SymbolView
+                    name={{
+                      ios: activeFeedback === 'bad' ? 'hand.thumbsdown.fill' : 'hand.thumbsdown',
+                      android: 'thumb_down',
+                      web: 'thumb_down',
+                    }}
+                    size={18}
+                    tintColor={activeFeedback === 'bad' ? tc.accent : tc.textSecondary}
+                  />
+                </PressableScale>
+                {handleReadAloud ? (
+                  <PressableScale
+                    onPress={handleReadAloud}
+                    haptic={false}
+                    hitSlop={8}
+                    style={[styles.msgActionBtn, speaking && styles.msgActionBtnDone]}
+                    accessibilityRole="button"
+                    accessibilityLabel={speaking ? 'Stop reading aloud' : 'Read aloud'}>
+                    <SymbolView
+                      name={{
+                        ios: speaking ? 'stop.fill' : 'speaker.wave.2',
+                        android: speaking ? 'stop' : 'volume_up',
+                        web: speaking ? 'stop' : 'volume_up',
+                      }}
+                      size={18}
+                      tintColor={speaking ? tc.accent : tc.textSecondary}
+                    />
+                  </PressableScale>
+                ) : null}
+                {onShareMessage ? (
+                  <PressableScale
+                    onPress={() => onShareMessage(message)}
+                    haptic={false}
+                    hitSlop={8}
+                    style={styles.msgActionBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel="Share message">
+                    <SymbolView
+                      name={{ ios: 'square.and.arrow.up', android: 'share', web: 'share' }}
+                      size={18}
+                      tintColor={tc.textSecondary}
+                    />
+                  </PressableScale>
+                ) : null}
+                {hasSourceDetails ? (
+                  <PressableScale
+                    onPress={toggleSourceDetails}
+                    haptic={false}
+                    hitSlop={8}
+                    style={[styles.msgActionBtn, showSourceDetails && styles.msgActionBtnDone]}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      showSourceDetails ? 'Hide tools and sources' : 'Show tools and sources'
+                    }>
+                    <SymbolView
+                      name={{ ios: 'wrench.and.screwdriver', android: 'build', web: 'build' }}
+                      size={18}
+                      tintColor={showSourceDetails ? tc.accent : tc.textSecondary}
+                    />
+                  </PressableScale>
+                ) : null}
+                {showRetry && (onRegenerate || onRetryLast) ? (
+                  <PressableScale
+                    onPress={() => (onRegenerate ?? onRetryLast)?.()}
+                    haptic={false}
+                    hitSlop={8}
+                    style={styles.msgActionBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel={onRegenerate ? 'Regenerate reply' : 'Retry'}>
+                    <SymbolView
+                      name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }}
+                      size={18}
+                      tintColor={tc.textSecondary}
+                    />
+                  </PressableScale>
+                ) : null}
               </Animated.View>
             ) : null}
           </View>
@@ -331,6 +635,14 @@ export function ChatPanel({
   onShareMessage,
   onReadAloud,
   onRetryLast,
+  onStop,
+  onRegenerate,
+  onEditMessage,
+  onSpeakMessage,
+  speakingKey = null,
+  onFeedback,
+  onVariantChange,
+  streamingText = null,
   onReplyRevealDone,
   canRetryLast = false,
   disabled = false,
@@ -344,6 +656,9 @@ export function ChatPanel({
   const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotion();
   const [internalDraft, setInternalDraft] = useState('');
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findCursor, setFindCursor] = useState(0);
   const draft = draftProp ?? internalDraft;
   const updateDraft = onDraftChange ?? setInternalDraft;
   const listRef = useRef<FlatList<ChatPanelMessage>>(null);
@@ -412,6 +727,32 @@ export function ChatPanel({
     }
   }, [messages.length, loading]);
 
+  const findMatches = useMemo(() => {
+    const needle = findQuery.trim().toLowerCase();
+    if (!needle) return [] as number[];
+    const matches: number[] = [];
+    messages.forEach((message, index) => {
+      if (message.text.toLowerCase().includes(needle)) matches.push(index);
+    });
+    return matches;
+  }, [findQuery, messages]);
+
+  const jumpToMatch = useCallback(
+    (direction: number) => {
+      if (findMatches.length === 0) return;
+      const next = (findCursor + direction + findMatches.length) % findMatches.length;
+      setFindCursor(next);
+      const target = findMatches[next];
+      try {
+        listRef.current?.scrollToIndex({ index: target, animated: true, viewPosition: 0.4 });
+      } catch {
+        // Item may not be measured yet; the fallback keeps the search usable.
+        listRef.current?.scrollToEnd({ animated: true });
+      }
+    },
+    [findCursor, findMatches],
+  );
+
   const scrollToBottom = useCallback(() => {
     atBottomRef.current = true;
     scrollingToEndRef.current = true;
@@ -455,12 +796,23 @@ export function ChatPanel({
     ({ item, index }: ListRenderItemInfo<ChatPanelMessage>) => (
       <Bubble
         message={item}
+        index={index}
         isLast={index === messages.length - 1}
         canRetryLast={canRetryLast}
         onCopyMessage={onCopyMessage ? handleCopyMessage : undefined}
         onShareMessage={onShareMessage}
         onReadAloud={onReadAloud}
         onRetryLast={onRetryLast ? handleRetryLast : undefined}
+        onRegenerate={onRegenerate}
+        onEditMessage={onEditMessage}
+        onSpeakMessage={onSpeakMessage}
+        speaking={
+          speakingKey != null &&
+          (speakingKey === `${index}` ||
+            speakingKey === (item.id ?? `assistant-${item.text.slice(0, 32)}`))
+        }
+        onFeedback={onFeedback}
+        onVariantChange={onVariantChange}
         reveal={item.reveal}
         onRevealDone={handleReplyRevealDone}
         tc={tc}
@@ -473,19 +825,115 @@ export function ChatPanel({
       messages.length,
       canRetryLast,
       onCopyMessage,
+      onShareMessage,
+      onReadAloud,
       onRetryLast,
       handleCopyMessage,
       handleRetryLast,
       handleReplyRevealDone,
+      onRegenerate,
+      onEditMessage,
+      onSpeakMessage,
+      speakingKey,
+      onFeedback,
+      onVariantChange,
     ],
   );
 
   return (
     <View style={styles.root}>
       <View style={styles.listWrap}>
+        {messages.length > 0 ? (
+          findOpen ? (
+            <View style={styles.findBar}>
+              <SymbolView
+                name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+                size={15}
+                tintColor={tc.textSecondary}
+              />
+              <TextInput
+                autoFocus
+                value={findQuery}
+                onChangeText={(text) => {
+                  setFindQuery(text);
+                  setFindCursor(0);
+                }}
+                placeholder="Find in conversation"
+                placeholderTextColor={tc.textSecondary}
+                style={styles.findInput}
+                accessibilityLabel="Find in conversation"
+                onSubmitEditing={() => jumpToMatch(1)}
+              />
+              <Text style={styles.findCount}>
+                {findMatches.length > 0 ? `${findCursor + 1}/${findMatches.length}` : '0'}
+              </Text>
+              <PressableScale
+                onPress={() => jumpToMatch(-1)}
+                haptic={false}
+                hitSlop={6}
+                style={styles.findBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Previous match">
+                <SymbolView
+                  name={{ ios: 'chevron.up', android: 'keyboard_arrow_up', web: 'keyboard_arrow_up' }}
+                  size={16}
+                  tintColor={tc.text}
+                />
+              </PressableScale>
+              <PressableScale
+                onPress={() => jumpToMatch(1)}
+                haptic={false}
+                hitSlop={6}
+                style={styles.findBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Next match">
+                <SymbolView
+                  name={{ ios: 'chevron.down', android: 'keyboard_arrow_down', web: 'keyboard_arrow_down' }}
+                  size={16}
+                  tintColor={tc.text}
+                />
+              </PressableScale>
+              <PressableScale
+                onPress={() => {
+                  setFindOpen(false);
+                  setFindQuery('');
+                  setFindCursor(0);
+                }}
+                haptic={false}
+                hitSlop={6}
+                style={styles.findBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Close find">
+                <SymbolView
+                  name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                  size={16}
+                  tintColor={tc.text}
+                />
+              </PressableScale>
+            </View>
+          ) : (
+            <View style={styles.findToggleRow}>
+              <PressableScale
+                onPress={() => setFindOpen(true)}
+                haptic={false}
+                hitSlop={6}
+                style={styles.findToggle}
+                accessibilityRole="button"
+                accessibilityLabel="Find in conversation">
+                <SymbolView
+                  name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+                  size={14}
+                  tintColor={tc.textSecondary}
+                />
+                <Text style={styles.msgActionText}>Find</Text>
+              </PressableScale>
+            </View>
+          )
+        ) : null}
         <FlatList
           ref={listRef}
           data={messages}
+          onScrollToIndexFailed={() => listRef.current?.scrollToEnd({ animated: true })}
           keyExtractor={messageKey}
           renderItem={renderItem}
           style={styles.list}
@@ -540,25 +988,40 @@ export function ChatPanel({
                 <Text style={styles.emptyBody}>
                   Ask for a song, a mood, a playlist, or anything about your library.
                 </Text>
-                <View style={styles.starterRow}>
-                  {STARTER_PROMPTS.map((prompt) => (
-                    <PressableScale
-                      key={prompt}
-                      onPress={() => onSend(prompt)}
-                      disabled={disabled}
-                      style={styles.starterChip}
-                      accessibilityRole="button"
-                      accessibilityLabel={prompt}>
-                      <Text style={styles.starterText}>{prompt}</Text>
-                    </PressableScale>
-                  ))}
-                </View>
+                {STARTER_GROUPS.map((group) => (
+                  <View key={group.label} style={styles.starterGroup}>
+                    <Text style={styles.starterLabel}>{group.label}</Text>
+                    <View style={styles.starterRow}>
+                      {group.prompts.map((prompt) => (
+                        <PressableScale
+                          key={prompt}
+                          onPress={() => onSend(prompt)}
+                          disabled={disabled}
+                          style={styles.starterChip}
+                          accessibilityRole="button"
+                          accessibilityLabel={prompt}>
+                          <Text style={styles.starterText}>{prompt}</Text>
+                        </PressableScale>
+                      ))}
+                    </View>
+                  </View>
+                ))}
               </View>
             )
           }
           ListFooterComponent={
             loading ? (
-              <ThinkingIndicator modelName={thinkingModel} status={thinkingStatus} />
+              streamingText ? (
+                <Bubble
+                  message={{ role: 'bot', text: streamingText }}
+                  index={messages.length}
+                  isLast={false}
+                  tc={tc}
+                  styles={styles}
+                />
+              ) : (
+                <ThinkingIndicator modelName={thinkingModel} status={thinkingStatus} />
+              )
             ) : undefined
           }
         />
@@ -615,7 +1078,17 @@ export function ChatPanel({
             accessibilityLabel="Message input"
             accessibilityHint="Return adds a new line; use Send to send"
           />
-          {draft.trim().length > 0 ? (
+          {loading && onStop ? (
+            <PressableScale
+              onPress={onStop}
+              haptic={false}
+              hitSlop={2}
+              style={styles.stopBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Stop reply">
+              <View style={styles.stopSquare} />
+            </PressableScale>
+          ) : draft.trim().length > 0 ? (
             <PressableScale
               onPress={handleSend}
               haptic={false}
@@ -647,7 +1120,7 @@ export function ChatPanel({
                   />
                 </PressableScale>
               ) : null}
-              {onLivePress ? (
+              {onLivePress && Platform.OS !== 'web' ? (
                 <PressableScale
                   onPress={onLivePress}
                   haptic={false}
@@ -675,6 +1148,49 @@ const stylesFactory = (c: ThemeColors) =>
     root: { flex: 1 },
     listWrap: { flex: 1 },
     list: { flex: 1 },
+    findToggleRow: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      paddingHorizontal: spacing.md,
+      paddingTop: spacing.xs2,
+    },
+    findToggle: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 4,
+      borderRadius: radius.pill,
+      backgroundColor: c.glassWeak,
+      borderWidth: 1,
+      borderColor: c.hairline,
+    },
+    findBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      marginHorizontal: spacing.md,
+      marginTop: spacing.xs2,
+      paddingHorizontal: spacing.sm,
+      borderRadius: radius.md,
+      backgroundColor: c.surface1,
+      borderWidth: 1,
+      borderColor: c.hairlineSoft,
+    },
+    findInput: {
+      flex: 1,
+      minHeight: 36,
+      paddingVertical: spacing.xs,
+      color: c.text,
+      ...type.bodySm,
+    },
+    findCount: { ...type.caption, color: c.textSecondary },
+    findBtn: {
+      width: control.sm,
+      height: control.sm,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     jumpWrap: {
       position: 'absolute',
       right: spacing.md,
@@ -731,12 +1247,22 @@ const stylesFactory = (c: ThemeColors) =>
       textAlign: 'center',
       maxWidth: 300,
     },
+    starterGroup: {
+      alignItems: 'center',
+      gap: spacing.xs,
+      marginTop: spacing.sm,
+    },
+    starterLabel: {
+      ...type.caption,
+      color: c.textSecondary,
+      letterSpacing: 0.6,
+      textTransform: 'uppercase',
+    },
     starterRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
       justifyContent: 'center',
       gap: spacing.sm,
-      marginTop: spacing.sm,
     },
     starterChip: {
       minHeight: control.md,
@@ -754,6 +1280,7 @@ const stylesFactory = (c: ThemeColors) =>
     },
     msgRow: { paddingHorizontal: spacing.md, flexDirection: 'row', justifyContent: 'flex-start' },
     msgRowUser: { justifyContent: 'flex-end' },
+    userCol: { alignItems: 'flex-end', gap: spacing.xs2, maxWidth: '86%' },
     msgRowBot: { paddingHorizontal: spacing.md },
     bubble: {
       maxWidth: '86%',
@@ -830,6 +1357,12 @@ const stylesFactory = (c: ThemeColors) =>
     fontSize: 12,
     lineHeight: 16,
   },
+  fileCardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  fileShareLabel: { ...type.caption, color: c.accent },
   msgActions: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -848,6 +1381,25 @@ const stylesFactory = (c: ThemeColors) =>
       backgroundColor: c.accentFaint,
       borderColor: c.accentLine,
     },
+    msgActionBtnDisabled: { opacity: 0.35 },
+    variantRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs2,
+      paddingTop: 2,
+    },
+    variantLabel: { ...type.caption, color: c.textSecondary },
+    interruptedLabel: { ...type.caption, color: c.textSecondary, fontStyle: 'italic' },
+    toolRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: spacing.xs,
+      paddingVertical: 2,
+    },
+    toolStatus: { ...type.caption, fontWeight: '700' },
+    toolOk: { color: c.accent },
+    toolFail: { color: c.textSecondary },
+    toolLabel: { ...type.bodySm, color: c.text, flex: 1 },
     msgActionText: { ...type.caption, color: c.textSecondary },
     msgActionTextDone: { color: c.accent },
     msgImages: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
@@ -916,4 +1468,20 @@ const stylesFactory = (c: ThemeColors) =>
       backgroundColor: c.accent,
     },
     sendBtnOff: { opacity: 0.45 },
+    stopBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: radius.pill,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.surface3,
+      borderWidth: 1,
+      borderColor: c.hairline,
+    },
+    stopSquare: {
+      width: 12,
+      height: 12,
+      borderRadius: 2,
+      backgroundColor: c.text,
+    },
   });

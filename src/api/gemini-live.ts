@@ -19,16 +19,22 @@ import CryptoJS from 'crypto-js';
 const LIVE_WS_URL =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 
-/** Models known to work with the Live endpoint; the list is overridable per call. */
+/**
+ * Models known to work with the Live endpoint; the list is overridable per call.
+ * Every model here accepts the same BidiGenerateContent setup (v1beta
+ * camelCase protobuf-JSON), so fallback is just a different model name.
+ */
 export const LIVE_MODELS = [
-  // Current GA conversational voice model (primary).
+  // Primary: production conversational voice model, 2,000+ prebuilt voices,
+  // session resumption + context window compression + mid-session context updates.
+  'gemini-live-1',
+  // Current GA fallback.
   'gemini-3.8-live',
   // GA compatibility fallback; Google lists retirement no earlier than 2027-03-31.
   'gemini-live-2.5-flash-native-audio',
+  // Free-tier / regional fallback (no published free RPM/RPD cap).
+  'gemini-4-live',
 ] as const;
-
-/** Prebuilt voice names the API accepts (null/empty → server picks). */
-export const LIVE_VOICES = ['Auto', 'Zephyr', 'Charon', 'Aoede', 'Puck'] as const;
 
 /**
  * Voice-specific system instruction. Mirrors the web prototype's rules —
@@ -71,14 +77,25 @@ export type LiveServerEvent =
   | { type: 'output-transcript'; text: string }
   | { type: 'turn-complete' }
   | { type: 'tool-call'; calls: LiveToolCall[] }
-  | { type: 'go-away'; timeLeft?: number };
+  | { type: 'go-away'; timeLeft?: number }
+  | { type: 'resumption-update'; handle: string };
+
+/** A mid-session preamble change sent through `contextUpdate`. */
+export type LiveContextUpdate = {
+  /** Replaces the session's system instruction. */
+  systemInstruction?: string;
+};
 
 export type LiveSessionOptions = {
   apiKey: string;
   model: string;
-  /** Prebuilt voice name, or null/'' for the server default. */
+  /** Prebuilt voice id, or null/'' for the server default. */
   voice: string | null;
+  /** BCP-47 language the chosen voice speaks, e.g. `en-IN`; omitted for auto. */
+  voiceLanguage?: string | null;
   systemInstruction: string;
+  /** Resume the session behind this handle instead of starting a new one. */
+  resumeHandle?: string | null;
   onOpen: () => void;
   onEvent: (event: LiveServerEvent) => void;
   onClose: (info: { code: number; reason: string }) => void;
@@ -93,6 +110,8 @@ export type LiveSessionHandle = {
   /** Types a text turn; the model still answers by voice. */
   sendText: (text: string) => void;
   sendToolResponses: (responses: LiveToolResponse[]) => void;
+  /** Updates the system instruction without dropping the session. */
+  updateContext: (update: LiveContextUpdate) => void;
   close: () => void;
 };
 
@@ -217,12 +236,31 @@ type WireMessage = {
   toolCall?: {
     functionCalls?: { id?: unknown; name?: unknown; args?: unknown }[];
   };
-  goAway?: { timeLeft?: string };
+  goAway?: { timeLeft?: unknown };
+  sessionResumptionUpdate?: {
+    newHandle?: unknown;
+    resumable?: unknown;
+  };
   error?: { message?: string; code?: number };
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+}
+
+/**
+ * `goAway.timeLeft` is a protobuf Duration in JSON, so it arrives as a string
+ * like `"57s"` (sometimes fractional), though tests and older servers send a
+ * plain number. Normalize both to seconds.
+ */
+function parseDurationSeconds(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const numeric = trimmed.endsWith('s') ? trimmed.slice(0, -1) : trimmed;
+  const seconds = Number(numeric);
+  return Number.isFinite(seconds) ? seconds : undefined;
 }
 
 /** Opens the WebSocket, performs the setup handshake, returns a live handle. */
@@ -235,10 +273,28 @@ export function connectLiveSession(options: LiveSessionOptions): Promise<LiveSes
     let ws: WebSocket;
     try {
       ws = new WebSocket(url);
+      // Gemini Live sends JSON in binary frames. Without this, React Native
+      // hands us an ArrayBuffer that String() turns into "[object ArrayBuffer]".
+      ws.binaryType = 'arraybuffer';
     } catch (error) {
       reject(error instanceof Error ? error : new Error(String(error)));
       return;
     }
+
+    const textDecoder = new TextDecoder();
+    let loggedDecodeFailure = false;
+
+    const decodeFrame = async (data: unknown): Promise<string | null> => {
+      if (typeof data === 'string') return data;
+      if (data instanceof ArrayBuffer) return textDecoder.decode(new Uint8Array(data));
+      if (ArrayBuffer.isView(data)) {
+        return textDecoder.decode(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+      }
+      if (typeof Blob !== 'undefined' && data instanceof Blob) {
+        return textDecoder.decode(new Uint8Array(await data.arrayBuffer()));
+      }
+      return null;
+    };
 
     const clearSetupTimer = () => {
       if (setupTimer !== null) {
@@ -274,6 +330,11 @@ export function connectLiveSession(options: LiveSessionOptions): Promise<LiveSes
             ? {
                 speechConfig: {
                   voiceConfig: { prebuiltVoiceConfig: { voiceName: options.voice } },
+                  // Prebuilt voices default to en-US conditioning unless the
+                  // matching language is passed, which can override an accent.
+                  ...(options.voiceLanguage
+                    ? { languageCode: options.voiceLanguage }
+                    : {}),
                 },
               }
             : {}),
@@ -282,6 +343,14 @@ export function connectLiveSession(options: LiveSessionOptions): Promise<LiveSes
         tools: [{ functionDeclarations: buildVoiceToolDeclarations() }],
         inputAudioTranscription: {},
         outputAudioTranscription: {},
+        // Extend the 15-minute audio session limit to unlimited by letting the
+        // server slide/compress the context window instead of dropping the call.
+        contextWindowCompression: { slidingWindow: {} },
+        // Empty config starts a new session and turns on resumption updates;
+        // a handle resumes the conversation over a fresh WebSocket.
+        sessionResumption: options.resumeHandle
+          ? { handle: options.resumeHandle }
+          : {},
       },
     };
 
@@ -300,14 +369,7 @@ export function connectLiveSession(options: LiveSessionOptions): Promise<LiveSes
       }
     };
 
-    ws.onmessage = (raw: WebSocketMessageEvent) => {
-      let msg: WireMessage;
-      try {
-        msg = JSON.parse(String(raw.data)) as WireMessage;
-      } catch {
-        return;
-      }
-
+    const handleMessage = (msg: WireMessage) => {
       if (msg.setupComplete !== undefined) {
         if (!promiseSettled) {
           promiseSettled = true;
@@ -362,10 +424,47 @@ export function connectLiveSession(options: LiveSessionOptions): Promise<LiveSes
       }
       if (calls.length > 0) options.onEvent({ type: 'tool-call', calls });
 
-      if (msg.goAway) {
-        const seconds = Number(msg.goAway.timeLeft);
-        options.onEvent({ type: 'go-away', ...(Number.isFinite(seconds) ? { timeLeft: seconds } : {}) });
+      const update = msg.sessionResumptionUpdate;
+      if (update) {
+        const handle = typeof update.newHandle === 'string' ? update.newHandle : '';
+        // Only a fresh, resumable handle is useful; an empty/unresumable
+        // update must not replace the last good handle.
+        if (handle && update.resumable !== false) {
+          options.onEvent({ type: 'resumption-update', handle });
+        }
       }
+
+      if (msg.goAway) {
+        const seconds = parseDurationSeconds(msg.goAway.timeLeft);
+        options.onEvent({
+          type: 'go-away',
+          ...(seconds !== undefined ? { timeLeft: seconds } : {}),
+        });
+      }
+    };
+
+    ws.onmessage = (raw: WebSocketMessageEvent) => {
+      void (async () => {
+        try {
+          const text = await decodeFrame(raw.data);
+          if (text === null) {
+            if (!loggedDecodeFailure) {
+              loggedDecodeFailure = true;
+              console.warn('[live] unsupported frame type', typeof raw.data);
+            }
+            return;
+          }
+          handleMessage(JSON.parse(text) as WireMessage);
+        } catch (error) {
+          if (!loggedDecodeFailure) {
+            loggedDecodeFailure = true;
+            console.warn(
+              '[live] could not parse server frame:',
+              error instanceof Error ? error.message : String(error),
+            );
+          }
+        }
+      })();
     };
 
     ws.onerror = () => {
@@ -412,6 +511,16 @@ export function connectLiveSession(options: LiveSessionOptions): Promise<LiveSes
             functionResponses: responses.map((item) => ({
               id: item.id, name: item.name, response: item.response,
             })),
+          },
+        }));
+      },
+      updateContext(update) {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        const text = update.systemInstruction?.trim();
+        if (!text) return;
+        ws.send(JSON.stringify({
+          contextUpdate: {
+            systemInstruction: { parts: [{ text }] },
           },
         }));
       },

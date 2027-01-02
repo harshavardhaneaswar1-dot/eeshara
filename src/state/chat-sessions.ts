@@ -1,7 +1,13 @@
 import { removeCachedEmbeddingsByPrefix } from '@/intelligence/embeddings/embedding-cache';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import type { ChatReplyImage, ChatSource, ChatToolTrace } from '@/api/chat-ai';
+import type {
+  ChatReplyFile,
+  ChatReplyImage,
+  ChatReplyReminder,
+  ChatSource,
+  ChatToolTrace,
+} from '@/api/chat-ai';
 import { recordDiagnostic } from '@/state/diagnostics';
 
 export type ChatRole = 'user' | 'bot';
@@ -26,6 +32,18 @@ export type ChatSessionMessage = {
   attachments?: ChatSessionAttachment[];
   /** Pictures the assistant showed inline — rendered under the reply text. */
   images?: ChatReplyImage[];
+  /** Alternate regenerations of an assistant reply; `text` mirrors the active one. */
+  variants?: string[];
+  /** Index into `variants` that `text` currently holds. */
+  variantIndex?: number;
+  /** Local thumbs feedback on an assistant reply. */
+  feedback?: 'good' | 'bad';
+  /** The reply was cut short by the user pressing Stop. */
+  interrupted?: boolean;
+  /** Files created for the user during this turn. */
+  files?: ChatReplyFile[];
+  /** Reminders scheduled during this turn. */
+  reminders?: ChatReplyReminder[];
 };
 
 export type ChatConversationSummary = {
@@ -144,6 +162,38 @@ function sanitizeMessage(value: unknown): ChatSessionMessage | null {
   if (Array.isArray(message.images)) {
     const images = message.images.filter(isReplyImage);
     if (images.length > 0) clean.images = images;
+  }
+  if (Array.isArray(message.variants)) {
+    const variants = message.variants.filter((item): item is string => typeof item === 'string');
+    if (variants.length > 0) {
+      clean.variants = variants;
+      const index = typeof message.variantIndex === 'number' ? Math.floor(message.variantIndex) : 0;
+      clean.variantIndex = Math.min(Math.max(0, index), variants.length - 1);
+      clean.text = variants[clean.variantIndex] ?? clean.text;
+    }
+  }
+  if (message.feedback === 'good' || message.feedback === 'bad') clean.feedback = message.feedback;
+  if (message.interrupted === true) clean.interrupted = true;
+  if (Array.isArray(message.files)) {
+    const files = message.files.filter(
+      (file): file is ChatReplyFile =>
+        Boolean(file) &&
+        typeof file.name === 'string' &&
+        typeof file.uri === 'string' &&
+        typeof file.mimeType === 'string' &&
+        typeof file.size === 'number',
+    );
+    if (files.length > 0) clean.files = files;
+  }
+  if (Array.isArray(message.reminders)) {
+    const reminders = message.reminders.filter(
+      (reminder): reminder is ChatReplyReminder =>
+        Boolean(reminder) &&
+        typeof reminder.id === 'string' &&
+        typeof reminder.title === 'string' &&
+        typeof reminder.at === 'number',
+    );
+    if (reminders.length > 0) clean.reminders = reminders;
   }
   return clean;
 }
