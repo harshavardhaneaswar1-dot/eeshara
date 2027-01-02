@@ -123,6 +123,8 @@ function BubbleImpl({
   isLast: boolean;
   canRetryLast?: boolean;
   onCopyMessage?: (text: string) => void | boolean | Promise<void | boolean>;
+  onShareMessage?: (message: ChatPanelMessage) => void;
+  onReadAloud?: (message: ChatPanelMessage) => void;
   onRetryLast?: () => void;
   reveal?: boolean;
   onRevealDone?: () => void;
