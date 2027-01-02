@@ -57,25 +57,22 @@ type PopupState = {
   message?: string;
 } | null;
 
-const EMPTY_VALUES: ProviderValues = { gemini: '', nvidia: '', freeai: '', tavily: '' };
-const EMPTY_FLAGS: ProviderFlags = { gemini: false, nvidia: false, freeai: false, tavily: false };
-const EMPTY_TESTING: ProviderFlags = { gemini: false, nvidia: false, freeai: false, tavily: false };
-const EMPTY_ERRORS: ProviderErrors = { gemini: null, nvidia: null, freeai: null, tavily: null };
+const EMPTY_VALUES: ProviderValues = { gemini: '', freeai: '', tavily: '' };
+const EMPTY_FLAGS: ProviderFlags = { gemini: false, freeai: false, tavily: false };
+const EMPTY_TESTING: ProviderFlags = { gemini: false, freeai: false, tavily: false };
+const EMPTY_ERRORS: ProviderErrors = { gemini: null, freeai: null, tavily: null };
 const EMPTY_BACKUP_VALUES: BackupValues = {
   gemini: ['', '', '', ''],
-  nvidia: ['', '', '', ''],
   freeai: ['', '', '', ''],
   tavily: ['', '', '', ''],
 };
 const EMPTY_BACKUP_REVEALED: BackupFlags = {
   gemini: [false, false, false, false],
-  nvidia: [false, false, false, false],
   freeai: [false, false, false, false],
   tavily: [false, false, false, false],
 };
 const EMPTY_BACKUP_ERRORS: BackupErrors = {
   gemini: [null, null, null, null],
-  nvidia: [null, null, null, null],
   freeai: [null, null, null, null],
   tavily: [null, null, null, null],
 };
@@ -85,7 +82,6 @@ const PROVIDER_ICONS: Record<
   { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol }
 > = {
   gemini: { ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' },
-  nvidia: { ios: 'cpu', android: 'memory', web: 'memory' },
   freeai: { ios: 'bolt.fill', android: 'bolt', web: 'bolt' },
   tavily: { ios: 'globe', android: 'public', web: 'public' },
 };
@@ -94,8 +90,6 @@ const PROVIDER_ICONS: Record<
 const PROVIDER_SUMMARIES: Record<ProviderId, string> = {
   gemini:
     'Fast free replies with music + web tools. Create a key in Google AI Studio → API Keys; it starts with AIza.',
-  nvidia:
-    'Text-only free tier with Nemotron 3.5 Lightning. Create a key on NVIDIA Build → API Keys; it starts with nvapi-.',
   freeai:
     'Free OpenAI-compatible chat, coding and reasoning routes with tool calling. Create an API token at freeai.com → Settings → API; no per-minute or daily request limit.',
   tavily:
@@ -107,10 +101,6 @@ const PROVIDER_STEPS: Record<ProviderId, { signup: string; create: string }> = {
   gemini: {
     signup: 'Sign up with your Google account',
     create: 'Create API key and copy the API key (keep no expiration)',
-  },
-  nvidia: {
-    signup: 'Sign in with your NVIDIA account',
-    create: 'Create an API key and copy it (it starts with nvapi-)',
   },
   freeai: {
     signup: 'Sign in at freeai.com with a free account',
@@ -167,7 +157,6 @@ export default function ApiKeysScreen() {
   const keysLoadedRef = useRef(false);
   const extraKeysLoadedRef = useRef<Record<BackupProviderId, boolean>>({
     gemini: false,
-    nvidia: false,
     freeai: false,
     tavily: false,
   });
@@ -211,7 +200,6 @@ export default function ApiKeysScreen() {
         const next = { ...EMPTY_BACKUP_VALUES };
         const loaded: Record<BackupProviderId, boolean> = {
           gemini: false,
-          nvidia: false,
           freeai: false,
           tavily: false,
         };
@@ -1219,7 +1207,7 @@ export default function ApiKeysScreen() {
 
           <Text style={styles.caption}>
             Chat starts with Gemini Auto and falls back to FreeAI when a token is saved;
-            NVIDIA and FreeAI routes can also be pinned.
+            FreeAI routes can also be pinned.
           </Text>
         </ScrollView>
       </SafeAreaView>

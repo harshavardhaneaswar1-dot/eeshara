@@ -73,6 +73,7 @@
       "expo-localization",
       "expo-secure-store",
       "expo-sharing",
+      "expo-notifications",
       "./plugins/with-pdf-intent-filters",
       "react-native-audio-api",
       "expo-image",

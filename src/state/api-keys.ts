@@ -1,6 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 
-export type ProviderId = 'gemini' | 'nvidia' | 'freeai' | 'tavily';
+export type ProviderId = 'gemini' | 'freeai' | 'tavily';
 
 export type Provider = {
   id: ProviderId;
@@ -14,7 +14,7 @@ export type Provider = {
 };
 
 /**
- * The BYOK providers, in card order: Gemini and NVIDIA for model completions,
+ * The BYOK providers, in card order: Gemini and FreeAI for model completions,
  * plus Tavily for agentic real-time web search.
  */
 export const PROVIDERS: readonly Provider[] = [
@@ -24,13 +24,6 @@ export const PROVIDERS: readonly Provider[] = [
     hint: 'Fast text · 3.5 Flash-Lite',
     keyUrl: 'https://aistudio.google.com/app/apikey',
     placeholder: 'AIza…',
-  },
-  {
-    id: 'nvidia',
-    name: 'NVIDIA',
-    hint: 'Nemotron 3.5 Lightning · text only',
-    keyUrl: 'https://build.nvidia.com/settings/api-keys',
-    placeholder: 'nvapi-…',
   },
   {
     id: 'freeai',
@@ -54,7 +47,7 @@ export type ProviderKeys = Record<ProviderId, string | null>;
 export const KEY_SLOTS = 5;
 
 /** Providers whose cards show the four backup key boxes. */
-export const BACKUP_KEY_PROVIDERS = ['gemini', 'nvidia', 'freeai', 'tavily'] as const;
+export const BACKUP_KEY_PROVIDERS = ['gemini', 'freeai', 'tavily'] as const;
 export type BackupProviderId = (typeof BACKUP_KEY_PROVIDERS)[number];
 
 export function supportsBackupKeys(id: ProviderId): id is BackupProviderId {
@@ -247,10 +240,13 @@ export async function saveApiKey(id: ProviderId, key: string): Promise<void> {
 }
 
 /**
- * Providers this build no longer offers (Groq, then Exa). Deleting their keys
+ * Providers this build no longer offers (NVIDIA, Groq, then Exa). Deleting their keys
  * once keeps old credentials from surviving on the device forever.
  */
 const REMOVED_PROVIDER_KEYS = [
+  'music.apiKey.nvidia',
+  'music.apiKey.nvidia.backups',
+  'music.apiKey.nvidia.slot',
   'music.apiKey.groq',
   'music.apiKey.groq.backups',
   'music.apiKey.groq.slot',

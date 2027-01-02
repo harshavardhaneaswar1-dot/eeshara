@@ -21,7 +21,7 @@ export type CompressionAssessment = {
 
 /**
  * Conservative cross-provider estimate. This is a budget heuristic, not an
- * exact Gemini/NVIDIA tokenizer; provider limits and output reserve are handled
+ * exact provider tokenizer; provider limits and output reserve are handled
  * separately by the request adapter.
  */
 export function estimateTextTokens(text: string): number {

@@ -68,7 +68,7 @@ async function main(): Promise<void> {
     captured.length = 0;
     await requestChatReply(
       [{ role: 'user', content: test.text }],
-      { gemini: null, nvidia: null },
+      { gemini: null, freeai: null, tavily: null },
       [],
       { model: 'gemini-3.5-flash-lite' },
     );

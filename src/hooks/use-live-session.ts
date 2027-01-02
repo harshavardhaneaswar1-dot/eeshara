@@ -10,8 +10,11 @@
  * ref; state (status, transcript, notes) is mirrored into useState for the UI.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { TurboModuleRegistry } from 'react-native';
 import { requestRecordingPermissionsAsync, useAudioStream, type AudioStreamBuffer } from 'expo-audio';
 import type { AudioContext } from 'react-native-audio-api';
+
+import { IS_WEB } from '@/api/web-proxy';
 
 import {
   connectLiveSession,
@@ -21,7 +24,6 @@ import {
   VOICE_SYSTEM_PROMPT,
   type LiveServerEvent,
   type LiveSessionHandle,
-  type LiveSessionOptions,
   type LiveToolCall,
   type LiveToolResponse,
 } from '@/api/gemini-live';
@@ -51,6 +53,7 @@ export type UseLiveSessionOptions = {
   tools: LiveToolHandlers;
   model?: string;
   voice?: string | null;
+  voiceLanguage?: string | null;
   systemInstruction?: string;
 };
 
@@ -60,6 +63,13 @@ const FLUSH_BYTES = 3200;
 const SCHEDULE_HEAD_SECONDS = 0.05;
 /** Model audio sample rate (the Live API's fixed output rate). */
 const MODEL_SAMPLE_RATE = 24000;
+/** Automatic reconnect passes before surfacing a disconnect as an error. */
+const MAX_RECONNECT_ATTEMPTS = 3;
+/** First backoff step for a dropped socket; grows linearly, capped at 2.5 s. */
+const RECONNECT_BACKOFF_MS = 750;
+/** Errors that mean every model will fail the same way — surface immediately. */
+const FATAL_CONNECT_ERROR =
+  /api key|unauthori[sz]ed|authentication|\b401\b|\b403\b|network|socket error|failed to fetch|offline/i;
 
 export function useLiveSession(options: UseLiveSessionOptions) {
   const [status, setStatus] = useState<LiveStatus>('idle');
@@ -77,11 +87,47 @@ export function useLiveSession(options: UseLiveSessionOptions) {
   const micHeldRef = useRef(false); // half-duplex: no mic while the model speaks
   const mutedRef = useRef(false);
   const toolsRef = useRef(options.tools);
+  const modelRef = useRef(options.model);
+  const voiceRef = useRef(options.voice);
+  const voiceLanguageRef = useRef(options.voiceLanguage);
+  const systemRef = useRef(options.systemInstruction);
   const startedRef = useRef(false);
+
+  // Connection lifecycle: which model/key is active, the latest resumption
+  // handle, and a generation id that invalidates callbacks from old sockets.
+  const activeModelRef = useRef<string | null>(null);
+  const apiKeyRef = useRef('');
+  const resumeHandleRef = useRef<string | null>(null);
+  const connGenRef = useRef(0);
+  const reconnectAttemptsRef = useRef(0);
+  const reconnectingRef = useRef(false);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // When the current session went live; a session that lasted a while resets
+  // the consecutive-reconnect budget so later drops get fresh attempts.
+  const liveSinceRef = useRef(0);
+  // Assigned below via effect so early socket callbacks always reach the
+  // latest reconnect implementation without changing `dial`'s identity.
+  const reconnectRef = useRef<(reason: string) => void>(() => {});
 
   useEffect(() => {
     toolsRef.current = options.tools;
   }, [options.tools]);
+
+  useEffect(() => {
+    modelRef.current = options.model;
+    voiceRef.current = options.voice;
+    voiceLanguageRef.current = options.voiceLanguage;
+    systemRef.current = options.systemInstruction;
+  }, [options.model, options.systemInstruction, options.voice, options.voiceLanguage]);
+
+  // Persona/system prompt edits mid-call reach the model without reconnecting.
+  // On models that don't accept contextUpdate the server simply ignores it;
+  // the next dial always uses the latest prompt from `systemRef`.
+  useEffect(() => {
+    const text = (options.systemInstruction ?? VOICE_SYSTEM_PROMPT).trim();
+    if (!startedRef.current || !text) return;
+    sessionRef.current?.updateContext({ systemInstruction: text });
+  }, [options.systemInstruction]);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -134,6 +180,8 @@ export function useLiveSession(options: UseLiveSessionOptions) {
         pendingSourcesRef.current = pendingSourcesRef.current.filter((item) => item !== source);
         if (pendingSourcesRef.current.length === 0) setSpeaking(false);
       };
+      // A Web Audio source is silent until it is routed to the destination.
+      source.connect(ctx.destination);
       if (nextPlayTimeRef.current < ctx.currentTime + SCHEDULE_HEAD_SECONDS) {
         nextPlayTimeRef.current = ctx.currentTime + SCHEDULE_HEAD_SECONDS;
       }
@@ -240,6 +288,12 @@ export function useLiveSession(options: UseLiveSessionOptions) {
         case 'setup-complete':
           pushEvent('setup complete ✓');
           break;
+        case 'resumption-update':
+          // Keep the newest handle; a fresh socket can resume from it without
+          // dropping the conversation's context.
+          resumeHandleRef.current = event.handle;
+          pushEvent('session resumption handle updated');
+          break;
         case 'audio':
           // Half-duplex: hold the mic while the model has queued audio so
           // speaker output cannot loop back in through the microphone.
@@ -252,7 +306,6 @@ export function useLiveSession(options: UseLiveSessionOptions) {
         case 'interrupted':
           stopPlayback();
           micHeldRef.current = false;
-          appendLine('gemini', ' [interrupted] ');
           pushEvent('interrupted — mic resumed');
           break;
         case 'input-transcript':
@@ -271,6 +324,17 @@ export function useLiveSession(options: UseLiveSessionOptions) {
           break;
         case 'go-away':
           pushEvent(`server go-away${event.timeLeft ? ` (${event.timeLeft}s left)` : ''}`);
+          if (resumeHandleRef.current) {
+            // Proactively move the conversation to a fresh socket before the
+            // server drains this one; the handle keeps the session context.
+            reconnectRef.current('go-away');
+          } else {
+            setStatusNote(
+              event.timeLeft
+                ? `Gemini will end this session in ${event.timeLeft}s — reconnect to keep talking.`
+                : 'Gemini is ending this session soon — reconnect to keep talking.',
+            );
+          }
           break;
       }
     },
@@ -313,24 +377,239 @@ export function useLiveSession(options: UseLiveSessionOptions) {
   // can use it directly instead of mirroring it into a ref.
   const { stream } = useAudioStream(streamOptions);
 
+  /**
+   * Releases every resource and invalidates in-flight callbacks. Safe to call
+   * from any state (idle, connecting, live, reconnecting, error).
+   */
+  const teardown = useCallback(
+    (finalStatus: LiveStatus, note: string) => {
+      startedRef.current = false;
+      reconnectingRef.current = false;
+      reconnectAttemptsRef.current = 0;
+      liveSinceRef.current = 0;
+      if (reconnectTimerRef.current !== null) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      // Bump first so callbacks fired by close() are ignored.
+      connGenRef.current += 1;
+      apiKeyRef.current = '';
+      micHeldRef.current = false;
+      micAccRef.current = new Uint8Array(0);
+      sessionRef.current?.close();
+      sessionRef.current = null;
+      activeModelRef.current = null;
+      resumeHandleRef.current = null;
+      stopPlayback();
+      if (playCtxRef.current) {
+        void playCtxRef.current.close().catch(() => undefined);
+        playCtxRef.current = null;
+      }
+      stream.stop();
+      setStatus(finalStatus);
+      setStatusNote(note);
+    },
+    [stopPlayback, stream],
+  );
+
+  /**
+   * Opens one socket for `model`. Callbacks are generation-guarded so a socket
+   * that was already replaced (go-away swap, reconnect, teardown) can never
+   * mutate live state. Setup failures reject before any callback fires, so
+   * callers can still try the next candidate model.
+   */
+  const dial = useCallback(
+    (apiKey: string, model: string, resumeHandle: string | null, gen: number): Promise<LiveSessionHandle> =>
+      connectLiveSession({
+        apiKey,
+        model,
+        voice: voiceRef.current ?? null,
+        voiceLanguage: voiceLanguageRef.current ?? null,
+        systemInstruction: systemRef.current ?? VOICE_SYSTEM_PROMPT,
+        resumeHandle,
+        onOpen: () => {
+          if (connGenRef.current !== gen) return;
+          pushEvent('socket open');
+        },
+        onEvent: (event: LiveServerEvent) => {
+          if (connGenRef.current !== gen) return;
+          handleServerEvent(event);
+        },
+        onClose: ({ code, reason }) => {
+          if (connGenRef.current !== gen) return;
+          pushEvent(`socket closed (${code}${reason ? `: ${reason}` : ''})`);
+          if (!startedRef.current) return;
+          reconnectRef.current(reason || `socket closed (code ${code})`);
+        },
+        onError: (message) => {
+          if (connGenRef.current !== gen) return;
+          // Server-side errors can arrive after setupComplete. Tear down every
+          // resource and release the start guard so Retry can create a new socket.
+          teardown('error', message);
+        },
+      }),
+    [handleServerEvent, pushEvent, teardown],
+  );
+
+  /**
+   * Recovers a live session after a GoAway or an unexpected socket close:
+   * resume the conversation with the latest handle on the same model, then
+   * fall back to a fresh session across the model list. A few passes are
+   * retried with backoff before surfacing an error.
+   */
+  const reconnect = useCallback(
+    (reason: string) => {
+      if (!startedRef.current || reconnectingRef.current) return;
+      const apiKey = apiKeyRef.current;
+      if (!apiKey) {
+        teardown('idle', 'Disconnected');
+        return;
+      }
+      // A session that stayed up for a while earns a fresh reconnect budget.
+      if (Date.now() - liveSinceRef.current > 15_000) {
+        reconnectAttemptsRef.current = 0;
+      }
+      if (reconnectAttemptsRef.current >= MAX_RECONNECT_ATTEMPTS) {
+        teardown('error', `Connection lost (${reason}). Tap Retry to start a new session.`);
+        return;
+      }
+      reconnectingRef.current = true;
+      reconnectAttemptsRef.current += 1;
+      const attempt = reconnectAttemptsRef.current;
+      const goAway = reason === 'go-away';
+
+      // Invalidate the old socket immediately; its remaining events are stale.
+      connGenRef.current += 1;
+      const gen = connGenRef.current;
+      const stale = sessionRef.current;
+      sessionRef.current = null;
+      stale?.close();
+
+      setStatus('connecting');
+      setStatusNote(
+        goAway
+          ? 'Refreshing the live session…'
+          : `Reconnecting… (attempt ${attempt} of ${MAX_RECONNECT_ATTEMPTS})`,
+      );
+
+      const delay = goAway ? 250 : Math.min(RECONNECT_BACKOFF_MS * attempt, 2500);
+      if (reconnectTimerRef.current !== null) {
+        clearTimeout(reconnectTimerRef.current);
+      }
+      reconnectTimerRef.current = setTimeout(() => {
+        reconnectTimerRef.current = null;
+        void (async () => {
+          if (!startedRef.current || connGenRef.current !== gen) return;
+          const baseModel = modelRef.current ?? LIVE_MODELS[0];
+          const handle = resumeHandleRef.current;
+          const liveNote = goAway ? 'Live — session refreshed' : 'Live — reconnected';
+          let lastError: unknown = null;
+
+          const commit = (session: LiveSessionHandle, model: string) => {
+            if (!startedRef.current || connGenRef.current !== gen) {
+              session.close();
+              return;
+            }
+            sessionRef.current = session;
+            activeModelRef.current = model;
+            // The old socket may have dropped mid-reply before turn-complete,
+            // which would otherwise leave the mic held on the new session.
+            micHeldRef.current = false;
+            micAccRef.current = new Uint8Array(0);
+            liveSinceRef.current = Date.now();
+            reconnectingRef.current = false;
+            reconnectAttemptsRef.current = 0;
+            setStatus('live');
+            setStatusNote(liveNote);
+          };
+
+          if (handle) {
+            const resumeModel = activeModelRef.current ?? baseModel;
+            try {
+              const session = await dial(apiKey, resumeModel, handle, gen);
+              if (!startedRef.current || connGenRef.current !== gen) {
+                session.close();
+                return;
+              }
+              commit(session, resumeModel);
+              return;
+            } catch (error) {
+              if (!startedRef.current || connGenRef.current !== gen) return;
+              const message = error instanceof Error ? error.message : String(error);
+              if (FATAL_CONNECT_ERROR.test(message)) {
+                teardown('error', message);
+                return;
+              }
+              lastError = error;
+              pushEvent(`resume failed (${message}); starting a fresh session`);
+              // The handle may have expired (evicted after an hour) or the
+              // model may be gone; start over rather than retrying it.
+              resumeHandleRef.current = null;
+            }
+          }
+
+          const candidates = [
+            baseModel,
+            ...LIVE_MODELS.filter((model) => model !== baseModel),
+          ];
+          for (const model of candidates) {
+            if (!startedRef.current || connGenRef.current !== gen) return;
+            try {
+              const session = await dial(apiKey, model, null, gen);
+              commit(session, model);
+              if (connGenRef.current !== gen) return;
+              return;
+            } catch (error) {
+              lastError = error;
+              const message = error instanceof Error ? error.message : String(error);
+              // A bad key or dead network fails every model the same way; show
+              // it directly instead of cycling through the fallback list.
+              if (FATAL_CONNECT_ERROR.test(message)) {
+                teardown('error', message);
+                return;
+              }
+              pushEvent(`model ${model} unavailable (${message}); trying next`);
+            }
+          }
+
+          if (!startedRef.current || connGenRef.current !== gen) return;
+          const detail =
+            lastError instanceof Error ? lastError.message : String(lastError ?? 'connection failed');
+          pushEvent(`reconnect attempt ${attempt} failed (${detail})`);
+          reconnectingRef.current = false;
+          // Next pass re-reads the attempt counter and either schedules another
+          // backoff or tears down once the budget is spent.
+          reconnectRef.current('retry');
+        })();
+      }, delay);
+    },
+    [dial, pushEvent, teardown],
+  );
+
+  useEffect(() => {
+    reconnectRef.current = reconnect;
+  }, [reconnect]);
+
   const stop = useCallback(() => {
-    startedRef.current = false;
+    teardown('idle', 'Stopped');
+  }, [teardown]);
+
+  /** Cuts off the current model turn and hands the mic back to the user. */
+  const stopSpeaking = useCallback(() => {
+    stopPlayback();
     micHeldRef.current = false;
     micAccRef.current = new Uint8Array(0);
-    sessionRef.current?.close();
-    sessionRef.current = null;
-    stopPlayback();
-    if (playCtxRef.current) {
-      void playCtxRef.current.close().catch(() => undefined);
-      playCtxRef.current = null;
-    }
-    stream.stop();
-    setStatus((prev) => (prev === 'error' ? prev : 'idle'));
-    setStatusNote((prev) => (prev.startsWith('Live') ? 'Stopped' : prev));
-  }, [stopPlayback, stream]);
+    pushEvent('model stopped by user');
+  }, [pushEvent, stopPlayback]);
 
   const start = useCallback(async (apiKey: string): Promise<string | null> => {
     if (startedRef.current) return 'A Live Talk session is already starting or active.';
+    if (IS_WEB) {
+      const message = 'Live Talk needs the Android or iOS app — open Eeshara on your phone to use voice.';
+      setStatus('error');
+      setStatusNote(message);
+      return message;
+    }
     setStatus('connecting');
     setStatusNote('Connecting to the Live API…');
     setLines([]);
@@ -340,6 +619,14 @@ export function useLiveSession(options: UseLiveSessionOptions) {
     micHeldRef.current = false;
     micAccRef.current = new Uint8Array(0);
     startedRef.current = true;
+    reconnectAttemptsRef.current = 0;
+    reconnectingRef.current = false;
+    resumeHandleRef.current = null;
+    if (reconnectTimerRef.current !== null) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    const gen = (connGenRef.current += 1);
 
     try {
       if (!apiKey.trim()) {
@@ -348,20 +635,33 @@ export function useLiveSession(options: UseLiveSessionOptions) {
       // The playback module is required lazily — deliberately NOT import():
       // Expo's async-require runtime evaluates dynamic-import graphs eagerly,
       // which crashed the whole route in Expo Go even through try/catch. An
-      // inline `require` stays lazy in Metro, so nothing touches the native
-      // module until Start is tapped, and the miss is catchable here.
-      let playbackCtor: (new () => AudioContext) | null = null;
+      // inline `require` stays lazy in Metro.
+      //
+      // react-native-audio-api throws while its module factory evaluates when
+      // the native AudioAPIModule is missing (Expo Go, or a dev build made
+      // before the package was added). Metro reports a module-factory throw as
+      // a fatal error before try/catch can see it, so check the native module
+      // registry first and never evaluate the package when it is absent.
+      let hasNativeAudioModule = false;
       try {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const mod = require('react-native-audio-api') as {
-          AudioContext?: new () => AudioContext;
-        };
-        playbackCtor = mod.AudioContext ?? null;
-      } catch (error) {
-        console.log(
-          '[live] react-native-audio-api unavailable:',
-          error instanceof Error ? error.message : error,
-        );
+        hasNativeAudioModule = Boolean(TurboModuleRegistry.get('AudioAPIModule'));
+      } catch {
+        hasNativeAudioModule = false;
+      }
+      let playbackCtor: (new () => AudioContext) | null = null;
+      if (hasNativeAudioModule) {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const mod = require('react-native-audio-api') as {
+            AudioContext?: new () => AudioContext;
+          };
+          playbackCtor = mod?.AudioContext ?? null;
+        } catch (error) {
+          console.log(
+            '[live] react-native-audio-api unavailable:',
+            error instanceof Error ? error.message : error,
+          );
+        }
       }
       if (!playbackCtor) {
         throw new Error(
@@ -379,83 +679,54 @@ export function useLiveSession(options: UseLiveSessionOptions) {
       playCtxRef.current = ctx;
       nextPlayTimeRef.current = 0;
 
-      const sessionOptions: LiveSessionOptions = {
-        apiKey: apiKey.trim(),
-        model: options.model ?? LIVE_MODELS[0],
-        voice: options.voice ?? null,
-        systemInstruction: options.systemInstruction ?? VOICE_SYSTEM_PROMPT,
-        onOpen: () => pushEvent('socket open'),
-        onEvent: handleServerEvent,
-        onClose: ({ code, reason }) => {
-          pushEvent(`socket closed (${code}${reason ? `: ${reason}` : ''})`);
-          if (startedRef.current) {
-            startedRef.current = false;
-            micHeldRef.current = false;
-            micAccRef.current = new Uint8Array(0);
-            stream.stop();
-            stopPlayback();
-            if (playCtxRef.current) {
-              void playCtxRef.current.close().catch(() => undefined);
-              playCtxRef.current = null;
-            }
-            sessionRef.current = null;
-            setStatus('idle');
-            setStatusNote(`Disconnected (${reason || `code ${code}`})`);
+      const trimmedKey = apiKey.trim();
+      apiKeyRef.current = trimmedKey;
+      const preferredModel = modelRef.current ?? LIVE_MODELS[0];
+      const candidates = [
+        preferredModel,
+        ...LIVE_MODELS.filter((model) => model !== preferredModel),
+      ];
+      let session: LiveSessionHandle | null = null;
+      let connectedModel: string | null = null;
+      let lastError: unknown = null;
+      for (const model of candidates) {
+        try {
+          const candidate = await dial(trimmedKey, model, null, gen);
+          if (!startedRef.current || connGenRef.current !== gen) {
+            candidate.close();
+            return null;
           }
-        },
-        onError: (message) => {
-          // Server-side errors can arrive after setupComplete. Tear down every
-          // resource and release the start guard so Retry can create a new socket.
-          startedRef.current = false;
-          micHeldRef.current = false;
-          micAccRef.current = new Uint8Array(0);
-          sessionRef.current?.close();
-          sessionRef.current = null;
-          stream.stop();
-          stopPlayback();
-          if (playCtxRef.current) {
-            void playCtxRef.current.close().catch(() => undefined);
-            playCtxRef.current = null;
-          }
-          setStatus('error');
-          setStatusNote(message);
-        },
-      };
-      let session: LiveSessionHandle;
-      try {
-        session = await connectLiveSession(sessionOptions);
-      } catch (primaryError) {
-        const message = primaryError instanceof Error ? primaryError.message : String(primaryError);
-        const fallbackModel = LIVE_MODELS.find((model) => model !== sessionOptions.model);
-        const modelUnavailable = /model.{0,40}(not found|unsupported|not supported|invalid)|unknown model|model.*404/i.test(message);
-        if (!fallbackModel || !modelUnavailable) throw primaryError;
-        pushEvent(`model ${sessionOptions.model} unavailable; trying ${fallbackModel}`);
-        session = await connectLiveSession({ ...sessionOptions, model: fallbackModel });
+          session = candidate;
+          connectedModel = model;
+          break;
+        } catch (error) {
+          lastError = error;
+          const message = error instanceof Error ? error.message : String(error);
+          if (!startedRef.current || connGenRef.current !== gen) return null;
+          if (FATAL_CONNECT_ERROR.test(message)) throw error;
+          pushEvent(`model ${model} unavailable (${message}); trying next`);
+        }
+      }
+      if (!session || !connectedModel) {
+        throw lastError ?? new Error('No Gemini Live model accepted the connection.');
       }
       sessionRef.current = session;
+      activeModelRef.current = connectedModel;
 
       await stream.start();
+      if (!startedRef.current || connGenRef.current !== gen) {
+        return null;
+      }
+      liveSinceRef.current = Date.now();
       setStatus('live');
       setStatusNote('Live — start talking (headphones avoid echo)');
       return null;
     } catch (error) {
-      startedRef.current = false;
-      micHeldRef.current = false;
-      micAccRef.current = new Uint8Array(0);
-      stopPlayback();
       const message = error instanceof Error ? error.message : String(error);
-      setStatus('error');
-      setStatusNote(message);
-      sessionRef.current?.close();
-      sessionRef.current = null;
-      if (playCtxRef.current) {
-        void playCtxRef.current.close().catch(() => undefined);
-        playCtxRef.current = null;
-      }
-      stream.stop();
+      teardown('error', message);
       return message;
     }
-  }, [handleServerEvent, options.model, options.systemInstruction, options.voice, pushEvent, stopPlayback, stream]);
+  }, [dial, pushEvent, stream, teardown]);
 
   const sendText = useCallback((text: string) => {
     const trimmed = text.trim();
@@ -466,24 +737,33 @@ export function useLiveSession(options: UseLiveSessionOptions) {
   }, [appendLine]);
 
   const toggleMute = useCallback(() => {
-    setMuted((prev) => {
-      const next = !prev;
-      if (next) {
-        micAccRef.current = new Uint8Array(0);
-        sessionRef.current?.sendAudioStreamEnd();
-        pushEvent('mic muted');
-      } else {
-        pushEvent('mic unmuted');
-      }
-      return next;
-    });
+    const next = !mutedRef.current;
+    mutedRef.current = next;
+    setMuted(next);
+    if (next) {
+      micAccRef.current = new Uint8Array(0);
+      sessionRef.current?.sendAudioStreamEnd();
+      pushEvent('mic muted');
+    } else {
+      pushEvent('mic unmuted');
+    }
   }, [pushEvent]);
 
-  // Leaving the screen tears everything down.
+  // Leaving the screen tears everything down and cancels any pending retry.
   useEffect(
     () => () => {
+      startedRef.current = false;
+      reconnectingRef.current = false;
+      connGenRef.current += 1;
+      if (reconnectTimerRef.current !== null) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      apiKeyRef.current = '';
       sessionRef.current?.close();
       sessionRef.current = null;
+      activeModelRef.current = null;
+      resumeHandleRef.current = null;
       playCtxRef.current?.close().catch(() => undefined);
       playCtxRef.current = null;
       stream.stop();
@@ -499,6 +779,7 @@ export function useLiveSession(options: UseLiveSessionOptions) {
     muted,
     start,
     stop,
+    stopSpeaking,
     sendText,
     toggleMute,
   };

@@ -1,3 +1,5 @@
+import { fetch as streamingFetch } from 'expo/fetch';
+
 import { searchImages, type ImageSearchOutcome } from '@/api/image-search';
 import { getLyrics, LYRICS_SOURCE_LABELS, type LyricsPayload } from '@/api/lyrics';
 import { getMovieSongs, type MovieSongsResult } from '@/api/movie-songs';
@@ -50,9 +52,6 @@ export class NoApiKeysError extends Error {
 // whole turn when the next model or key can answer instead. Long replies from
 // the fast free models still finish well inside this window.
 const REQUEST_TIMEOUT_MS = 20_000;
-// NVIDIA's 30B model can take longer to warm up, but a stalled call should
-// still free the turn so the user can retry.
-const NVIDIA_TIMEOUT_MS = 30_000;
 const MAX_SEARCH_LIST_CHARS = 1200;
 const MAX_SEARCH_PAGE_CHARS = 15_000;
 const MAX_OPEN_PAGE_CHARS = 25_000;
@@ -87,7 +86,8 @@ const TOOL_RULES =
   'not need. Choose the tool that exactly matches the request and pass accurate ' +
   'arguments. For pictures, photos, images, posters or diagrams, call ' +
   '`search_images` first; never use web_search to hunt for image URLs and never ' +
-  'invent a URL or credit.';
+  'invent a URL or credit. Use `calculate` for arithmetic, `create_file` when the user ' +
+  'asks to save or export a file, and `set_reminder` when they ask for a reminder.';
 
 /**
  * The subset of Markdown the chat renderer styles, plus the shapes worth using
@@ -224,7 +224,6 @@ const MONTHS = [
 ];
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const NVIDIA_BASE = 'https://integrate.api.nvidia.com/v1/chat/completions';
 const FREEAI_BASE = 'https://www.freeai.com/api/v1/chat/completions';
 // FreeAI routes choose an upstream model per request and often emit reasoning
 // tokens first; replies can take 15-40 s even when the final text is short.
@@ -828,6 +827,50 @@ function buildToolSpecs(): ToolSpec[] {
         required: ['action'],
       },
     },
+    {
+      name: 'calculate',
+      description:
+        'Evaluate a mathematical expression safely. Supports + - * / ^ % parentheses, ' +
+        'sqrt, sin, cos, tan, log, ln, abs, round, floor, ceil, min, max, pi and e. ' +
+        'Use for any arithmetic instead of guessing.',
+      parameters: {
+        type: 'object',
+        properties: {
+          expression: { type: 'string', description: 'The math expression, e.g. "(12 + 8) * 3 / 4".' },
+        },
+        required: ['expression'],
+      },
+    },
+    {
+      name: 'create_file',
+      description:
+        'Create a downloadable text file (txt, md, csv or json) from content and return it ' +
+        'as a shareable card in the chat. Use when the user asks to save, export or download text, ' +
+        'tables or data as a file.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'File name without extension, e.g. "study-notes".' },
+          format: { type: 'string', enum: ['txt', 'md', 'csv', 'json'], description: 'File format.' },
+          content: { type: 'string', description: 'Full file contents.' },
+        },
+        required: ['name', 'format', 'content'],
+      },
+    },
+    {
+      name: 'set_reminder',
+      description:
+        'Schedule a local device reminder notification. Use when the user asks to be reminded ' +
+        'of something at a specific time. Pass an ISO 8601 date-time for `at` in the near future.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Short reminder text.' },
+          at: { type: 'string', description: 'ISO 8601 date-time when the reminder should fire.' },
+        },
+        required: ['title', 'at'],
+      },
+    },
   ];
 }
 
@@ -857,6 +900,9 @@ const TOOL_ORDER = [
   'get_session_history',
   'update_library',
   'set_sleep_timer',
+  'calculate',
+  'create_file',
+  'set_reminder',
   'web_search',
   'open_page',
   'search_images',
@@ -900,7 +946,7 @@ function buildGeminiTools() {
   ];
 }
 
-/** OpenAI-compatible wire format used by NVIDIA NIM and FreeAI. */
+/** OpenAI-compatible wire format used by FreeAI. */
 function buildOpenAiTools() {
   return orderedToolSpecs().map((spec) => ({
     type: 'function',
@@ -934,7 +980,96 @@ type ProviderRequest = {
   maxOutputTokens?: number;
   /** Overrides the provider's default temperature (used by the summarizer). */
   temperature?: number;
+  /** Answer text is delivered incrementally through this callback. */
+  stream?: boolean;
+  onTextDelta?: (delta: string) => void;
 };
+
+/** Streaming is unavailable for this request; retry the normal non-stream call. */
+class StreamFallbackError extends Error {
+  constructor(message = 'streaming unavailable') {
+    super(message);
+    this.name = 'StreamFallbackError';
+  }
+}
+
+/** Raised when a provider fails after text has already been shown; never fall back. */
+class PartialStreamError extends Error {
+  readonly partial = true;
+  constructor(message: string) {
+    super(message);
+    this.name = 'PartialStreamError';
+  }
+}
+
+/**
+ * POSTs a JSON body and parses a text/event-stream response. `onData` receives
+ * each parsed `data:` JSON object. Returns the HTTP result for non-2xx errors so
+ * adapters can reuse `providerFailure`. Throws StreamFallbackError when the
+ * runtime cannot expose a response stream.
+ */
+async function postSse(
+  url: string,
+  init: RequestInit,
+  onData: (data: unknown) => void,
+  externalSignal?: AbortSignal,
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<JsonResponse> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (externalSignal?.aborted) controller.abort();
+  else externalSignal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await streamingFetch(url, { ...init, signal: controller.signal });
+    if (!response.ok) {
+      const raw = await response.text();
+      let data: unknown = null;
+      if (raw) {
+        try {
+          data = JSON.parse(raw);
+        } catch {
+          data = raw;
+        }
+      }
+      return { ok: false, status: response.status, data };
+    }
+    const body = response.body;
+    if (!body) throw new StreamFallbackError();
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    const consumeLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) return;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+      try {
+        onData(JSON.parse(payload));
+      } catch {
+        // Ignore keep-alive or malformed partial frames; the next data line
+        // still carries the rest of the answer.
+      }
+    };
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline = buffer.indexOf('\n');
+      while (newline >= 0) {
+        consumeLine(buffer.slice(0, newline));
+        buffer = buffer.slice(newline + 1);
+        newline = buffer.indexOf('\n');
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) consumeLine(buffer);
+    return { ok: true, status: response.status, data: null };
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', abort);
+  }
+}
 
 type JsonResponse = {
   ok: boolean;
@@ -1023,8 +1158,6 @@ function providerFailure(name: string, result: JsonResponse): string {
 /** Human label used in rotation toasts and ring errors. */
 function providerLabel(id: ProviderId): string {
   switch (id) {
-    case 'nvidia':
-      return 'NVIDIA';
     case 'freeai':
       return 'FreeAI';
     case 'tavily':
@@ -1094,6 +1227,27 @@ function ringFailure(
   return `${name}: ${subject} failed. Check ☰ → API keys or ${alternative}.`;
 }
 
+/** Visible (non-thinking) text from one Gemini response or stream chunk. */
+function readGeminiText(data: unknown): string {
+  if (!data || typeof data !== 'object') return '';
+  const candidates = (data as { candidates?: unknown }).candidates;
+  if (!Array.isArray(candidates) || candidates.length === 0) return '';
+  const first = candidates[0];
+  if (!first || typeof first !== 'object') return '';
+  const content = (first as { content?: unknown }).content;
+  if (!content || typeof content !== 'object') return '';
+  const parts = (content as { parts?: unknown }).parts;
+  if (!Array.isArray(parts)) return '';
+  let text = '';
+  for (const part of parts) {
+    if (!part || typeof part !== 'object') continue;
+    const record = part as Record<string, unknown>;
+    if (record.thought === true) continue;
+    if (typeof record.text === 'string') text += record.text;
+  }
+  return text;
+}
+
 function readGeminiMessage(data: unknown): CompletionMessage | null {
   if (!data || typeof data !== 'object') return null;
   const candidates = (data as { candidates?: unknown }).candidates;
@@ -1131,7 +1285,7 @@ function readGeminiMessage(data: unknown): CompletionMessage | null {
   return { text: trimmed || null, toolCalls };
 }
 
-/** OpenAI-style message parsing for NVIDIA NIM and FreeAI. */
+/** OpenAI-style message parsing for FreeAI. */
 function readOpenAiText(content: unknown): string {
   if (typeof content === 'string') return content.trim();
   if (!Array.isArray(content)) return '';
@@ -1621,6 +1775,135 @@ function readSleepTimerAction(call: ToolCall): ChatSleepTimerAction | null {
     parsed.minutes = args.minutes;
   }
   return parsed;
+}
+
+function readCalcExpression(call: ToolCall): string | null {
+  const args = parseToolArguments(call.arguments);
+  if (typeof args.expression !== 'string') return null;
+  const expression = args.expression.trim().slice(0, 500);
+  return expression.length > 0 ? expression : null;
+}
+
+function readCreateFileArgs(
+  call: ToolCall,
+): { name: string; format: 'txt' | 'md' | 'csv' | 'json'; content: string } | null {
+  const args = parseToolArguments(call.arguments);
+  if (typeof args.content !== 'string') return null;
+  const rawFormat = typeof args.format === 'string' ? args.format.trim().toLowerCase() : '';
+  const format = (['txt', 'md', 'csv', 'json'].includes(rawFormat) ? rawFormat : 'txt') as
+    | 'txt'
+    | 'md'
+    | 'csv'
+    | 'json';
+  const rawName = typeof args.name === 'string' ? args.name.trim() : 'file';
+  const name = rawName
+    .replace(/\.[a-z0-9]{1,5}$/i, '')
+    .replace(/[^a-zA-Z0-9._ -]/g, '')
+    .trim()
+    .slice(0, 60) || 'file';
+  return { name, format, content: args.content.slice(0, 200_000) };
+}
+
+function readReminderArgs(call: ToolCall): { title: string; at: number } | null {
+  const args = parseToolArguments(call.arguments);
+  const title = typeof args.title === 'string' ? args.title.trim().slice(0, 200) : '';
+  const rawAt = typeof args.at === 'string' || typeof args.at === 'number' ? args.at : null;
+  if (!title || rawAt === null) return null;
+  const at = new Date(rawAt).getTime();
+  if (!Number.isFinite(at)) return null;
+  return { title, at };
+}
+
+/** Safe arithmetic evaluator: recursive descent, no eval / Function. */
+export function evaluateExpression(expression: string): number {
+  const tokens = expression.match(/\d+(?:\.\d+)?|\.\d+|[a-zA-Z]+|[()+\-*/^%,]/g) ?? [];
+  let index = 0;
+  const peek = () => tokens[index];
+  const consume = () => tokens[index++];
+  const functions: Record<string, (value: number) => number> = {
+    sqrt: Math.sqrt,
+    sin: Math.sin,
+    cos: Math.cos,
+    tan: Math.tan,
+    log: Math.log10,
+    ln: Math.log,
+    abs: Math.abs,
+    round: Math.round,
+    floor: Math.floor,
+    ceil: Math.ceil,
+  };
+  const parseExpression = (): number => {
+    let value = parseTerm();
+    while (peek() === '+' || peek() === '-') {
+      const op = consume();
+      const right = parseTerm();
+      value = op === '+' ? value + right : value - right;
+    }
+    return value;
+  };
+  const parseTerm = (): number => {
+    let value = parseUnary();
+    while (peek() === '*' || peek() === '/' || peek() === '%') {
+      const op = consume();
+      const right = parseUnary();
+      if ((op === '/' || op === '%') && right === 0) throw new Error('Division by zero');
+      value = op === '*' ? value * right : op === '/' ? value / right : value % right;
+    }
+    return value;
+  };
+  const parseUnary = (): number => {
+    if (peek() === '-') {
+      consume();
+      return -parseUnary();
+    }
+    if (peek() === '+') {
+      consume();
+      return parseUnary();
+    }
+    return parsePower();
+  };
+  const parsePower = (): number => {
+    const base = parsePrimary();
+    if (peek() === '^') {
+      consume();
+      return base ** parseUnary();
+    }
+    return base;
+  };
+  const parsePrimary = (): number => {
+    const token = consume();
+    if (token === undefined) throw new Error('Incomplete expression');
+    if (token === '(') {
+      const value = parseExpression();
+      if (consume() !== ')') throw new Error('Missing closing parenthesis');
+      return value;
+    }
+    if (/^(?:\d|\.\d)/.test(token)) return Number(token);
+    const lower = token.toLowerCase();
+    if (lower === 'pi') return Math.PI;
+    if (lower === 'e') return Math.E;
+    const fn = functions[lower];
+    if (fn) {
+      if (consume() !== '(') throw new Error(`Expected ( after ${lower}`);
+      const arg = parseExpression();
+      if (consume() !== ')') throw new Error('Missing closing parenthesis');
+      return fn(arg);
+    }
+    if (lower === 'min' || lower === 'max') {
+      if (consume() !== '(') throw new Error(`Expected ( after ${lower}`);
+      const a = parseExpression();
+      if (consume() !== ',') throw new Error('Expected , in min/max');
+      const b = parseExpression();
+      if (consume() !== ')') throw new Error('Missing closing parenthesis');
+      return lower === 'min' ? Math.min(a, b) : Math.max(a, b);
+    }
+    throw new Error(`Unknown token “${token}”`);
+  };
+  if (tokens.length === 0) throw new Error('Empty expression');
+  const result = parseExpression();
+  if (index < tokens.length) throw new Error(`Unexpected token “${tokens[index]}”`);
+  if (!Number.isFinite(result)) throw new Error('Result is not a finite number');
+  return result;
 }
 
 function hostLabel(url: string): string {
@@ -2339,6 +2622,45 @@ async function askGemini(
     };
   }
 
+  if (request.stream && request.onTextDelta) {
+    let streamedText = '';
+    const toolCalls: ToolCall[] = [];
+    try {
+      const result = await postSse(
+        `${GEMINI_BASE}/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        (chunk) => {
+          const delta = readGeminiText(chunk);
+          if (delta) {
+            streamedText += delta;
+            request.onTextDelta?.(delta);
+          }
+          const parsed = readGeminiMessage(chunk);
+          if (parsed) toolCalls.push(...parsed.toolCalls);
+        },
+        request.signal,
+      );
+      if (!result.ok) {
+        throw new ProviderHttpError(providerFailure(label, result), result.status);
+      }
+      const text = streamedText.trim();
+      if (!text && toolCalls.length === 0) throw new Error(`${label}: empty reply`);
+      return { text: text || null, toolCalls };
+    } catch (error) {
+      if (error instanceof StreamFallbackError) {
+        // Fall through to the non-streaming request below.
+      } else if (streamedText) {
+        throw new PartialStreamError(error instanceof Error ? error.message : String(error));
+      } else {
+        throw error;
+      }
+    }
+  }
+
   const result = await postJson(
     `${GEMINI_BASE}/${model}:generateContent?key=${encodeURIComponent(key)}`,
     {
@@ -2356,60 +2678,6 @@ async function askGemini(
   return message;
 }
 
-async function askNvidia(
-  key: string,
-  request: ProviderRequest,
-  model: string,
-  label: string,
-): Promise<CompletionMessage> {
-  // The tool loop appends every tool result as a normal user message, so the
-  // conversation maps straight onto OpenAI's roles. The caller filters file
-  // attachments out before this adapter runs.
-  const messages = (request.messages as ChatTurn[]).map((turn) => ({
-    role: turn.role,
-    content: turn.content,
-  }));
-  const body: Record<string, unknown> = {
-    model,
-    messages,
-    temperature: request.temperature ?? 0.6,
-    max_tokens: request.maxOutputTokens ?? 4096,
-    stream: false,
-  };
-  if (request.tools) {
-    body.tools = buildOpenAiTools();
-    // Omitting tool_choice leaves OpenAI's default auto; only a forced first
-    // round needs an explicit function choice.
-    if (request.forcedTool) {
-      body.tool_choice = {
-        type: 'function',
-        function: { name: request.forcedTool },
-      };
-    }
-  }
-
-  const result = await postJson(
-    NVIDIA_BASE,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Authorization: `Bearer ${key}`,
-      },
-      body: JSON.stringify(body),
-    },
-    request.signal,
-    NVIDIA_TIMEOUT_MS,
-  );
-  if (!result.ok) {
-    throw new ProviderHttpError(providerFailure(label, result), result.status);
-  }
-  const message = readOpenAiMessage(result.data);
-  if (!message) throw new Error(`${label}: empty reply`);
-  return message;
-}
-
 async function askFreeAi(
   key: string,
   request: ProviderRequest,
@@ -2417,8 +2685,8 @@ async function askFreeAi(
   label: string,
   timeoutMs = FREEAI_TIMEOUT_MS,
 ): Promise<CompletionMessage> {
-  // Same OpenAI-compatible mapping as NVIDIA: the tool loop keeps tool results
-  // as normal user messages, so the conversation maps straight onto roles.
+  // The tool loop keeps tool results as normal user messages, so the
+  // conversation maps straight onto OpenAI's roles.
   const messages = (request.messages as ChatTurn[]).map((turn) => ({
     role: turn.role,
     content: turn.content,
@@ -2428,7 +2696,7 @@ async function askFreeAi(
     messages,
     temperature: request.temperature ?? 0.6,
     // FreeAI routes spend part of the output budget on reasoning tokens, so
-    // keep a larger default than the NVIDIA adapter's 4096.
+    // keep a generous default.
     max_tokens: request.maxOutputTokens ?? 8192,
     stream: false,
   };
@@ -2439,6 +2707,83 @@ async function askFreeAi(
     body.tool_choice = request.forcedTool
       ? { type: 'function', function: { name: request.forcedTool } }
       : 'auto';
+  }
+
+  if (request.stream && request.onTextDelta) {
+    let streamedText = '';
+    const toolCallParts = new Map<number, { id: string; name: string; arguments: string }>();
+    try {
+      const result = await postSse(
+        FREEAI_BASE,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+            Authorization: `Bearer ${key}`,
+          },
+          body: JSON.stringify({ ...body, stream: true }),
+        },
+        (chunk) => {
+          if (!chunk || typeof chunk !== 'object') return;
+          const choices = (chunk as { choices?: unknown }).choices;
+          if (!Array.isArray(choices) || choices.length === 0) return;
+          const first = choices[0];
+          if (!first || typeof first !== 'object') return;
+          const delta = (first as { delta?: unknown }).delta;
+          if (!delta || typeof delta !== 'object') return;
+          const record = delta as Record<string, unknown>;
+          const content =
+            typeof record.content === 'string'
+              ? record.content
+              : readOpenAiText(record.content);
+          if (content) {
+            streamedText += content;
+            request.onTextDelta?.(content);
+          }
+          if (Array.isArray(record.tool_calls)) {
+            for (const raw of record.tool_calls) {
+              if (!raw || typeof raw !== 'object') continue;
+              const call = raw as Record<string, unknown>;
+              const index = typeof call.index === 'number' ? call.index : 0;
+              const entry = toolCallParts.get(index) ?? { id: '', name: '', arguments: '' };
+              if (typeof call.id === 'string' && call.id) entry.id = call.id;
+              const fn = call.function;
+              if (fn && typeof fn === 'object') {
+                const fnRecord = fn as Record<string, unknown>;
+                if (typeof fnRecord.name === 'string') entry.name += fnRecord.name;
+                if (typeof fnRecord.arguments === 'string') entry.arguments += fnRecord.arguments;
+              }
+              toolCallParts.set(index, entry);
+            }
+          }
+        },
+        request.signal,
+        timeoutMs,
+      );
+      if (!result.ok) {
+        throw new ProviderHttpError(providerFailure(label, result), result.status);
+      }
+      const toolCalls: ToolCall[] = [...toolCallParts.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .filter(([, entry]) => entry.name)
+        .map(([index, entry]) => ({
+          id: entry.id || `call_${index}`,
+          name: entry.name,
+          arguments: entry.arguments || '{}',
+        }));
+      const text = streamedText.trim();
+      if (!text && toolCalls.length === 0) throw new Error(`${label}: empty reply`);
+      return { text: text || null, toolCalls };
+    } catch (error) {
+      if (error instanceof StreamFallbackError) {
+        // Fall through to the non-streaming request below.
+      } else if (streamedText) {
+        throw new PartialStreamError(error instanceof Error ? error.message : String(error));
+      } else {
+        throw error;
+      }
+    }
   }
 
   const result = await postJson(
@@ -2544,31 +2889,10 @@ const FREEAI_ATTEMPTS: readonly Attempt[] = CHAT_MODELS.flatMap(
   },
 );
 
-/** NVIDIA is a manual pick: text only, with the same tool loop. */
-const NVIDIA_ATTEMPTS: readonly Attempt[] = CHAT_MODELS.flatMap(
-  (option): Attempt[] => {
-    const apiModel = option.apiModel;
-    if (option.provider !== 'nvidia' || !apiModel) return [];
-    return [
-      {
-        id: 'nvidia',
-        model: option.id,
-        name: option.label,
-        supportsTools: true,
-        supportsAttachments: false,
-        maxToolRounds: 7,
-        call: (key, request) =>
-          askNvidia(key, request, apiModel, option.label),
-      },
-    ];
-  },
-);
-
 /** All selectable models mapped to their execution attempts. */
 const ALL_ATTEMPTS: readonly Attempt[] = [
   ...GEMINI_ATTEMPTS,
   ...FREEAI_ATTEMPTS,
-  ...NVIDIA_ATTEMPTS,
 ];
 
 /**
@@ -3071,6 +3395,18 @@ export type ChatRequestOptions = {
   }) => void;
   /** Reports each provider/key attempt without exposing credentials. */
   onProviderAttempt?: (info: { provider: string; model: string }) => void;
+  /** Receives answer text as it streams in. Falls back to a single final reply. */
+  onTextDelta?: (delta: string) => void;
+  /** Asks the screen whether a side-effecting tool may run this once. */
+  requestToolPermission?: (info: { name: string; label: string }) => Promise<boolean>;
+  /** Writes a file to device storage and returns its shareable handle. */
+  createFile?: (file: {
+    name: string;
+    format: 'txt' | 'md' | 'csv' | 'json';
+    content: string;
+  }) => Promise<ChatReplyFile | null>;
+  /** Schedules a local notification. */
+  setReminder?: (reminder: { title: string; at: number }) => Promise<ChatReplyReminder | null>;
   /** Optional conversation checkpoint injected as trusted app context. */
   conversationSummary?: string;
   /** User-controlled memory notes injected as trusted app context. */
@@ -3292,6 +3628,19 @@ export type ChatReplyImage = {
   caption?: string;
 };
 
+export type ChatReplyFile = {
+  name: string;
+  uri: string;
+  mimeType: string;
+  size: number;
+};
+
+export type ChatReplyReminder = {
+  id: string;
+  title: string;
+  at: number;
+};
+
 export type ChatReply = {
   text: string;
   /** The model that actually produced this reply. */
@@ -3304,6 +3653,10 @@ export type ChatReply = {
   sources?: ChatSource[];
   /** Pictures the reply showed inline, rendered under the text. */
   images?: ChatReplyImage[];
+  /** Files created by create_file during this turn. */
+  files?: ChatReplyFile[];
+  /** Reminders scheduled by set_reminder during this turn. */
+  reminders?: ChatReplyReminder[];
 };
 
 /**
@@ -3414,6 +3767,8 @@ export async function requestChatReply(
   // Pictures the reply shows inline — stored out-of-band because tool results
   // travel as user-role text, and an image URL is not prose.
   const images: ChatReplyImage[] = [];
+  const createdFiles: ChatReplyFile[] = [];
+  const reminders: ChatReplyReminder[] = [];
   const noteTool = (name: string, label: string, ok: boolean) => {
     toolTrace.push({ name, label: truncate(label, 160), ok });
   };
@@ -3437,6 +3792,8 @@ export async function requestChatReply(
     ...(toolTrace.length > 0 ? { tools: [...toolTrace] } : {}),
     ...(sources.length > 0 ? { sources: [...sources] } : {}),
     ...(images.length > 0 ? { images: [...images] } : {}),
+    ...(createdFiles.length > 0 ? { files: [...createdFiles] } : {}),
+    ...(reminders.length > 0 ? { reminders: [...reminders] } : {}),
   });
   // One request never restarts the same link — a provider that already played
   // it and then failed must not make the fallback model start it over.
@@ -3565,6 +3922,8 @@ export async function requestChatReply(
               signal: options.signal,
               maxOutputTokens: options.maxOutputTokens,
               temperature: options.temperature,
+              stream: Boolean(options.onTextDelta) && !options.disableTools,
+              onTextDelta: options.onTextDelta,
             }),
           );
         } catch (error) {
@@ -3646,7 +4005,10 @@ export async function requestChatReply(
               item.name === 'merge_playlists' ||
               item.name === 'rename_chat' ||
               item.name === 'update_library' ||
-              item.name === 'set_sleep_timer',
+              item.name === 'set_sleep_timer' ||
+              item.name === 'calculate' ||
+              item.name === 'create_file' ||
+              item.name === 'set_reminder',
           ) ?? message.toolCalls[0];
         const webSearchCalls =
           call.name === 'web_search'
@@ -3706,6 +4068,9 @@ export async function requestChatReply(
         const sessionPage = call.name === 'get_session_history' ? readSessionPage(call) : null;
         const sleepAction =
           call.name === 'set_sleep_timer' ? readSleepTimerAction(call) : null;
+        const calcExpression = call.name === 'calculate' ? readCalcExpression(call) : null;
+        const createFileArgs = call.name === 'create_file' ? readCreateFileArgs(call) : null;
+        const reminderArgs = call.name === 'set_reminder' ? readReminderArgs(call) : null;
         const runnable =
           webSearchBatch.length > 0 ||
           catalogQuery.length > 0 ||
@@ -3730,7 +4095,10 @@ export async function requestChatReply(
           sessionSearch !== null ||
           sessionGrep !== null ||
           sessionPage !== null ||
-          sleepAction !== null;
+          sleepAction !== null ||
+          calcExpression !== null ||
+          createFileArgs !== null ||
+          reminderArgs !== null;
 
         if (toolRounds >= attempt.maxToolRounds || !runnable) {
           // Out of tool budget — ask for a direct answer with tools removed.
@@ -4023,6 +4391,109 @@ export async function requestChatReply(
             noteTool('set_sleep_timer', 'Sleep timer change failed', false);
           } finally {
             options.onToolStatus?.(null);
+          }
+        } else if (calcExpression !== null) {
+          try {
+            const allowed = options.requestToolPermission
+              ? await options.requestToolPermission({
+                  name: 'calculate',
+                  label: 'Calculate an expression',
+                })
+              : true;
+            if (!allowed) {
+              conversation.push({
+                role: 'user',
+                content: '[Tool result — calculate] The user declined this tool.',
+              });
+              noteTool('calculate', 'Calculation declined', false);
+            } else {
+              const value = evaluateExpression(calcExpression);
+              const formatted = String(value);
+              conversation.push({
+                role: 'user',
+                content: `[Tool result — calculate] ${calcExpression} = ${formatted}`,
+              });
+              noteTool('calculate', `${truncate(calcExpression, 60)} = ${formatted}`, true);
+            }
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : 'Unknown error.';
+            conversation.push({
+              role: 'user',
+              content: `[Tool result — calculate] Could not evaluate: ${truncate(detail, 160)}. Use a simpler numeric expression.`,
+            });
+            noteTool('calculate', 'Calculation failed', false);
+          }
+        } else if (createFileArgs) {
+          try {
+            const allowed = options.requestToolPermission
+              ? await options.requestToolPermission({
+                  name: 'create_file',
+                  label: `Create ${createFileArgs.name}.${createFileArgs.format}`,
+                })
+              : true;
+            if (!allowed) {
+              conversation.push({
+                role: 'user',
+                content: '[Tool result — create_file] The user declined this tool.',
+              });
+              noteTool('create_file', 'File creation declined', false);
+            } else {
+              const file = await options.createFile?.(createFileArgs);
+              if (!file) throw new Error('File creation is not available on this screen.');
+              createdFiles.push(file);
+              conversation.push({
+                role: 'user',
+                content: `[Tool result — create_file] Created ${file.name} (${file.mimeType}, ${file.size} bytes). It is shown to the user as a shareable file card.`,
+              });
+              noteTool('create_file', `Created ${file.name}`, true);
+            }
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : 'Unknown error.';
+            conversation.push({
+              role: 'user',
+              content: `[Tool result — create_file] Could not create the file: ${truncate(detail, 160)}. Tell the user briefly.`,
+            });
+            noteTool('create_file', 'File creation failed', false);
+          }
+        } else if (reminderArgs) {
+          try {
+            if (reminderArgs.at <= Date.now()) {
+              conversation.push({
+                role: 'user',
+                content: '[Tool result — set_reminder] That time is already in the past. Ask the user for a future time.',
+              });
+              noteTool('set_reminder', 'Reminder time was in the past', false);
+            } else {
+              const allowed = options.requestToolPermission
+                ? await options.requestToolPermission({
+                    name: 'set_reminder',
+                    label: `Set a reminder: ${truncate(reminderArgs.title, 80)}`,
+                  })
+                : true;
+              if (!allowed) {
+                conversation.push({
+                  role: 'user',
+                  content: '[Tool result — set_reminder] The user declined this tool.',
+                });
+                noteTool('set_reminder', 'Reminder declined', false);
+              } else {
+                const reminder = await options.setReminder?.(reminderArgs);
+                if (!reminder) throw new Error('Reminders are not available on this device.');
+                reminders.push(reminder);
+                conversation.push({
+                  role: 'user',
+                  content: `[Tool result — set_reminder] Scheduled “${reminder.title}” for ${new Date(reminder.at).toISOString()}.`,
+                });
+                noteTool('set_reminder', `Reminder set: ${truncate(reminder.title, 80)}`, true);
+              }
+            }
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : 'Unknown error.';
+            conversation.push({
+              role: 'user',
+              content: `[Tool result — set_reminder] Could not set the reminder: ${truncate(detail, 160)}. Tell the user briefly.`,
+            });
+            noteTool('set_reminder', 'Reminder failed', false);
           }
         } else if (movieQuery) {
           options.onToolStatus?.({ kind: 'movie', query: movieQuery });
@@ -4456,6 +4927,9 @@ export async function requestChatReply(
 
       throw new Error(`${attempt.name}: too many tool rounds`);
     } catch (error) {
+      // Text was already shown to the user; switching providers would append a
+      // second answer to the same bubble. Surface the failure instead.
+      if (error instanceof PartialStreamError) throw error;
       if (attempt.ringSlot != null) {
         const state = ringStates.get(attempt.model);
         if (state) {
