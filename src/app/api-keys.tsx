@@ -91,7 +91,7 @@ const PROVIDER_SUMMARIES: Record<ProviderId, string> = {
   gemini:
     'Fast free replies with music + web tools. Create a key in Google AI Studio → API Keys; it starts with AIza.',
   freeai:
-    'Free OpenAI-compatible chat, coding and reasoning routes with tool calling. Create an API token at freeai.com → Settings → API; no per-minute or daily request limit.',
+    'Free OpenAI-compatible fast and reasoning models with tool calling. Create an API token at freeai.com → Settings → API; no per-minute or daily request limit.',
   tavily:
     'Real-time web search and answer generation built for AI agents. Free 1,000 requests/month at app.tavily.com; key starts with tvly-.',
 };

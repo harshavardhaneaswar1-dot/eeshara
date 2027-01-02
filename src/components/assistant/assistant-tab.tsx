@@ -1584,8 +1584,8 @@ export function AssistantTab() {
   // provider chain, tools and error handling.
   //
   // Chat runs on the saved provider keys: Gemini Auto walks 3.5 → 3.1
-  // Flash-Lite with FreeAI Chat as fallback, and the header picker can pin a
-  // FreeAI text-only route instead.
+  // Flash-Lite with Free (fast) as fallback, and the header picker can pin a
+  // FreeAI text-only model instead.
   // Failures land as a bot line so the log never hangs on a dead request.
   const runChatRequest = async (
     nextMessages: ChatMessage[],

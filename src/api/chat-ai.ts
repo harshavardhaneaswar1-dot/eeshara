@@ -2880,7 +2880,7 @@ const FREEAI_ATTEMPTS: readonly Attempt[] = CHAT_MODELS.flatMap(
             request,
             apiModel,
             option.label,
-            apiModel === 'auto/reasoning:free'
+            option.id === FREEAI_MODEL_IDS.nemotron
               ? FREEAI_REASONING_TIMEOUT_MS
               : FREEAI_TIMEOUT_MS,
           ),
@@ -2896,7 +2896,7 @@ const ALL_ATTEMPTS: readonly Attempt[] = [
 ];
 
 /**
- * Auto runs both 500-RPD free Gemini models in order, then FreeAI Chat as the
+ * Auto runs both 500-RPD free Gemini models in order, then FreeAI Beam as the
  * last fallback when a FreeAI token is saved. The ring expansion below turns
  * each model into one attempt per saved key. The slice keeps Auto usable if
  * the entries are ever renamed.
@@ -2904,7 +2904,7 @@ const ALL_ATTEMPTS: readonly Attempt[] = [
 const AUTO_MODELS: readonly ChatModelId[] = [
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
-  FREEAI_MODEL_IDS.chat,
+  FREEAI_MODEL_IDS.beam,
 ];
 const AUTO_ATTEMPTS = AUTO_MODELS.flatMap((id) =>
   ALL_ATTEMPTS.filter((attempt) => attempt.model === id),
