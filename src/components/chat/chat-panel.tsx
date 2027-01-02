@@ -72,6 +72,8 @@ type ChatPanelProps = {
   /** Gemini Live talk button. */
   onLivePress?: () => void;
   onCopyMessage?: (text: string) => void | boolean | Promise<void | boolean>;
+  onShareMessage?: (message: ChatPanelMessage) => void;
+  onReadAloud?: (message: ChatPanelMessage) => void;
   onRetryLast?: () => void;
   /** Called once a fresh reply has finished revealing, so callers can clear its flag. */
   onReplyRevealDone?: () => void;
@@ -109,6 +111,8 @@ function BubbleImpl({
   isLast,
   canRetryLast,
   onCopyMessage,
+  onShareMessage,
+  onReadAloud,
   onRetryLast,
   reveal = false,
   onRevealDone,
@@ -127,6 +131,8 @@ function BubbleImpl({
 }) {
   const reduceMotion = useReducedMotion();
   const [copied, setCopied] = useState(false);
+  const [feedback, setFeedback] = useState<'up' | 'down' | null>(null);
+  const [showSources, setShowSources] = useState(false);
   // Remembers that this bubble once started revealing, so its action pills
   // fade in after the typing finishes rather than popping in.
   const [startedReveal] = useState(() => Boolean(reveal) && !reduceMotion);
@@ -162,9 +168,7 @@ function BubbleImpl({
   const userFiles = (message.attachments ?? []).filter(
     (f) => !(f.mimeType ?? '').startsWith('image/'),
   );
-  const showActions =
-    Boolean(message.text) &&
-    Boolean(onCopyMessage || (isLast && canRetryLast && onRetryLast));
+  const showActions = Boolean(message.text) && !isUser;
   const showRetry = Boolean(message.text && isLast && canRetryLast && onRetryLast);
 
   const handleCopy = () => {
@@ -240,7 +244,7 @@ function BubbleImpl({
               reveal={isRevealing}
               onRevealDone={finishReveal}
             />
-            {!isRevealing && (message.sources?.length ?? 0) > 0 ? (
+            {!isRevealing && showSources && (message.sources?.length ?? 0) > 0 ? (
               <View style={styles.sourceList}>
                 <Text style={styles.sourceListLabel}>SOURCES</Text>
                 {message.sources?.map((source, index) => {
@@ -288,44 +292,13 @@ function BubbleImpl({
                   startedReveal && !reduceMotion ? FadeIn.duration(220) : undefined
                 }
                 style={styles.msgActions}>
-                {onCopyMessage ? (
-                  <PressableScale
-                    onPress={handleCopy}
-                    haptic={false}
-                    hitSlop={6}
-                    style={[styles.msgActionBtn, copied && styles.msgActionBtnDone]}
-                    accessibilityRole="button"
-                    accessibilityLabel={copied ? 'Copied' : 'Copy message'}>
-                    <SymbolView
-                      name={
-                        copied
-                          ? { ios: 'checkmark', android: 'check', web: 'check' }
-                          : { ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' }
-                      }
-                      size={14}
-                      tintColor={copied ? tc.accent : tc.textSecondary}
-                    />
-                    <Text style={[styles.msgActionText, copied && styles.msgActionTextDone]}>
-                      {copied ? 'Copied' : 'Copy'}
-                    </Text>
-                  </PressableScale>
-                ) : null}
-                {showRetry && onRetryLast ? (
-                  <PressableScale
-                    onPress={onRetryLast}
-                    haptic={false}
-                    hitSlop={6}
-                    style={styles.msgActionBtn}
-                    accessibilityRole="button"
-                    accessibilityLabel="Retry">
-                    <SymbolView
-                      name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }}
-                      size={14}
-                      tintColor={tc.textSecondary}
-                    />
-                    <Text style={styles.msgActionText}>Retry</Text>
-                  </PressableScale>
-                ) : null}
+                {onCopyMessage ? <PressableScale onPress={handleCopy} haptic={false} hitSlop={8} style={[styles.msgActionBtn, copied && styles.msgActionBtnDone]} accessibilityRole="button" accessibilityLabel={copied ? 'Copied' : 'Copy message'}><SymbolView name={copied ? { ios: 'checkmark', android: 'check', web: 'check' } : { ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' }} size={18} tintColor={copied ? tc.accent : tc.textSecondary} /></PressableScale> : null}
+                <PressableScale onPress={() => setFeedback(feedback === 'up' ? null : 'up')} haptic={false} hitSlop={8} style={[styles.msgActionBtn, feedback === 'up' && styles.msgActionBtnDone]} accessibilityRole="button" accessibilityLabel="Good response"><SymbolView name={{ ios: feedback === 'up' ? 'hand.thumbsup.fill' : 'hand.thumbsup', android: 'thumb_up', web: 'thumb_up' }} size={18} tintColor={feedback === 'up' ? tc.accent : tc.textSecondary} /></PressableScale>
+                <PressableScale onPress={() => setFeedback(feedback === 'down' ? null : 'down')} haptic={false} hitSlop={8} style={[styles.msgActionBtn, feedback === 'down' && styles.msgActionBtnDone]} accessibilityRole="button" accessibilityLabel="Poor response"><SymbolView name={{ ios: feedback === 'down' ? 'hand.thumbsdown.fill' : 'hand.thumbsdown', android: 'thumb_down', web: 'thumb_down' }} size={18} tintColor={feedback === 'down' ? tc.accent : tc.textSecondary} /></PressableScale>
+                {onReadAloud ? <PressableScale onPress={() => onReadAloud(message)} haptic={false} hitSlop={8} style={styles.msgActionBtn} accessibilityRole="button" accessibilityLabel="Read aloud"><SymbolView name={{ ios: 'speaker.wave.2', android: 'volume_up', web: 'volume_up' }} size={18} tintColor={tc.textSecondary} /></PressableScale> : null}
+                {onShareMessage ? <PressableScale onPress={() => onShareMessage(message)} haptic={false} hitSlop={8} style={styles.msgActionBtn} accessibilityRole="button" accessibilityLabel="Share message"><SymbolView name={{ ios: 'square.and.arrow.up', android: 'share', web: 'share' }} size={18} tintColor={tc.textSecondary} /></PressableScale> : null}
+                {(message.sources?.length ?? 0) > 0 ? <PressableScale onPress={() => setShowSources((value) => !value)} haptic={false} hitSlop={8} style={[styles.msgActionBtn, showSources && styles.msgActionBtnDone]} accessibilityRole="button" accessibilityLabel={showSources ? 'Hide tools and sources' : 'Show tools and sources'}><SymbolView name={{ ios: 'wrench.and.screwdriver', android: 'build', web: 'build' }} size={18} tintColor={showSources ? tc.accent : tc.textSecondary} /></PressableScale> : null}
+                {showRetry && onRetryLast ? <PressableScale onPress={onRetryLast} haptic={false} hitSlop={8} style={styles.msgActionBtn} accessibilityRole="button" accessibilityLabel="Retry"><SymbolView name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }} size={18} tintColor={tc.textSecondary} /></PressableScale> : null}
               </Animated.View>
             ) : null}
           </View>
@@ -353,6 +326,8 @@ export function ChatPanel({
   micActive = false,
   onLivePress,
   onCopyMessage,
+  onShareMessage,
+  onReadAloud,
   onRetryLast,
   onReplyRevealDone,
   canRetryLast = false,
@@ -481,6 +456,8 @@ export function ChatPanel({
         isLast={index === messages.length - 1}
         canRetryLast={canRetryLast}
         onCopyMessage={onCopyMessage ? handleCopyMessage : undefined}
+        onShareMessage={onShareMessage}
+        onReadAloud={onReadAloud}
         onRetryLast={onRetryLast ? handleRetryLast : undefined}
         reveal={item.reveal}
         onRevealDone={handleReplyRevealDone}
@@ -852,24 +829,19 @@ const stylesFactory = (c: ThemeColors) =>
     lineHeight: 16,
   },
   msgActions: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      flexWrap: 'wrap',
-      gap: spacing.xs2,
-      paddingTop: 2,
-    },
-    msgActionBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-      minHeight: 32,
-      paddingHorizontal: spacing.sm,
-      paddingVertical: 5,
-      borderRadius: radius.pill,
-      backgroundColor: c.glassWeak,
-      borderWidth: 1,
-      borderColor: c.hairline,
-    },
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: spacing.md,
+    paddingTop: spacing.xs,
+  },
+  msgActionBtn: {
+    width: 28,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.sm,
+  },
     msgActionBtnDone: {
       backgroundColor: c.accentFaint,
       borderColor: c.accentLine,
