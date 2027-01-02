@@ -2251,6 +2251,14 @@ export function AssistantTab() {
             micActive={voice.starting || voice.recording || voice.transcribing}
             onLivePress={() => router.push('/live')}
             onCopyMessage={copyMessage}
+            onShareMessage={(message) => {
+              const text = message.kind === 'notes' ? plainNotesReply(message.text) : message.text;
+              void Share.share({ message: text }).catch(() => toast('That message could not be shared.', 'error'));
+            }}
+            onReadAloud={(message) => {
+              const text = message.kind === 'notes' ? plainNotesReply(message.text) : message.text;
+              speech.toggle(message.id ?? `assistant-${text.slice(0, 32)}`, text);
+            }}
             onRetryLast={retryLastTurn}
             onReplyRevealDone={clearReplyReveal}
             canRetryLast={canRetryLast}
