@@ -2,11 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import type { ProviderId } from '@/state/api-keys';
 
-/** FreeAI's stable free Auto routes exposed in the dropdown. */
+/** FreeAI's two free models exposed in the dropdown. */
 export const FREEAI_MODEL_IDS = {
-  chat: 'freeai-auto-chat',
-  coding: 'freeai-auto-coding',
-  reasoning: 'freeai-auto-reasoning',
+  beam: 'freeai-beam',
+  nemotron: 'freeai-nemotron',
 } as const;
 
 /**
@@ -36,7 +35,7 @@ export type ChatModelOption = {
 };
 
 /**
- * What the picker offers: Gemini Auto and FreeAI's free Auto routes.
+ * What the picker offers: Gemini Auto and FreeAI's two free models.
  * Only free-tier routes are listed; paid-only Gemini models stay removed.
  */
 export const CHAT_MODELS: readonly ChatModelOption[] = [
@@ -45,33 +44,24 @@ export const CHAT_MODELS: readonly ChatModelOption[] = [
     apiModel: null,
     label: 'Gemini Auto',
     short: 'Auto',
-    hint: '3.5 Flash-Lite → 3.1 Flash-Lite → FreeAI',
+    hint: '3.5 Flash-Lite → 3.1 Flash-Lite → Free (fast)',
     provider: null,
   },
   {
-    id: FREEAI_MODEL_IDS.chat,
-    apiModel: 'auto/chat:free',
-    label: 'FreeAI Chat',
-    short: 'FreeAI Chat',
-    hint: 'FreeAI auto · fast replies · text only',
+    id: FREEAI_MODEL_IDS.beam,
+    apiModel: 'beam-contributor',
+    label: 'Free (fast)',
+    short: 'Free (fast)',
+    hint: 'Beam · Reflection · text only',
     provider: 'freeai',
     supportsAttachments: false,
   },
   {
-    id: FREEAI_MODEL_IDS.coding,
-    apiModel: 'auto/coding:free',
-    label: 'FreeAI Coding',
-    short: 'FreeAI Code',
-    hint: 'FreeAI auto · code & tools · text only',
-    provider: 'freeai',
-    supportsAttachments: false,
-  },
-  {
-    id: FREEAI_MODEL_IDS.reasoning,
-    apiModel: 'auto/reasoning:free',
-    label: 'FreeAI Reasoning',
-    short: 'FreeAI Reason',
-    hint: 'FreeAI auto · deeper reasoning · text only',
+    id: FREEAI_MODEL_IDS.nemotron,
+    apiModel: 'nemotron-3.5-lightning-free',
+    label: 'Free (reasoning)',
+    short: 'Free (reasoning)',
+    hint: 'Nemotron · NVIDIA · reasoning & tools · text only',
     provider: 'freeai',
     supportsAttachments: false,
   },

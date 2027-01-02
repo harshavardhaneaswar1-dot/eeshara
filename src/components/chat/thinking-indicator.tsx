@@ -277,7 +277,7 @@ function ThinkingAvatar() {
 }
 
 type ThinkingIndicatorProps = {
-  /** Model name shown before "is thinking", e.g. "FreeAI Chat" or "Auto". */
+  /** Model name shown before "is thinking", e.g. "Free (fast)" or "Auto". */
   modelName?: string | null;
   /** Live tool status; null while the model is composing its next step. */
   status?: ChatToolStatus | null;
